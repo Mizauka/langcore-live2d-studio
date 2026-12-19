@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -588,6 +589,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     app.swapChain->Present(1, 0);
 
     if (app.headlessSmokeTest && ++smokeFrames >= 5) {
+      nlohmann::json report = {
+          {"cubism", app.cubism.GetStatusJson(app.currentFps)},
+          {"vts", app.vts.GetStatusJson()},
+      };
+      const std::string dump = report.dump(2) + "\n";
+      std::ofstream ofs(app.exeDir / L"smoke-report.json", std::ios::binary);
+      if (ofs) ofs.write(dump.data(), static_cast<std::streamsize>(dump.size()));
       app.running = false;
     }
   }

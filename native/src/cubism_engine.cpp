@@ -173,6 +173,20 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
       std::string name(pid->GetString().GetRawString());
       paramNames_.push_back(name);
       knownParams_[name] = i;
+
+      const bool endsWithY = !name.empty() && name.back() == 'Y';
+      if (name.rfind("ParamEar", 0) == 0 && name != "ParamEarL" && name != "ParamEarR" &&
+          name != "ParamEarTwitchL" && name != "ParamEarTwitchR") {
+        const bool isLeft = (name.find("HeadFinL") != std::string::npos || name.find("EarL") != std::string::npos);
+        const bool isRight = (name.find("HeadFinR") != std::string::npos || name.find("EarR") != std::string::npos);
+        if (isLeft) {
+          (endsWithY ? earLeftBounceIndices_ : earLeftBendIndices_).push_back(i);
+        } else if (isRight) {
+          (endsWithY ? earRightBounceIndices_ : earRightBendIndices_).push_back(i);
+        }
+      } else if (name.rfind("ParamAnimalTail", 0) == 0) {
+        (endsWithY ? tailBounceIndices_ : tailBendIndices_).push_back(i);
+      }
     }
     const int partCount = _model->GetPartCount();
     for (int i = 0; i < partCount; ++i) {
@@ -180,13 +194,30 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
       knownParts_[partId->GetString().GetRawString()] = i;
     }
 
-    // 2. Load expressions from model3.json + scan expressions/*.exp3.json
+    // 2. Load expressions from model3.json + scan *.exp3.json & expressions/*.exp3.json
     const int expCount = _modelSetting->GetExpressionCount();
     for (int i = 0; i < expCount; ++i) {
       const char* name = _modelSetting->GetExpressionName(i);
       const char* relFile = _modelSetting->GetExpressionFileName(i);
       if (!name || !relFile || relFile[0] == '\0') continue;
-      LoadSingleExpression(name, modelHomeDir_ / fs::u8path(relFile));
+      fs::path expPath = modelHomeDir_ / fs::u8path(relFile);
+      LoadSingleExpression(name, expPath);
+      // Also register studio_<id> alias (e.g. "qitide.studio_happy.exp3.json" -> "happy")
+      std::string fn = expPath.filename().string();
+      const std::string ext = ".exp3.json";
+      if (fn.size() > ext.size() && fn.compare(fn.size() - ext.size(), ext.size(), ext) == 0) {
+        std::string stem = fn.substr(0, fn.size() - ext.size());
+        const std::string marker = "studio_";
+        const auto pos = stem.find(marker);
+        if (pos != std::string::npos && pos + marker.size() < stem.size()) {
+          std::string studioId = stem.substr(pos + marker.size());
+          if (expressions_.find(studioId) == expressions_.end()) {
+            LoadSingleExpression(studioId, expPath);
+          }
+        } else if (expressions_.find(stem) == expressions_.end()) {
+          LoadSingleExpression(stem, expPath);
+        }
+      }
     }
     std::error_code ec;
     const fs::path expDir = modelHomeDir_ / "expressions";
@@ -257,8 +288,8 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
     _model->SaveParameters();
 
     // 6. Initialize Direct3D 11 Renderer & Premultiplied WIC Textures
-    Csm::Rendering::CubismRenderer_D3D11::SetConstantSettings(1, device);
-    CreateRenderer(std::max(1u, viewW), std::max(1u, viewH), 2);
+    Csm::Rendering::CubismRenderer_D3D11::SetConstantSettings(2, device);
+    CreateRenderer(std::max(1u, viewW), std::max(1u, viewH));
     auto* d3dRenderer = GetRenderer<Csm::Rendering::CubismRenderer_D3D11>();
     if (!d3dRenderer) {
       if (outError) *outError = "Failed to initialize CubismRenderer_D3D11.";
@@ -395,10 +426,27 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
     if (knownParams_.count("ParamTail")) applyParam("ParamTail", std::clamp(combinedTail, -1.0f, 1.0f));
     if (knownParams_.count("ParamTailAngle")) applyParam("ParamTailAngle", std::clamp(combinedTail * 30.0f, -30.0f, 30.0f));
 
-    // Pout size helper used by vts-kit converted models
+    // Pout size & mouth/arm/body bridge helpers used by vts-kit converted models
     if (knownParams_.count("ParamMouthPoutSize")) {
       const float pucker = std::max(getParam("ParamMouthPucker", 0.0f), getParam("ParamMouthFunnel", 0.0f));
       applyParam("ParamMouthPoutSize", std::clamp(0.45f + pucker * 0.55f, 0.0f, 1.0f));
+    }
+    if (knownParams_.count("ParamMouthPuckerWiden")) {
+      const float pucker = getParam("ParamMouthPucker", 0.0f);
+      const float form = getParam("ParamMouthForm", 0.0f);
+      applyParam("ParamMouthPuckerWiden", std::clamp(-pucker + std::max(0.0f, form) * 0.35f, -1.0f, 1.0f));
+    }
+    if (knownParams_.count("ParamMouthPressLipOpen")) {
+      applyParam("ParamMouthPressLipOpen", std::clamp(-getParam("ParamMouthPress", 0.0f), -1.0f, 1.0f));
+    }
+    if (knownParams_.count("ParamArmLSwing")) {
+      applyParam("ParamArmLSwing", std::clamp(getParam("ParamArmL", 0.0f), -1.0f, 1.0f));
+    }
+    if (knownParams_.count("ParamArmRSwing")) {
+      applyParam("ParamArmRSwing", std::clamp(getParam("ParamArmR", 0.0f), -1.0f, 1.0f));
+    }
+    if (knownParams_.count("ParamBodyLean")) {
+      applyParam("ParamBodyLean", std::clamp(getParam("ParamBodyPosZ", 0.0f) * 10.0f, -10.0f, 10.0f));
     }
 
     // 4. Part visibility & outfit accessory toggles (`ParamShow*` + Cubism Part Opacity)
@@ -426,8 +474,9 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
       _eyeBlink->UpdateParameters(_model, dt);
     }
 
-    // 6. Expressions (.exp3.json additive blend)
-    if (_expressionManager) {
+    // 6. Expressions (.exp3.json additive blend during live VTS tracking or standalone model view;
+    //    when React UI streams params:frame in manual/cursor/demo mode, React already tweens preset params)
+    if (_expressionManager && (vtsActive || uiParams.empty())) {
       _expressionManager->UpdateMotion(_model, dt);
     }
 
@@ -448,6 +497,29 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
       _physics->Evaluate(_model, dt);
     }
 
+    // 8b. Layer independent Ear & Tail manual controls / impulses additively on top of physics chains
+    auto addClampedByIndex = [&](int idx, float delta) {
+      if (std::fabs(delta) < 1e-4f) return;
+      const float cur = _model->GetParameterValue(idx);
+      const float lo = _model->GetParameterMinimumValue(idx);
+      const float hi = _model->GetParameterMaximumValue(idx);
+      _model->SetParameterValue(idx, std::clamp(cur + delta, lo, hi));
+    };
+    const float earBendAddL = earL * 0.75f + effTwitchL * 0.85f;
+    const float earBounceAddL = earL * 0.45f + std::fabs(effTwitchL) * 0.40f;
+    for (int idx : earLeftBendIndices_) addClampedByIndex(idx, earBendAddL);
+    for (int idx : earLeftBounceIndices_) addClampedByIndex(idx, earBounceAddL);
+
+    const float earBendAddR = earR * 0.75f + effTwitchR * 0.85f;
+    const float earBounceAddR = earR * 0.45f + std::fabs(effTwitchR) * 0.40f;
+    for (int idx : earRightBendIndices_) addClampedByIndex(idx, earBendAddR);
+    for (int idx : earRightBounceIndices_) addClampedByIndex(idx, earBounceAddR);
+
+    const float tailBendAdd = combinedTail * 0.90f + tailSide * 0.65f;
+    const float tailBounceAdd = tailHeight * 0.85f;
+    for (int idx : tailBendIndices_) addClampedByIndex(idx, tailBendAdd);
+    for (int idx : tailBounceIndices_) addClampedByIndex(idx, tailBounceAdd);
+
     // 9. Pose & Core csmUpdateModel()
     if (_pose) {
       _pose->UpdateParameters(_model, dt);
@@ -456,6 +528,7 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
   }
 
   void DrawD3D11(
+      ID3D11Device* device,
       ID3D11DeviceContext* context,
       uint32_t viewW,
       uint32_t viewH,
@@ -463,9 +536,16 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
       float bodyPosX,
       float bodyPosY,
       float bodyPosZ) {
-    if (!_model || viewW == 0 || viewH == 0) return;
+    if (!_model || !device || !context || viewW == 0 || viewH == 0) return;
     auto* renderer = GetRenderer<Csm::Rendering::CubismRenderer_D3D11>();
     if (!renderer) return;
+
+    auto* deviceInfo = Csm::Rendering::CubismDeviceInfo_D3D11::GetDeviceInfo(device);
+    if (deviceInfo && deviceInfo->GetOffscreenManager()) {
+      deviceInfo->GetOffscreenManager()->BeginFrameProcess();
+    }
+
+    renderer->StartFrame(context);
 
     Csm::CubismMatrix44 projection;
     const float aspect = static_cast<float>(viewW) / static_cast<float>(viewH);
@@ -488,10 +568,14 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
       projection.MultiplyByMatrix(_modelMatrix);
     }
 
-    renderer->StartFrame(context);
     renderer->SetMvpMatrix(&projection);
     renderer->DrawModel();
     renderer->EndFrame();
+
+    if (deviceInfo && deviceInfo->GetOffscreenManager()) {
+      deviceInfo->GetOffscreenManager()->EndFrameProcess();
+      deviceInfo->GetOffscreenManager()->ReleaseStaleRenderTextures();
+    }
   }
 
   const std::string& GetModelName() const { return modelName_; }
@@ -536,6 +620,12 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
   std::vector<std::string> paramNames_;
   std::unordered_map<std::string, int> knownParams_;
   std::unordered_map<std::string, int> knownParts_;
+  std::vector<int> earLeftBendIndices_;
+  std::vector<int> earLeftBounceIndices_;
+  std::vector<int> earRightBendIndices_;
+  std::vector<int> earRightBounceIndices_;
+  std::vector<int> tailBendIndices_;
+  std::vector<int> tailBounceIndices_;
 };
 
 // ===========================================================================
@@ -622,6 +712,7 @@ void NativeCubismEngine::Shutdown() {
   std::lock_guard<std::mutex> lock(mutex_);
   model_.reset();
   if (frameworkInitialized_) {
+    Csm::Rendering::CubismDeviceInfo_D3D11::ReleaseAllDeviceInfo();
     Csm::Rendering::CubismRenderer::StaticRelease();
     Csm::CubismFramework::Dispose();
     frameworkInitialized_ = false;
@@ -862,6 +953,7 @@ void NativeCubismEngine::UpdateAndRender(
   context_->OMSetRenderTargets(1, &targetRtv, nullptr);
   context_->RSSetViewports(1, &vp);
   model_->DrawD3D11(
+      device_,
       context_,
       viewWidth,
       viewHeight,

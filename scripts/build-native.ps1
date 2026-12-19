@@ -77,9 +77,15 @@ Write-Host "[native] Build succeeded: $ExePath" -ForegroundColor Green
 
 if ($SmokeTest) {
   Write-Host "[native] Running D3D11 + CubismFramework smoke test..." -ForegroundColor Cyan
-  & $ExePath --smoke-test
-  if ($LASTEXITCODE -ne 0) {
-    throw "Smoke test exited with code $LASTEXITCODE"
+  $ReportPath = Join-Path $BinDir "smoke-report.json"
+  if (Test-Path $ReportPath) { Remove-Item -Force $ReportPath }
+  $Proc = Start-Process -FilePath $ExePath -ArgumentList "--smoke-test" -Wait -PassThru
+  if ($Proc.ExitCode -ne 0) {
+    throw ("Smoke test exited with code {0} (0x{0:X8})" -f $Proc.ExitCode)
+  }
+  if (Test-Path $ReportPath) {
+    Get-Content $ReportPath -Raw | Write-Host
+    Remove-Item -Force $ReportPath
   }
   Write-Host "[native] Smoke test passed (exit 0)!" -ForegroundColor Green
 } elseif ($Run) {

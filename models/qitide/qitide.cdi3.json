@@ -1,0 +1,1643 @@
+{
+	"Version": 3,
+	"Parameters": [
+		{
+			"Id": "ParamMouthPoutSize",
+			"GroupId": "",
+			"Name": "嘟嘴大小"
+		},
+		{
+			"Id": "ParamSimpresettopY",
+			"GroupId": "",
+			"Name": "上衣（预设） Y"
+		},
+		{
+			"Id": "ParamSimpresettop2",
+			"GroupId": "",
+			"Name": "上衣（预设） 2"
+		},
+		{
+			"Id": "ParamSimpresettop1",
+			"GroupId": "",
+			"Name": "上衣（预设） 1"
+		},
+		{
+			"Id": "ParamSimpresetskirtY",
+			"GroupId": "",
+			"Name": "裙子（预设） Y"
+		},
+		{
+			"Id": "ParamSimpresetskirt2",
+			"GroupId": "",
+			"Name": "裙子（预设） 2"
+		},
+		{
+			"Id": "ParamSimpresetskirt1",
+			"GroupId": "",
+			"Name": "裙子（预设） 1"
+		},
+		{
+			"Id": "ParamAngleX",
+			"GroupId": "ParamGroupFace",
+			"Name": "角度 X"
+		},
+		{
+			"Id": "ParamAngleY",
+			"GroupId": "ParamGroupFace",
+			"Name": "角度 Y"
+		},
+		{
+			"Id": "ParamAngleZ",
+			"GroupId": "ParamGroupFace",
+			"Name": "角度 Z"
+		},
+		{
+			"Id": "ParamEyeLOpen",
+			"GroupId": "modifier:m2:706172616d657465722d666f6c6465723a506172616d47726f757045796573",
+			"Name": "左眼开合"
+		},
+		{
+			"Id": "ParamEyeROpen",
+			"GroupId": "modifier:m2:706172616d657465722d666f6c6465723a506172616d47726f757045796573",
+			"Name": "右眼开合"
+		},
+		{
+			"Id": "ParamEyeBallX",
+			"GroupId": "modifier:m2:706172616d657465722d666f6c6465723a506172616d47726f757045796573",
+			"Name": "眼球 X"
+		},
+		{
+			"Id": "ParamEyeBallY",
+			"GroupId": "modifier:m2:706172616d657465722d666f6c6465723a506172616d47726f757045796573",
+			"Name": "眼球 Y"
+		},
+		{
+			"Id": "ParamEyeBallForm",
+			"GroupId": "modifier:m2:706172616d657465722d666f6c6465723a506172616d47726f757045796573",
+			"Name": "果冻眼"
+		},
+		{
+			"Id": "ParamBrowLY",
+			"GroupId": "modifier:m3:706172616d657465722d666f6c6465723a506172616d47726f757042726f7773",
+			"Name": "左眉 Y"
+		},
+		{
+			"Id": "ParamBrowRY",
+			"GroupId": "modifier:m3:706172616d657465722d666f6c6465723a506172616d47726f757042726f7773",
+			"Name": "右眉 Y"
+		},
+		{
+			"Id": "ParamBodyAngleX",
+			"GroupId": "modifier:m5:706172616d657465722d666f6c6465723a506172616d47726f7570426f6479",
+			"Name": "身体角度 X"
+		},
+		{
+			"Id": "ParamBodyAngleY",
+			"GroupId": "modifier:m5:706172616d657465722d666f6c6465723a506172616d47726f7570426f6479",
+			"Name": "身体角度 Y"
+		},
+		{
+			"Id": "ParamBodyAngleZ",
+			"GroupId": "modifier:m5:706172616d657465722d666f6c6465723a506172616d47726f7570426f6479",
+			"Name": "身体角度 Z"
+		},
+		{
+			"Id": "ParamBodyLean",
+			"GroupId": "modifier:m5:706172616d657465722d666f6c6465723a506172616d47726f7570426f6479",
+			"Name": "身体前后倾"
+		},
+		{
+			"Id": "ParamProportion",
+			"GroupId": "modifier:m5:706172616d657465722d666f6c6465723a506172616d47726f7570426f6479",
+			"Name": "大小变（头身比）"
+		},
+		{
+			"Id": "ParamBreath",
+			"GroupId": "modifier:m5:706172616d657465722d666f6c6465723a506172616d47726f7570426f6479",
+			"Name": "呼吸"
+		},
+		{
+			"Id": "ParamAhoge8Ahoge821",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "ahoge 呆毛 34 第 1 段"
+		},
+		{
+			"Id": "ParamAhoge8Ahoge822",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "ahoge 呆毛 34 第 2 段"
+		},
+		{
+			"Id": "ParamAhoge8Ahoge82Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "ahoge 呆毛 34 弹跳"
+		},
+		{
+			"Id": "ParamFront17HairBangsBow811",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_bow 前发 33 第 1 段"
+		},
+		{
+			"Id": "ParamFront17HairBangsBow812",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_bow 前发 33 第 2 段"
+		},
+		{
+			"Id": "ParamFront17HairBangsBow81Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_bow 前发 33 弹跳"
+		},
+		{
+			"Id": "ParamFront25TwintailLCenterWisp801",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "twintail_L_center_wisp 前发 32 第 1 段"
+		},
+		{
+			"Id": "ParamFront25TwintailLCenterWisp802",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "twintail_L_center_wisp 前发 32 第 2 段"
+		},
+		{
+			"Id": "ParamFront25TwintailLCenterWisp80Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "twintail_L_center_wisp 前发 32 弹跳"
+		},
+		{
+			"Id": "ParamFront13HairBangs791",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs 前发 31 第 1 段"
+		},
+		{
+			"Id": "ParamFront13HairBangs792",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs 前发 31 第 2 段"
+		},
+		{
+			"Id": "ParamFront13HairBangs79Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs 前发 31 弹跳"
+		},
+		{
+			"Id": "ParamFront21HairBangsLInner781",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_L_inner 前发 30 第 1 段"
+		},
+		{
+			"Id": "ParamFront21HairBangsLInner782",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_L_inner 前发 30 第 2 段"
+		},
+		{
+			"Id": "ParamFront21HairBangsLInner78Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_L_inner 前发 30 弹跳"
+		},
+		{
+			"Id": "ParamFront21HairBangsRInner771",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_R_inner 前发 29 第 1 段"
+		},
+		{
+			"Id": "ParamFront21HairBangsRInner772",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_R_inner 前发 29 第 2 段"
+		},
+		{
+			"Id": "ParamFront21HairBangsRInner77Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_R_inner 前发 29 弹跳"
+		},
+		{
+			"Id": "ParamFront21HairBangsLUpper761",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_L_upper 前发 28 第 1 段"
+		},
+		{
+			"Id": "ParamFront21HairBangsLUpper762",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_L_upper 前发 28 第 2 段"
+		},
+		{
+			"Id": "ParamFront21HairBangsLUpper76Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_L_upper 前发 28 弹跳"
+		},
+		{
+			"Id": "ParamFront21HairBangsRUpper751",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_R_upper 前发 27 第 1 段"
+		},
+		{
+			"Id": "ParamFront21HairBangsRUpper752",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_R_upper 前发 27 第 2 段"
+		},
+		{
+			"Id": "ParamFront21HairBangsRUpper75Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_R_upper 前发 27 弹跳"
+		},
+		{
+			"Id": "ParamSide19HairSideLWing721",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_wing 侧发 24 第 1 段"
+		},
+		{
+			"Id": "ParamSide19HairSideLWing722",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_wing 侧发 24 第 2 段"
+		},
+		{
+			"Id": "ParamSide19HairSideLWing723",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_wing 侧发 24 第 3 段"
+		},
+		{
+			"Id": "ParamSide19HairSideLWing72Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_wing 侧发 24 弹跳"
+		},
+		{
+			"Id": "ParamSide19HairSideRWing711",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_wing 侧发 23 第 1 段"
+		},
+		{
+			"Id": "ParamSide19HairSideRWing712",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_wing 侧发 23 第 2 段"
+		},
+		{
+			"Id": "ParamSide19HairSideRWing713",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_wing 侧发 23 第 3 段"
+		},
+		{
+			"Id": "ParamSide19HairSideRWing71Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_wing 侧发 23 弹跳"
+		},
+		{
+			"Id": "ParamSide20HairSideLOuter701",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_outer 侧发 22 第 1 段"
+		},
+		{
+			"Id": "ParamSide20HairSideLOuter702",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_outer 侧发 22 第 2 段"
+		},
+		{
+			"Id": "ParamSide20HairSideLOuter703",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_outer 侧发 22 第 3 段"
+		},
+		{
+			"Id": "ParamSide20HairSideLOuter70Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_outer 侧发 22 弹跳"
+		},
+		{
+			"Id": "ParamSide20HairSideROuter691",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_outer 侧发 21 第 1 段"
+		},
+		{
+			"Id": "ParamSide20HairSideROuter692",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_outer 侧发 21 第 2 段"
+		},
+		{
+			"Id": "ParamSide20HairSideROuter693",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_outer 侧发 21 第 3 段"
+		},
+		{
+			"Id": "ParamSide20HairSideROuter69Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_outer 侧发 21 弹跳"
+		},
+		{
+			"Id": "ParamFront24HairBangsCrownBase68L1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_crown_base 前发 20 左 第 1 段"
+		},
+		{
+			"Id": "ParamFront24HairBangsCrownBase68L2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_crown_base 前发 20 左 第 2 段"
+		},
+		{
+			"Id": "ParamFront24HairBangsCrownBase68C1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_crown_base 前发 20 中 第 1 段"
+		},
+		{
+			"Id": "ParamFront24HairBangsCrownBase68C2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_crown_base 前发 20 中 第 2 段"
+		},
+		{
+			"Id": "ParamFront24HairBangsCrownBase68R1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_crown_base 前发 20 右 第 1 段"
+		},
+		{
+			"Id": "ParamFront24HairBangsCrownBase68R2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_crown_base 前发 20 右 第 2 段"
+		},
+		{
+			"Id": "ParamFront24HairBangsCrownBase68Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_bangs_crown_base 前发 20 弹跳"
+		},
+		{
+			"Id": "ParamSide22HairSideLFar1533391",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_far1533 侧发 19 第 1 段"
+		},
+		{
+			"Id": "ParamSide22HairSideLFar1533392",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_far1533 侧发 19 第 2 段"
+		},
+		{
+			"Id": "ParamSide22HairSideLFar1533393",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_far1533 侧发 19 第 3 段"
+		},
+		{
+			"Id": "ParamSide22HairSideLFar153339Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_far1533 侧发 19 弹跳"
+		},
+		{
+			"Id": "ParamSide22HairSideRFar1730381",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_far1730 侧发 18 第 1 段"
+		},
+		{
+			"Id": "ParamSide22HairSideRFar1730382",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_far1730 侧发 18 第 2 段"
+		},
+		{
+			"Id": "ParamSide22HairSideRFar1730383",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_far1730 侧发 18 第 3 段"
+		},
+		{
+			"Id": "ParamSide22HairSideRFar173038Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_far1730 侧发 18 弹跳"
+		},
+		{
+			"Id": "ParamSide27HairSideLWingFar1312371",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_wing_far1312 侧发 17 第 1 段"
+		},
+		{
+			"Id": "ParamSide27HairSideLWingFar1312372",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_wing_far1312 侧发 17 第 2 段"
+		},
+		{
+			"Id": "ParamSide27HairSideLWingFar1312373",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_wing_far1312 侧发 17 第 3 段"
+		},
+		{
+			"Id": "ParamSide27HairSideLWingFar131237Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_wing_far1312 侧发 17 弹跳"
+		},
+		{
+			"Id": "ParamSide26HairSideRWingFar132361",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_wing_far132 侧发 16 第 1 段"
+		},
+		{
+			"Id": "ParamSide26HairSideRWingFar132362",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_wing_far132 侧发 16 第 2 段"
+		},
+		{
+			"Id": "ParamSide26HairSideRWingFar132363",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_wing_far132 侧发 16 第 3 段"
+		},
+		{
+			"Id": "ParamSide26HairSideRWingFar13236Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_wing_far132 侧发 16 弹跳"
+		},
+		{
+			"Id": "ParamSide27HairSideLOuterFar994351",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_outer_far994 侧发 15 第 1 段"
+		},
+		{
+			"Id": "ParamSide27HairSideLOuterFar994352",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_outer_far994 侧发 15 第 2 段"
+		},
+		{
+			"Id": "ParamSide27HairSideLOuterFar994353",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_outer_far994 侧发 15 第 3 段"
+		},
+		{
+			"Id": "ParamSide27HairSideLOuterFar99435Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_outer_far994 侧发 15 弹跳"
+		},
+		{
+			"Id": "ParamSide27HairSideROuterFar608341",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_outer_far608 侧发 14 第 1 段"
+		},
+		{
+			"Id": "ParamSide27HairSideROuterFar608342",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_outer_far608 侧发 14 第 2 段"
+		},
+		{
+			"Id": "ParamSide27HairSideROuterFar608343",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_outer_far608 侧发 14 第 3 段"
+		},
+		{
+			"Id": "ParamSide27HairSideROuterFar60834Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_outer_far608 侧发 14 弹跳"
+		},
+		{
+			"Id": "ParamSide25HairSideLDarkOuter261",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_dark_outer 侧发 13 第 1 段"
+		},
+		{
+			"Id": "ParamSide25HairSideLDarkOuter262",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_dark_outer 侧发 13 第 2 段"
+		},
+		{
+			"Id": "ParamSide25HairSideLDarkOuter263",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_dark_outer 侧发 13 第 3 段"
+		},
+		{
+			"Id": "ParamSide25HairSideLDarkOuter26Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_dark_outer 侧发 13 弹跳"
+		},
+		{
+			"Id": "ParamSide25HairSideRDarkOuter251",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_dark_outer 侧发 12 第 1 段"
+		},
+		{
+			"Id": "ParamSide25HairSideRDarkOuter252",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_dark_outer 侧发 12 第 2 段"
+		},
+		{
+			"Id": "ParamSide25HairSideRDarkOuter253",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_dark_outer 侧发 12 第 3 段"
+		},
+		{
+			"Id": "ParamSide25HairSideRDarkOuter25Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_dark_outer 侧发 12 弹跳"
+		},
+		{
+			"Id": "ParamSide25HairSideLDarkInner241",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_dark_inner 侧发 11 第 1 段"
+		},
+		{
+			"Id": "ParamSide25HairSideLDarkInner242",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_dark_inner 侧发 11 第 2 段"
+		},
+		{
+			"Id": "ParamSide25HairSideLDarkInner243",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_dark_inner 侧发 11 第 3 段"
+		},
+		{
+			"Id": "ParamSide25HairSideLDarkInner24Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_dark_inner 侧发 11 弹跳"
+		},
+		{
+			"Id": "ParamSide25HairSideRDarkInner231",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_dark_inner 侧发 10 第 1 段"
+		},
+		{
+			"Id": "ParamSide25HairSideRDarkInner232",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_dark_inner 侧发 10 第 2 段"
+		},
+		{
+			"Id": "ParamSide25HairSideRDarkInner233",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_dark_inner 侧发 10 第 3 段"
+		},
+		{
+			"Id": "ParamSide25HairSideRDarkInner23Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_dark_inner 侧发 10 弹跳"
+		},
+		{
+			"Id": "ParamSide19HairSideLBack221",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_back 侧发 9 第 1 段"
+		},
+		{
+			"Id": "ParamSide19HairSideLBack222",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_back 侧发 9 第 2 段"
+		},
+		{
+			"Id": "ParamSide19HairSideLBack223",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_back 侧发 9 第 3 段"
+		},
+		{
+			"Id": "ParamSide19HairSideLBack22Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_L_back 侧发 9 弹跳"
+		},
+		{
+			"Id": "ParamSide19HairSideRBack211",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_back 侧发 8 第 1 段"
+		},
+		{
+			"Id": "ParamSide19HairSideRBack212",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_back 侧发 8 第 2 段"
+		},
+		{
+			"Id": "ParamSide19HairSideRBack213",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_back 侧发 8 第 3 段"
+		},
+		{
+			"Id": "ParamSide19HairSideRBack21Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_side_R_back 侧发 8 弹跳"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandLOuter6L1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_outer 后发 7 左 第 1 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandLOuter6L2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_outer 后发 7 左 第 2 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandLOuter6L3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_outer 后发 7 左 第 3 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandLOuter6C1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_outer 后发 7 中 第 1 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandLOuter6C2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_outer 后发 7 中 第 2 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandLOuter6C3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_outer 后发 7 中 第 3 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandLOuter6R1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_outer 后发 7 右 第 1 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandLOuter6R2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_outer 后发 7 右 第 2 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandLOuter6R3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_outer 后发 7 右 第 3 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandLOuter6Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_outer 后发 7 弹跳"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandROuter5L1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_outer 后发 6 左 第 1 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandROuter5L2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_outer 后发 6 左 第 2 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandROuter5L3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_outer 后发 6 左 第 3 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandROuter5C1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_outer 后发 6 中 第 1 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandROuter5C2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_outer 后发 6 中 第 2 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandROuter5C3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_outer 后发 6 中 第 3 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandROuter5R1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_outer 后发 6 右 第 1 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandROuter5R2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_outer 后发 6 右 第 2 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandROuter5R3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_outer 后发 6 右 第 3 段"
+		},
+		{
+			"Id": "ParamBack26HairBackStrandROuter5Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_outer 后发 6 弹跳"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandLMid4L1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_mid 后发 5 左 第 1 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandLMid4L2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_mid 后发 5 左 第 2 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandLMid4L3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_mid 后发 5 左 第 3 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandLMid4C1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_mid 后发 5 中 第 1 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandLMid4C2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_mid 后发 5 中 第 2 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandLMid4C3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_mid 后发 5 中 第 3 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandLMid4R1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_mid 后发 5 右 第 1 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandLMid4R2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_mid 后发 5 右 第 2 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandLMid4R3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_mid 后发 5 右 第 3 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandLMid4Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_L_mid 后发 5 弹跳"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandRMid3L1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_mid 后发 4 左 第 1 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandRMid3L2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_mid 后发 4 左 第 2 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandRMid3L3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_mid 后发 4 左 第 3 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandRMid3C1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_mid 后发 4 中 第 1 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandRMid3C2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_mid 后发 4 中 第 2 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandRMid3C3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_mid 后发 4 中 第 3 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandRMid3R1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_mid 后发 4 右 第 1 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandRMid3R2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_mid 后发 4 右 第 2 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandRMid3R3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_mid 后发 4 右 第 3 段"
+		},
+		{
+			"Id": "ParamBack24HairBackStrandRMid3Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "hair_back_strand_R_mid 后发 4 弹跳"
+		},
+		{
+			"Id": "ParamBack11BackHair2L1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "back_hair 后发 3 左 第 1 段"
+		},
+		{
+			"Id": "ParamBack11BackHair2L2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "back_hair 后发 3 左 第 2 段"
+		},
+		{
+			"Id": "ParamBack11BackHair2L3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "back_hair 后发 3 左 第 3 段"
+		},
+		{
+			"Id": "ParamBack11BackHair2C1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "back_hair 后发 3 中 第 1 段"
+		},
+		{
+			"Id": "ParamBack11BackHair2C2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "back_hair 后发 3 中 第 2 段"
+		},
+		{
+			"Id": "ParamBack11BackHair2C3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "back_hair 后发 3 中 第 3 段"
+		},
+		{
+			"Id": "ParamBack11BackHair2R1",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "back_hair 后发 3 右 第 1 段"
+		},
+		{
+			"Id": "ParamBack11BackHair2R2",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "back_hair 后发 3 右 第 2 段"
+		},
+		{
+			"Id": "ParamBack11BackHair2R3",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "back_hair 后发 3 右 第 3 段"
+		},
+		{
+			"Id": "ParamBack11BackHair2Y",
+			"GroupId": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "back_hair 后发 3 弹跳"
+		},
+		{
+			"Id": "ParamMouthForm",
+			"GroupId": "ParamGroupMouth",
+			"Name": "嘴型"
+		},
+		{
+			"Id": "ParamMouthOpenY",
+			"GroupId": "ParamGroupMouth",
+			"Name": "嘴巴开合"
+		},
+		{
+			"Id": "ParamBrowLX",
+			"GroupId": "modifier:m12:706172616d657465722d666f6c6465723a506172616d47726f757042726f7773",
+			"Name": "左眉 左右"
+		},
+		{
+			"Id": "ParamBrowRX",
+			"GroupId": "modifier:m12:706172616d657465722d666f6c6465723a506172616d47726f757042726f7773",
+			"Name": "右眉 左右"
+		},
+		{
+			"Id": "ParamBrowLAngle",
+			"GroupId": "modifier:m12:706172616d657465722d666f6c6465723a506172616d47726f757042726f7773",
+			"Name": "左眉 角度"
+		},
+		{
+			"Id": "ParamBrowRAngle",
+			"GroupId": "modifier:m12:706172616d657465722d666f6c6465723a506172616d47726f757042726f7773",
+			"Name": "右眉 角度"
+		},
+		{
+			"Id": "ParamBrowLForm",
+			"GroupId": "modifier:m12:706172616d657465722d666f6c6465723a506172616d47726f757042726f7773",
+			"Name": "左眉 变形"
+		},
+		{
+			"Id": "ParamBrowRForm",
+			"GroupId": "modifier:m12:706172616d657465722d666f6c6465723a506172616d47726f757042726f7773",
+			"Name": "右眉 变形"
+		},
+		{
+			"Id": "ParamBrowLSpring",
+			"GroupId": "modifier:m14:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "左眉 弹动"
+		},
+		{
+			"Id": "ParamBrowRSpring",
+			"GroupId": "modifier:m14:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "右眉 弹动"
+		},
+		{
+			"Id": "ParamA",
+			"GroupId": "modifier:m16:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "口型 A"
+		},
+		{
+			"Id": "ParamI",
+			"GroupId": "modifier:m16:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "口型 I"
+		},
+		{
+			"Id": "ParamU",
+			"GroupId": "modifier:m16:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "口型 U"
+		},
+		{
+			"Id": "ParamE",
+			"GroupId": "modifier:m16:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "口型 E"
+		},
+		{
+			"Id": "ParamO",
+			"GroupId": "modifier:m16:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "口型 O"
+		},
+		{
+			"Id": "ParamMouthX",
+			"GroupId": "modifier:m17:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "嘴 左右"
+		},
+		{
+			"Id": "ParamMouthPuckerWiden",
+			"GroupId": "modifier:m17:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "嘟嘴 / 咧嘴"
+		},
+		{
+			"Id": "ParamMouthShrug",
+			"GroupId": "modifier:m17:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "耸嘴"
+		},
+		{
+			"Id": "ParamMouthPressLipOpen",
+			"GroupId": "modifier:m17:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "抿嘴 / 唇分开"
+		},
+		{
+			"Id": "ParamMouthFunnel",
+			"GroupId": "modifier:m17:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "嘴 漏斗口"
+		},
+		{
+			"Id": "ParamMouthCornerL",
+			"GroupId": "modifier:m17:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "左侧口角"
+		},
+		{
+			"Id": "ParamMouthCornerR",
+			"GroupId": "modifier:m17:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "右侧口角"
+		},
+		{
+			"Id": "ParamMouthPuckerWidenL",
+			"GroupId": "modifier:m17:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "左侧鼓抿 / 拉宽"
+		},
+		{
+			"Id": "ParamMouthPuckerWidenR",
+			"GroupId": "modifier:m17:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "右侧鼓抿 / 拉宽"
+		},
+		{
+			"Id": "ParamCheekPuff",
+			"GroupId": "modifier:m17:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "鼓腮"
+		},
+		{
+			"Id": "ParamJawOpen",
+			"GroupId": "modifier:m17:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"Name": "下颌张开"
+		},
+		{
+			"Id": "ParamMouthSpring",
+			"GroupId": "modifier:m19:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "嘴动回弹"
+		},
+		{
+			"Id": "ParamBustY",
+			"GroupId": "modifier:m20:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "胸部 上下"
+		},
+		{
+			"Id": "ParamBustX",
+			"GroupId": "modifier:m20:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "胸部 左右"
+		},
+		{
+			"Id": "ParamArmLSwing",
+			"GroupId": "modifier:m21:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "左臂 摆动"
+		},
+		{
+			"Id": "ParamArmRSwing",
+			"GroupId": "modifier:m21:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "右臂 摆动"
+		},
+		{
+			"Id": "ParamEar19HeadFinLFront321",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_L_front 耳朵 7 第 1 段"
+		},
+		{
+			"Id": "ParamEar19HeadFinLFront322",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_L_front 耳朵 7 第 2 段"
+		},
+		{
+			"Id": "ParamEar19HeadFinLFront32Y",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_L_front 耳朵 7 弹跳"
+		},
+		{
+			"Id": "ParamEar19HeadFinRFront311",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_R_front 耳朵 6 第 1 段"
+		},
+		{
+			"Id": "ParamEar19HeadFinRFront312",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_R_front 耳朵 6 第 2 段"
+		},
+		{
+			"Id": "ParamEar19HeadFinRFront31Y",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_R_front 耳朵 6 弹跳"
+		},
+		{
+			"Id": "ParamEar19HeadFinLFluff301",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_L_fluff 耳朵 5 第 1 段"
+		},
+		{
+			"Id": "ParamEar19HeadFinLFluff302",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_L_fluff 耳朵 5 第 2 段"
+		},
+		{
+			"Id": "ParamEar19HeadFinLFluff30Y",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_L_fluff 耳朵 5 弹跳"
+		},
+		{
+			"Id": "ParamEar19HeadFinRFluff291",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_R_fluff 耳朵 4 第 1 段"
+		},
+		{
+			"Id": "ParamEar19HeadFinRFluff292",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_R_fluff 耳朵 4 第 2 段"
+		},
+		{
+			"Id": "ParamEar19HeadFinRFluff29Y",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_R_fluff 耳朵 4 弹跳"
+		},
+		{
+			"Id": "ParamEar18HeadFinLBack281",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_L_back 耳朵 3 第 1 段"
+		},
+		{
+			"Id": "ParamEar18HeadFinLBack282",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_L_back 耳朵 3 第 2 段"
+		},
+		{
+			"Id": "ParamEar18HeadFinLBack28Y",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_L_back 耳朵 3 弹跳"
+		},
+		{
+			"Id": "ParamEar18HeadFinRBack271",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_R_back 耳朵 2 第 1 段"
+		},
+		{
+			"Id": "ParamEar18HeadFinRBack272",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_R_back 耳朵 2 第 2 段"
+		},
+		{
+			"Id": "ParamEar18HeadFinRBack27Y",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "head_fin_R_back 耳朵 2 弹跳"
+		},
+		{
+			"Id": "ParamAnimalTail6Tail71",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "tail 尾巴 1 第 1 段"
+		},
+		{
+			"Id": "ParamAnimalTail6Tail72",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "tail 尾巴 1 第 2 段"
+		},
+		{
+			"Id": "ParamAnimalTail6Tail73",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "tail 尾巴 1 第 3 段"
+		},
+		{
+			"Id": "ParamAnimalTail6Tail7Y",
+			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"Name": "tail 尾巴 1 弹跳"
+		},
+		{
+			"Id": "ParamCheek",
+			"GroupId": "modifier:m23:706172616d657465722d666f6c6465723a506172616d47726f757046616365",
+			"Name": "脸红"
+		},
+		{
+			"Id": "ParamGloom",
+			"GroupId": "modifier:m24:706172616d657465722d666f6c6465723a506172616d47726f757046616365",
+			"Name": "阴沉"
+		},
+		{
+			"Id": "ParamEyeStarry",
+			"GroupId": "",
+			"Name": "ParamEyeStarry"
+		},
+		{
+			"Id": "ParamMouthPucker",
+			"GroupId": "",
+			"Name": "ParamMouthPucker"
+		},
+		{
+			"Id": "ParamMouthTongueOut",
+			"GroupId": "",
+			"Name": "ParamMouthTongueOut"
+		}
+	],
+	"ParameterGroups": [
+		{
+			"Id": "ParamGroupFace",
+			"GroupId": "",
+			"Name": "面部"
+		},
+		{
+			"Id": "modifier:m2:706172616d657465722d666f6c6465723a506172616d47726f757045796573",
+			"GroupId": "",
+			"Name": "眼睛"
+		},
+		{
+			"Id": "modifier:m3:706172616d657465722d666f6c6465723a506172616d47726f757042726f7773",
+			"GroupId": "",
+			"Name": "眉毛"
+		},
+		{
+			"Id": "modifier:m5:706172616d657465722d666f6c6465723a506172616d47726f7570426f6479",
+			"GroupId": "",
+			"Name": "身体"
+		},
+		{
+			"Id": "modifier:m6:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"GroupId": "",
+			"Name": "物理"
+		},
+		{
+			"Id": "ParamGroupMouth",
+			"GroupId": "",
+			"Name": "嘴巴"
+		},
+		{
+			"Id": "modifier:m12:706172616d657465722d666f6c6465723a506172616d47726f757042726f7773",
+			"GroupId": "",
+			"Name": "眉毛"
+		},
+		{
+			"Id": "modifier:m14:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"GroupId": "",
+			"Name": "物理"
+		},
+		{
+			"Id": "modifier:m16:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"GroupId": "",
+			"Name": "嘴巴"
+		},
+		{
+			"Id": "modifier:m17:706172616d657465722d666f6c6465723a506172616d47726f75704d6f757468",
+			"GroupId": "",
+			"Name": "嘴巴"
+		},
+		{
+			"Id": "modifier:m19:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"GroupId": "",
+			"Name": "嘴巴"
+		},
+		{
+			"Id": "modifier:m20:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"GroupId": "",
+			"Name": "物理"
+		},
+		{
+			"Id": "modifier:m21:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"GroupId": "",
+			"Name": "物理"
+		},
+		{
+			"Id": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
+			"GroupId": "",
+			"Name": "物理"
+		},
+		{
+			"Id": "modifier:m23:706172616d657465722d666f6c6465723a506172616d47726f757046616365",
+			"GroupId": "",
+			"Name": "面部"
+		},
+		{
+			"Id": "modifier:m24:706172616d657465722d666f6c6465723a506172616d47726f757046616365",
+			"GroupId": "",
+			"Name": "面部"
+		}
+	],
+	"Parts": [
+		{
+			"Id": "PartHead",
+			"Name": "头部"
+		},
+		{
+			"Id": "PartHairFront",
+			"Name": "前发"
+		},
+		{
+			"Id": "PartBody",
+			"Name": "身体"
+		},
+		{
+			"Id": "PartFace",
+			"Name": "面部"
+		},
+		{
+			"Id": "PartHeadAccessories",
+			"Name": "头部附件"
+		},
+		{
+			"Id": "PartExtra",
+			"Name": "附加物"
+		},
+		{
+			"Id": "PartHairBack",
+			"Name": "后发"
+		},
+		{
+			"Id": "PartHeadAccessories_2",
+			"Name": "头部附件"
+		}
+	],
+	"CombinedParameters": [
+		[
+			"ParamEyeBallX",
+			"ParamEyeBallY"
+		],
+		[
+			"ParamAngleX",
+			"ParamAngleY"
+		],
+		[
+			"ParamBodyAngleX",
+			"ParamBodyAngleY"
+		]
+	],
+	"Drawables": [
+		{
+			"Id": "ArtMeshFrontHair",
+			"Name": "ahoge"
+		},
+		{
+			"Id": "ArtMeshFrontHair2",
+			"Name": "hair_bangs_bow"
+		},
+		{
+			"Id": "ArtMeshLayer",
+			"Name": "twintail_L_center_wisp"
+		},
+		{
+			"Id": "ArtMeshFrontHair3",
+			"Name": "hair_bangs"
+		},
+		{
+			"Id": "ArtMeshFrontHair4",
+			"Name": "hair_bangs_L_inner"
+		},
+		{
+			"Id": "ArtMeshFrontHair5",
+			"Name": "hair_bangs_R_inner"
+		},
+		{
+			"Id": "ArtMeshFrontHair6",
+			"Name": "hair_bangs_L_upper"
+		},
+		{
+			"Id": "ArtMeshFrontHair7",
+			"Name": "hair_bangs_R_upper"
+		},
+		{
+			"Id": "ArtMeshFrontHairL",
+			"Name": "hair_side_L"
+		},
+		{
+			"Id": "ArtMeshFrontHairR",
+			"Name": "hair_side_R"
+		},
+		{
+			"Id": "ArtMeshFrontHair8",
+			"Name": "hair_side_L_wing"
+		},
+		{
+			"Id": "ArtMeshFrontHair9",
+			"Name": "hair_side_R_wing"
+		},
+		{
+			"Id": "ArtMeshFrontHair10",
+			"Name": "hair_side_L_outer"
+		},
+		{
+			"Id": "ArtMeshFrontHair11",
+			"Name": "hair_side_R_outer"
+		},
+		{
+			"Id": "ArtMeshFrontHair12",
+			"Name": "hair_bangs_crown_base"
+		},
+		{
+			"Id": "ArtMeshEyebrowL",
+			"Name": "brow_L"
+		},
+		{
+			"Id": "ArtMeshEyebrowR",
+			"Name": "brow_R"
+		},
+		{
+			"Id": "ArtMeshMouthClose",
+			"Name": "mouth_closed"
+		},
+		{
+			"Id": "ArtMeshMouth",
+			"Name": "mouth_tongue_out"
+		},
+		{
+			"Id": "ArtMeshMouth2",
+			"Name": "mouth_pout"
+		},
+		{
+			"Id": "ArtMeshMouth3",
+			"Name": "mouth_lip_open"
+		},
+		{
+			"Id": "ArtMeshMouth4",
+			"Name": "mouth_tongue"
+		},
+		{
+			"Id": "ArtMeshMouth5",
+			"Name": "mouth_cavity"
+		},
+		{
+			"Id": "ArtMeshIrides",
+			"Name": "eye_L_closed"
+		},
+		{
+			"Id": "ArtMeshIrides2",
+			"Name": "eye_R_closed"
+		},
+		{
+			"Id": "ArtMeshIrides3",
+			"Name": "eye_L_crease"
+		},
+		{
+			"Id": "ArtMeshIrides4",
+			"Name": "eye_R_crease"
+		},
+		{
+			"Id": "ArtMeshIrides5",
+			"Name": "eye_L_lashes_upper"
+		},
+		{
+			"Id": "ArtMeshIrides6",
+			"Name": "eye_R_lashes_upper"
+		},
+		{
+			"Id": "ArtMeshIrides7",
+			"Name": "eye_L_lashes_lower"
+		},
+		{
+			"Id": "ArtMeshIrides8",
+			"Name": "eye_R_lashes_lower"
+		},
+		{
+			"Id": "ArtMeshIrides9",
+			"Name": "eye_L_starry"
+		},
+		{
+			"Id": "ArtMeshIrides10",
+			"Name": "eye_R_starry"
+		},
+		{
+			"Id": "ArtMeshIrides11",
+			"Name": "eye_L_highlight_main"
+		},
+		{
+			"Id": "ArtMeshIrides12",
+			"Name": "eye_R_highlight_main"
+		},
+		{
+			"Id": "ArtMeshIrides13",
+			"Name": "eye_L_highlight_sub"
+		},
+		{
+			"Id": "ArtMeshIrides14",
+			"Name": "eye_R_highlight_sub"
+		},
+		{
+			"Id": "ArtMeshIrides15",
+			"Name": "eye_L_iris"
+		},
+		{
+			"Id": "ArtMeshIrides16",
+			"Name": "eye_R_iris"
+		},
+		{
+			"Id": "ArtMeshIrides17",
+			"Name": "eye_L_sclera"
+		},
+		{
+			"Id": "ArtMeshIrides18",
+			"Name": "eye_R_sclera"
+		},
+		{
+			"Id": "ArtMeshNose",
+			"Name": "nose"
+		},
+		{
+			"Id": "ArtMeshFace",
+			"Name": "face_base"
+		},
+		{
+			"Id": "ArtMeshFrontHair13",
+			"Name": "hair_side_L_far1533"
+		},
+		{
+			"Id": "ArtMeshFrontHair14",
+			"Name": "hair_side_R_far1730"
+		},
+		{
+			"Id": "ArtMeshFrontHair15",
+			"Name": "hair_side_L_wing_far1312"
+		},
+		{
+			"Id": "ArtMeshFrontHair16",
+			"Name": "hair_side_R_wing_far132"
+		},
+		{
+			"Id": "ArtMeshFrontHair17",
+			"Name": "hair_side_L_outer_far994"
+		},
+		{
+			"Id": "ArtMeshFrontHair18",
+			"Name": "hair_side_R_outer_far608"
+		},
+		{
+			"Id": "ArtMeshLayer2",
+			"Name": "maid_headdress"
+		},
+		{
+			"Id": "ArtMeshFace2",
+			"Name": "head_fin_L_front"
+		},
+		{
+			"Id": "ArtMeshFace3",
+			"Name": "head_fin_R_front"
+		},
+		{
+			"Id": "ArtMeshFace4",
+			"Name": "head_fin_L_fluff"
+		},
+		{
+			"Id": "ArtMeshFace5",
+			"Name": "head_fin_R_fluff"
+		},
+		{
+			"Id": "ArtMeshFace6",
+			"Name": "head_fin_L_back"
+		},
+		{
+			"Id": "ArtMeshFace7",
+			"Name": "head_fin_R_back"
+		},
+		{
+			"Id": "ArtMeshFrontHair19",
+			"Name": "hair_side_L_dark_outer"
+		},
+		{
+			"Id": "ArtMeshFrontHair20",
+			"Name": "hair_side_R_dark_outer"
+		},
+		{
+			"Id": "ArtMeshFrontHair21",
+			"Name": "hair_side_L_dark_inner"
+		},
+		{
+			"Id": "ArtMeshFrontHair22",
+			"Name": "hair_side_R_dark_inner"
+		},
+		{
+			"Id": "ArtMeshFrontHair23",
+			"Name": "hair_side_L_back"
+		},
+		{
+			"Id": "ArtMeshFrontHair24",
+			"Name": "hair_side_R_back"
+		},
+		{
+			"Id": "ArtMeshBottomwear",
+			"Name": "skirt_ribbon_tassel"
+		},
+		{
+			"Id": "ArtMeshBottomwear2",
+			"Name": "skirt_pleated"
+		},
+		{
+			"Id": "ArtMeshLayer3",
+			"Name": "badge_chest"
+		},
+		{
+			"Id": "ArtMeshNeckwear",
+			"Name": "collar_zipper"
+		},
+		{
+			"Id": "ArtMeshLayerL",
+			"Name": "shoulder_lace_L"
+		},
+		{
+			"Id": "ArtMeshLayerR",
+			"Name": "shoulder_lace_R"
+		},
+		{
+			"Id": "ArtMeshLayer4",
+			"Name": "bodice_chest"
+		},
+		{
+			"Id": "ArtMeshTopwear",
+			"Name": "jacket_torso"
+		},
+		{
+			"Id": "ArtMeshNeck",
+			"Name": "neck_shadow"
+		},
+		{
+			"Id": "ArtMeshLayer5",
+			"Name": "body_inner"
+		},
+		{
+			"Id": "ArtMeshNeckwear2",
+			"Name": "collar_back"
+		},
+		{
+			"Id": "ArtMeshHandwearL",
+			"Name": "arm_L"
+		},
+		{
+			"Id": "ArtMeshHandwearR",
+			"Name": "arm_R"
+		},
+		{
+			"Id": "ArtMeshTail",
+			"Name": "tail"
+		},
+		{
+			"Id": "ArtMeshBackHair",
+			"Name": "hair_back_strand_L_outer"
+		},
+		{
+			"Id": "ArtMeshBackHair2",
+			"Name": "hair_back_strand_R_outer"
+		},
+		{
+			"Id": "ArtMeshBackHair3",
+			"Name": "hair_back_strand_L_mid"
+		},
+		{
+			"Id": "ArtMeshBackHair4",
+			"Name": "hair_back_strand_R_mid"
+		},
+		{
+			"Id": "ArtMeshLayer6",
+			"Name": "back_hair"
+		},
+		{
+			"Id": "ArtMeshBackHairL",
+			"Name": "hair_back_outer_L"
+		},
+		{
+			"Id": "ArtMeshBackHairR",
+			"Name": "hair_back_outer_R"
+		},
+		{
+			"Id": "ArtMeshIrides_2",
+			"Name": "eye_L_closed（透过刘海）"
+		},
+		{
+			"Id": "ArtMeshIrides2_2",
+			"Name": "eye_R_closed（透过刘海）"
+		},
+		{
+			"Id": "ArtMeshIrides5_2",
+			"Name": "eye_L_lashes_upper（透过刘海）"
+		},
+		{
+			"Id": "ArtMeshIrides6_2",
+			"Name": "eye_R_lashes_upper（透过刘海）"
+		},
+		{
+			"Id": "ArtMeshFrontHair3_2",
+			"Name": "hair_bangs（透过刘海）"
+		},
+		{
+			"Id": "ArtMeshFrontHair2_2",
+			"Name": "hair_bangs_bow（透过刘海）"
+		},
+		{
+			"Id": "ArtMeshFrontHair4_2",
+			"Name": "hair_bangs_L_inner（透过刘海）"
+		},
+		{
+			"Id": "ArtMeshFrontHair5_2",
+			"Name": "hair_bangs_R_inner（透过刘海）"
+		},
+		{
+			"Id": "ArtMeshFrontHair7_2",
+			"Name": "hair_bangs_R_upper（透过刘海）"
+		},
+		{
+			"Id": "ArtMeshEyebrowL_2",
+			"Name": "brow_L（透过刘海）"
+		},
+		{
+			"Id": "ArtMeshEyebrowR_2",
+			"Name": "brow_R（透过刘海）"
+		}
+	]
+}

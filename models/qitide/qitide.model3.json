@@ -1,0 +1,85 @@
+{
+  "Version": 3,
+  "FileReferences": {
+    "Moc": "qitide.moc3",
+    "Textures": [
+      "qitide.4096/texture_00.png"
+    ],
+    "Physics": "qitide.physics3.json",
+    "DisplayInfo": "qitide.cdi3.json",
+    "Expressions": [
+      {
+        "Name": "开心",
+        "File": "qitide.studio_happy.exp3.json"
+      },
+      {
+        "Name": "专注",
+        "File": "qitide.studio_focused.exp3.json"
+      },
+      {
+        "Name": "俏皮眨眼",
+        "File": "qitide.studio_amused.exp3.json"
+      },
+      {
+        "Name": "困倦",
+        "File": "qitide.studio_sleepy.exp3.json"
+      },
+      {
+        "Name": "鼓腮害羞",
+        "File": "qitide.studio_shy.exp3.json"
+      },
+      {
+        "Name": "星芒惊喜",
+        "File": "qitide.studio_surprised.exp3.json"
+      },
+      {
+        "Name": "得意坏笑",
+        "File": "qitide.studio_smug.exp3.json"
+      }
+    ],
+    "Motions": {
+      "Idle": [
+        {
+          "File": "qitide.modifier_6d3237.motion3.json"
+        }
+      ],
+      "Blink": [
+        {
+          "File": "qitide.modifier_6d3238.motion3.json"
+        }
+      ],
+      "Nod": [
+        {
+          "File": "qitide.modifier_6d3239.motion3.json"
+        }
+      ],
+      "Shake": [
+        {
+          "File": "qitide.modifier_6d3330.motion3.json"
+        }
+      ],
+      "Talk": [
+        {
+          "File": "qitide.modifier_6d3331.motion3.json"
+        }
+      ]
+    }
+  },
+  "Groups": [
+    {
+      "Target": "Parameter",
+      "Name": "EyeBlink",
+      "Ids": [
+        "ParamEyeLOpen",
+        "ParamEyeROpen"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "LipSync",
+      "Ids": [
+        "ParamMouthOpenY"
+      ]
+    }
+  ]
+}
