@@ -1,4 +1,4 @@
-import { ByteWriter } from './binary';
+import { ByteWriter } from './binary.ts';
 
 /** One raster layer: straight (non-premultiplied) RGBA, placed at (left, top) on the document. */
 export interface PsdLayer {
