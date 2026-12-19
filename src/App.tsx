@@ -1,15 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { flushSync } from 'react-dom';
-import {
-  applyValanceToDocument,
-  persistValanceState,
-  readInitialValanceState,
-  runValanceRipple,
-  type ValanceAccentScheme,
-  type ValancePaletteId,
-  type ValanceSurfaceMode,
-} from './theme/valanceTheme';
+import { useThemeMode } from '@mizauka/valance-ui-react';
 import {
   Eye,
   EyeOff,
@@ -595,11 +586,13 @@ export function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
   const [privacyConfirmOpen, setPrivacyConfirmOpen] = useState<boolean>(false);
-  const [initialValance] = useState(readInitialValanceState);
-  const [theme, setTheme] = useState<'light' | 'dark'>(initialValance.theme);
-  const [valancePalette, setValancePalette] = useState<ValancePaletteId>(initialValance.palette);
-  const [valanceSurface, setValanceSurface] = useState<ValanceSurfaceMode>(initialValance.surface);
-  const [valanceAccent, setValanceAccent] = useState<ValanceAccentScheme>(initialValance.accent);
+  const {
+    resolvedTheme: theme,
+    paletteId: valancePalette,
+    surfaceMode: valanceSurface,
+    accentScheme: valanceAccent,
+    toggleTheme: toggleValanceTheme,
+  } = useThemeMode();
   const [manifest, setManifest] = useState<RigManifest | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -1511,17 +1504,7 @@ export function App() {
   }, [isObsMode, trackerRef]);
 
   useEffect(() => {
-    const state = {
-      theme,
-      palette: valancePalette,
-      surface: valanceSurface,
-      accent: valanceAccent,
-    };
-    persistValanceState(state);
-    const color = applyValanceToDocument(document, state);
-    document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
-      meta.setAttribute('content', color);
-    });
+    document.documentElement.style.colorScheme = theme;
     if (pipWindow && !pipWindow.closed) {
       syncMiniStageTheme(pipWindow, theme, document.documentElement.lang);
     }
@@ -2960,37 +2943,12 @@ export function App() {
     setRenderOptions((prev) => ({ ...prev, head9AxisEnabled: !(prev.head9AxisEnabled ?? true) }));
   }, []);
 
-  const handleToggleTheme = useCallback((event?: React.MouseEvent) => {
-    runValanceRipple(() => {
-      flushSync(() => {
-        setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
-      });
-    }, event);
-  }, []);
-
-  const handleSelectValancePalette = useCallback((id: ValancePaletteId, event?: React.MouseEvent) => {
-    runValanceRipple(() => {
-      flushSync(() => {
-        setValancePalette(id);
-      });
-    }, event);
-  }, []);
-
-  const handleSelectValanceSurface = useCallback((mode: ValanceSurfaceMode, event?: React.MouseEvent) => {
-    runValanceRipple(() => {
-      flushSync(() => {
-        setValanceSurface(mode);
-      });
-    }, event);
-  }, []);
-
-  const handleToggleValanceAccent = useCallback((event?: React.MouseEvent) => {
-    runValanceRipple(() => {
-      flushSync(() => {
-        setValanceAccent((prev) => (prev === 'default' ? 'swapped' : 'default'));
-      });
-    }, event);
-  }, []);
+  const handleToggleTheme = useCallback(
+    (event?: React.MouseEvent) => {
+      toggleValanceTheme(event?.nativeEvent);
+    },
+    [toggleValanceTheme],
+  );
 
   const handleChangeTrackingConfig = useCallback(
     (patch: Partial<FaceTrackingConfig>) => {
@@ -6521,10 +6479,6 @@ export function App() {
       {toolsOpen && !isObsMode && (
         <StudioTools
           mobile={isMobile} online={onlineLabel} theme={theme}
-          valancePalette={valancePalette} valanceSurface={valanceSurface} valanceAccent={valanceAccent}
-          onSelectValancePalette={handleSelectValancePalette}
-          onSelectValanceSurface={handleSelectValanceSurface}
-          onToggleValanceAccent={handleToggleValanceAccent}
           render={renderOptions} stageThemeLabel={stageThemeLabel}
           backdrop={md3Backdrop} music={musicChoice} customMusic={Boolean(customMusicUrl)}
           castCount={stageCast.guests.length + 1} accessoryCount={wornAccessories.length}

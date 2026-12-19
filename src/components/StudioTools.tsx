@@ -3,15 +3,19 @@ import { useRef, useState, type ReactNode } from 'react';
 import { useModalDialog } from '../hooks/useModalDialog';
 import {
   Check, Copy, Camera, ChevronDown, CircleHelp, Download, ExternalLink, EyeOff, Grid3X3, Layers, Link2,
-  Moon, Music2, Palette, Ribbon, Sun, Upload, Users, X,
+  Moon, Music2, Ribbon, Sun, Upload, Users, X,
 } from 'lucide-react';
 import {
-  VALANCE_PALETTES,
-  VALANCE_UI_COPY,
-  type ValanceAccentScheme,
-  type ValancePaletteId,
-  type ValanceSurfaceMode,
-} from '../theme/valanceTheme';
+  PRIDE_PALETTES,
+  STANDARD_PALETTES,
+  VlButton,
+  VlSegmentedControl,
+  useThemeMode,
+  type MonetHarmonyMode,
+  type SegmentOption,
+  type SurfaceMode,
+} from '@mizauka/valance-ui-react';
+import { VALANCE_PALETTE_NAMES, VALANCE_UI_COPY } from '../theme/valanceTheme';
 import { useI18n } from '../i18n/translations';
 import { ACCESSORY_COPY } from '../accessories/accessoryI18n';
 import { STAGE_COPY } from '../stage/stageI18n';
@@ -29,12 +33,6 @@ interface Props {
   mobile: boolean;
   online: string | null;
   theme: 'light' | 'dark';
-  valancePalette?: ValancePaletteId;
-  valanceSurface?: ValanceSurfaceMode;
-  valanceAccent?: ValanceAccentScheme;
-  onSelectValancePalette?: (id: ValancePaletteId, e?: React.MouseEvent) => void;
-  onSelectValanceSurface?: (mode: ValanceSurfaceMode, e?: React.MouseEvent) => void;
-  onToggleValanceAccent?: (e?: React.MouseEvent) => void;
   render: RenderOptions;
   stageThemeLabel?: string;
   backdrop: Md3Backdrop | null;
@@ -138,6 +136,30 @@ export function QQGroupDialog({ onClose }: { onClose: () => void }) {
 
 export function StudioTools(p: Props) {
   const { locale, t, getBgLabel } = useI18n();
+  const {
+    paletteId,
+    surfaceMode,
+    accentScheme,
+    monetSeed,
+    monetHarmony,
+    setPalette,
+    setSurfaceMode,
+    toggleAccent,
+    setMonetSeed,
+    setMonetHarmony,
+  } = useThemeMode();
+  const [showPride, setShowPride] = useState(false);
+  const valanceCopy = VALANCE_UI_COPY[locale];
+  const surfaceOptions: SegmentOption<SurfaceMode>[] = [
+    { value: 'monet', label: valanceCopy.surfaces.monet },
+    { value: 'simple', label: valanceCopy.surfaces.simple },
+    { value: 'oled', label: valanceCopy.surfaces.oled },
+  ];
+  const harmonyOptions: SegmentOption<MonetHarmonyMode>[] = [
+    { value: 'counterpoint', label: valanceCopy.harmonies.counterpoint },
+    { value: 'botanical', label: valanceCopy.harmonies.botanical },
+    { value: 'prism', label: valanceCopy.harmonies.prism },
+  ];
   const run = (action: () => void) => {
     p.onClose();
     action();
@@ -215,54 +237,94 @@ export function StudioTools(p: Props) {
         <button type="button" onClick={() => run(p.onHide)}><EyeOff />{t.hideChrome}</button>
         <button type="button" onClick={() => run(p.onTour)}><CircleHelp />{t.tourReplay}</button>
       </div>
-      {p.onSelectValancePalette && p.onSelectValanceSurface && (
-        <>
-          <h3>{VALANCE_UI_COPY[locale].sectionTitle}</h3>
-          <div className="valance-theme-block">
-            <div className="valance-palette-grid" role="group" aria-label={VALANCE_UI_COPY[locale].paletteLabel}>
-              {VALANCE_PALETTES.map((pal) => (
-                <button
-                  key={pal.id}
-                  type="button"
-                  className="valance-palette-chip"
-                  aria-pressed={(p.valancePalette ?? 'valance') === pal.id}
-                  onClick={(e) => p.onSelectValancePalette?.(pal.id, e)}
-                >
-                  <span className="valance-palette-dots" aria-hidden="true">
-                    <span className="valance-palette-dot" style={{ background: pal.primaryHex }} />
-                    <span className="valance-palette-dot" style={{ background: pal.secondaryHex }} />
-                  </span>
-                  <span className="truncate">{pal.names[locale]}</span>
-                </button>
-              ))}
-            </div>
-            <div className="valance-surface-row" role="group" aria-label={VALANCE_UI_COPY[locale].surfaceLabel}>
-              {(['monet', 'simple', 'oled'] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  className="valance-surface-btn"
-                  aria-pressed={(p.valanceSurface ?? 'monet') === mode}
-                  onClick={(e) => p.onSelectValanceSurface?.(mode, e)}
-                >
-                  {VALANCE_UI_COPY[locale].surfaces[mode]}
-                </button>
-              ))}
-            </div>
-            {p.onToggleValanceAccent && (
+      <h3>{valanceCopy.sectionTitle}</h3>
+      <div className="valance-theme-block">
+        <div className="valance-palette-grid" role="group" aria-label={valanceCopy.paletteLabel}>
+          {STANDARD_PALETTES.map((pal) => (
+            <button
+              key={pal.id}
+              type="button"
+              className="valance-palette-chip"
+              aria-pressed={paletteId === pal.id}
+              onClick={(e) => setPalette(pal.id, e.nativeEvent)}
+            >
+              <span className="valance-palette-dots" aria-hidden="true">
+                <span className="valance-palette-dot" style={{ background: pal.primaryHex }} />
+                <span className="valance-palette-dot" style={{ background: pal.secondaryHex }} />
+              </span>
+              <span className="truncate">{VALANCE_PALETTE_NAMES[pal.id]?.[locale] ?? pal.name}</span>
+            </button>
+          ))}
+        </div>
+
+        <VlSegmentedControl
+          value={surfaceMode}
+          options={surfaceOptions}
+          size="sm"
+          fullWidth
+          ariaLabel={valanceCopy.surfaceLabel}
+          onChange={(mode, ev) => setSurfaceMode(mode, ev?.nativeEvent)}
+        />
+
+        <div className="valance-monet-row">
+          <input
+            type="color"
+            value={monetSeed}
+            aria-label={valanceCopy.monetLabel}
+            className="valance-monet-input"
+            onChange={(e) => setMonetSeed(e.target.value)}
+          />
+          <VlSegmentedControl
+            value={monetHarmony}
+            options={harmonyOptions}
+            size="sm"
+            fullWidth
+            ariaLabel={valanceCopy.monetLabel}
+            onChange={(mode, ev) => setMonetHarmony(mode, ev?.nativeEvent)}
+          />
+        </div>
+
+        <div className="valance-action-row">
+          <VlButton
+            size="sm"
+            shape="pill"
+            variant={accentScheme === 'swapped' ? 'primary-soft' : 'outline'}
+            icon="palette"
+            onClick={(e) => toggleAccent(e.nativeEvent)}
+          >
+            {valanceCopy.swapAccent}
+          </VlButton>
+          <VlButton
+            size="sm"
+            shape="pill"
+            variant={showPride ? 'primary-soft' : 'outline'}
+            icon="sparkles"
+            onClick={() => setShowPride((v) => !v)}
+          >
+            {valanceCopy.prideLabel}
+          </VlButton>
+        </div>
+
+        {showPride && (
+          <div className="valance-palette-grid" role="group" aria-label={valanceCopy.prideLabel}>
+            {PRIDE_PALETTES.map((pal) => (
               <button
+                key={pal.id}
                 type="button"
                 className="valance-palette-chip"
-                aria-pressed={p.valanceAccent === 'swapped'}
-                onClick={(e) => p.onToggleValanceAccent?.(e)}
+                aria-pressed={paletteId === pal.id}
+                onClick={(e) => setPalette(pal.id, e.nativeEvent)}
               >
-                <Palette size={14} />
-                <span>{VALANCE_UI_COPY[locale].swapAccent}</span>
+                <span className="valance-palette-dots" aria-hidden="true">
+                  <span className="valance-palette-dot" style={{ background: pal.primaryHex }} />
+                  <span className="valance-palette-dot" style={{ background: pal.secondaryHex }} />
+                </span>
+                <span className="truncate">{pal.name}</span>
               </button>
-            )}
+            ))}
           </div>
-        </>
-      )}
+        )}
+      </div>
       <h3>{t.communityLinks} {p.online && <span className="font-normal"> · {p.online}</span>}</h3>
       <div className="tool-links">
         {sources.map(([href, name, title, icon]) => (

@@ -1,6 +1,7 @@
 import { useModalDialog } from '../hooks/useModalDialog';
 import React from 'react';
-import { Keyboard, X } from 'lucide-react';
+import { Keyboard } from 'lucide-react';
+import { VlIconButton, VlKbd } from '@mizauka/valance-ui-react';
 import { useI18n } from '../i18n/translations';
 import { useStudioExtras } from './studioI18nExtras';
 
@@ -28,7 +29,7 @@ export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = React.memo(({
       }}
     >
       <div
-        className="w-full max-w-[440px] rounded-[22px] hig-material-elevated overflow-hidden flex flex-col palette-enter"
+        className="w-full max-w-[440px] rounded-none hig-material-elevated overflow-hidden flex flex-col palette-enter"
         style={{ maxHeight: '80dvh' }}
       >
         <div
@@ -45,33 +46,26 @@ export const ShortcutHelpModal: React.FC<ShortcutHelpModalProps> = React.memo(({
             </div>
           </div>
 
-          <button
-            type="button"
+          <VlIconButton
+            icon="close"
+            size="sm"
+            variant="neutral"
             onClick={onClose}
             aria-label={t.guideDismiss}
-            className="md3-interactive w-8 h-8 rounded-full flex items-center justify-center cursor-pointer"
-            style={{
-              background: 'var(--md-sys-color-surface-container-high)',
-              color: 'var(--md-sys-color-on-surface-variant)',
-            }}
-          >
-            <X className="w-4 h-4" />
-          </button>
+          />
         </div>
 
         <div className="flex-1 overflow-y-auto studio-scroll p-3 flex flex-col gap-1">
           {extras.shortcutItems.map((item, idx) => (
             <div
               key={idx}
-              className="px-3 py-2 rounded-[12px] flex items-center justify-between gap-3"
+              className="px-3 py-2 rounded-none flex items-center justify-between gap-3"
               style={{ background: 'var(--md-sys-color-surface-container-low)' }}
             >
               <span className="text-[12.5px] font-medium">{item.label}</span>
               <div className="flex items-center gap-1 shrink-0">
                 {item.keys.map((k, ki) => (
-                  <kbd key={ki} className="studio-kbd">
-                    {k === '⌘' && !apple ? 'Ctrl' : k}
-                  </kbd>
+                  <VlKbd key={ki}>{k === '⌘' && !apple ? 'Ctrl' : k}</VlKbd>
                 ))}
               </div>
             </div>
