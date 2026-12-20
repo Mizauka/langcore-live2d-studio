@@ -11,9 +11,11 @@ class StageViewport extends StatefulWidget {
   const StageViewport({
     super.key,
     required this.onOpenCommandPalette,
+    this.pureObsMode = false,
   });
 
   final VoidCallback onOpenCommandPalette;
+  final bool pureObsMode;
 
   @override
   State<StageViewport> createState() => _StageViewportState();
@@ -59,65 +61,76 @@ class _StageViewportState extends State<StageViewport> {
       BackdropMode.transparent => t.bgBase,
     };
 
+    final bool pure = widget.pureObsMode;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Top Workbench Tab Bar matching ValanceFlutter
-        Container(
-          decoration: BoxDecoration(
-            color: t.bgSurface,
-            border: Border(bottom: BorderSide(color: t.dividerHairline)),
-          ),
-          child: VlTabBar(
-            tabs: [
-              VlTabItem(
-                id: 'stage',
-                title: modelTitle,
-                icon: 'monitor',
-                pinned: true,
-              ),
-            ],
-            activeId: 'stage',
-            onSelect: (_) {},
-            actions: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                VlIconButton(
-                  icon: 'folder-open',
-                  size: VlIconButtonSize.sm,
-                  tone: VlIconButtonTone.neutral,
-                  tooltip: ctrl.tr('打开 .l2rig.json 模型 (Ctrl+O)', 'Open model (Ctrl+O)'),
-                  onPressed: ctrl.openModelDialog,
-                ),
-                const SizedBox(width: 4),
-                VlIconButton(
-                  icon: 'refresh',
-                  size: VlIconButtonSize.sm,
-                  tone: VlIconButtonTone.neutral,
-                  tooltip: ctrl.tr('热重载当前模型 (Ctrl+R)', 'Reload rig (Ctrl+R)'),
-                  onPressed: () => unawaited(ctrl.reloadRig()),
-                ),
-                const SizedBox(width: 4),
-                VlIconButton(
-                  icon: 'download',
-                  size: VlIconButtonSize.sm,
-                  tone: VlIconButtonTone.secondary,
-                  tooltip: ctrl.tr('渲染 D3D11 PNG 快照', 'Render D3D11 PNG snapshot'),
-                  onPressed: () => unawaited(ctrl.captureSnapshotToTemp()),
-                ),
-                const SizedBox(width: 4),
-                VlButton(
-                  size: VlButtonSize.sm,
-                  variant: VlButtonVariant.neutral,
-                  shape: VlButtonShape.pill,
-                  icon: 'search',
-                  onPressed: widget.onOpenCommandPalette,
-                  child: Text(ctrl.tr('命令 Ctrl+K', 'Commands Ctrl+K')),
+        if (!pure)
+          // Top Workbench Tab Bar matching ValanceFlutter
+          Container(
+            decoration: BoxDecoration(
+              color: t.bgSurface,
+              border: Border(bottom: BorderSide(color: t.dividerHairline)),
+            ),
+            child: VlTabBar(
+              tabs: [
+                VlTabItem(
+                  id: 'stage',
+                  title: modelTitle,
+                  icon: 'monitor',
+                  pinned: true,
                 ),
               ],
+              activeId: 'stage',
+              onSelect: (_) {},
+              actions: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  VlIconButton(
+                    icon: 'folder-open',
+                    size: VlIconButtonSize.sm,
+                    tone: VlIconButtonTone.neutral,
+                    tooltip: ctrl.tr('打开 .l2rig.json 模型 (Ctrl+O)', 'Open model (Ctrl+O)'),
+                    onPressed: ctrl.openModelDialog,
+                  ),
+                  const SizedBox(width: 4),
+                  VlIconButton(
+                    icon: 'refresh',
+                    size: VlIconButtonSize.sm,
+                    tone: VlIconButtonTone.neutral,
+                    tooltip: ctrl.tr('热重载当前模型 (Ctrl+R)', 'Reload rig (Ctrl+R)'),
+                    onPressed: () => unawaited(ctrl.reloadRig()),
+                  ),
+                  const SizedBox(width: 4),
+                  VlIconButton(
+                    icon: 'download',
+                    size: VlIconButtonSize.sm,
+                    tone: VlIconButtonTone.secondary,
+                    tooltip: ctrl.tr('渲染 D3D11 PNG 快照', 'Render D3D11 PNG snapshot'),
+                    onPressed: () => unawaited(ctrl.captureSnapshotToTemp()),
+                  ),
+                  const SizedBox(width: 4),
+                  VlIconButton(
+                    icon: 'maximize',
+                    size: VlIconButtonSize.sm,
+                    tone: VlIconButtonTone.neutral,
+                    tooltip: ctrl.tr('主窗口 OBS 纯净模式 (F11)', 'Pure OBS Stage Mode (F11)'),
+                    onPressed: () => ctrl.togglePureObsMode(true),
+                  ),
+                  const SizedBox(width: 4),
+                  VlButton(
+                    size: VlButtonSize.sm,
+                    variant: VlButtonVariant.neutral,
+                    shape: VlButtonShape.pill,
+                    icon: 'search',
+                    onPressed: widget.onOpenCommandPalette,
+                    child: Text(ctrl.tr('命令 Ctrl+K', 'Commands Ctrl+K')),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
 
         // Center Live Direct3D 11 GPU Surface
         Expanded(
@@ -160,7 +173,7 @@ class _StageViewportState extends State<StageViewport> {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        if (ctrl.view.backdrop == BackdropMode.transparent)
+                        if (ctrl.view.backdrop == BackdropMode.transparent && !pure)
                           CustomPaint(
                             painter: _CheckerboardPainter(
                               light: t.isDark
@@ -172,7 +185,11 @@ class _StageViewportState extends State<StageViewport> {
                             ),
                           )
                         else
-                          ColoredBox(color: stageBg),
+                          ColoredBox(
+                            color: pure && ctrl.view.backdrop == BackdropMode.transparent
+                                ? const Color(0xFF00B140)
+                                : stageBg,
+                          ),
 
                         if (ctrl.textureId != null)
                           Positioned.fill(
@@ -220,40 +237,53 @@ class _StageViewportState extends State<StageViewport> {
                             ),
                           ),
 
-                        // Compact top-left live badge pill on stage
-                        Positioned(
-                          left: 12,
-                          top: 12,
-                          child: Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              VlBadge(
-                                tone: ctrl.engineStatus.modelLoaded
-                                    ? VlTone.primary
-                                    : VlTone.warning,
-                                dot: true,
-                                child: Text(
-                                  ctrl.engineStatus.modelLoaded
-                                      ? 'D3D11 · ${ctrl.engineStatus.partCount} layers · ${ctrl.engineStatus.fps.round()} FPS'
-                                      : ctrl.tr('未加载模型', 'No model'),
-                                ),
-                              ),
-                              if (ctrl.vtsStatus.receiving)
+                        // Compact top-left live badge pill on stage (hidden in pure OBS mode)
+                        if (!pure)
+                          Positioned(
+                            left: 12,
+                            top: 12,
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
                                 VlBadge(
-                                  tone: VlTone.success,
+                                  tone: ctrl.engineStatus.modelLoaded
+                                      ? VlTone.primary
+                                      : VlTone.warning,
                                   dot: true,
-                                  child: Text('VTS ${ctrl.vtsStatus.pps} pps'),
+                                  child: Text(
+                                    ctrl.engineStatus.modelLoaded
+                                        ? 'D3D11 · ${ctrl.engineStatus.fps.round()} FPS${ctrl.engineStatus.renderMs > 0 ? ' (${ctrl.engineStatus.renderMs.toStringAsFixed(1)}ms)' : ''}'
+                                        : ctrl.tr('未加载模型', 'No model'),
+                                  ),
                                 ),
-                              if (ctrl.controlServer.isRunning)
-                                VlBadge(
-                                  tone: VlTone.secondary,
-                                  dot: true,
-                                  child: Text('MCP :${ctrl.controlServer.port}'),
-                                ),
-                            ],
+                                if (ctrl.obs.spoutActive)
+                                  const VlBadge(
+                                    tone: VlTone.success,
+                                    dot: true,
+                                    child: Text('Spout2 LIVE'),
+                                  ),
+                                if (ctrl.obs.cleanWindowOpen)
+                                  VlBadge(
+                                    tone: VlTone.primary,
+                                    dot: true,
+                                    child: Text('OBS ${ctrl.obs.width}×${ctrl.obs.height}'),
+                                  ),
+                                if (ctrl.vtsStatus.receiving)
+                                  VlBadge(
+                                    tone: VlTone.success,
+                                    dot: true,
+                                    child: Text('VTS ${ctrl.vtsStatus.pps} pps'),
+                                  ),
+                                if (ctrl.controlServer.isRunning)
+                                  VlBadge(
+                                    tone: VlTone.secondary,
+                                    dot: true,
+                                    child: Text('MCP :${ctrl.controlServer.port}'),
+                                  ),
+                              ],
+                            ),
                           ),
-                        ),
                       ],
                     ),
                   ),
@@ -263,8 +293,9 @@ class _StageViewportState extends State<StageViewport> {
           ),
         ),
 
-        // Bottom Flat Stage Controls Strip
-        Container(
+        if (!pure)
+          // Bottom Flat Stage Controls Strip
+          Container(
           padding: EdgeInsets.symmetric(horizontal: scale.panePad, vertical: 8),
           decoration: BoxDecoration(
             color: t.bgSurface,

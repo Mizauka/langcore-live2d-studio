@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:valance_ui/valance_ui.dart';
 
+import '../../models/studio_models.dart';
 import '../../state/studio_controller.dart';
 
 class SettingsPanel extends StatelessWidget {
@@ -110,6 +113,31 @@ class SettingsPanel extends StatelessWidget {
                   themeController: theme,
                   locale: ctrl.locale.locale,
                   compact: true,
+                ),
+                const SizedBox(height: 16),
+
+                VlSectionHeader(
+                  title: ctrl.tr('渲染帧率上限 (Target FPS)', 'Render Frame Rate (FPS)'),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final fps in kTargetFpsPresets)
+                      VlTag(
+                        clickable: true,
+                        active: ctrl.view.targetFps == fps,
+                        tone: fps >= 120 || fps == 0
+                            ? VlTone.secondary
+                            : VlTone.primary,
+                        size: VlTagSize.sm,
+                        onTap: () => unawaited(ctrl.setTargetFps(fps)),
+                        child: Text(
+                          fps == 0 ? ctrl.tr('不限', 'Unlimited') : '$fps FPS',
+                        ),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 16),
                 const VlDivider(),

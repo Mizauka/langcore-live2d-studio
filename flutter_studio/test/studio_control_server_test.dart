@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qitide_studio/models/studio_models.dart';
@@ -97,6 +98,38 @@ class _MockDelegate implements StudioControlDelegate {
   @override
   Future<void> applyViewPatch(Map<String, dynamic> patch) async {
     actions.add('view:${patch.keys.join(',')}');
+  }
+
+  final Map<String, dynamic> obsState = {
+    'spoutEnabled': false,
+    'spoutActive': false,
+    'spoutSenderName': 'QiTide LangRig Studio',
+    'cleanWindowOpen': false,
+    'width': 1080,
+    'height': 1080,
+    'backdrop': 'transparent',
+    'pureObsMode': false,
+  };
+
+  @override
+  Map<String, dynamic> getObsStatusSnapshot() => Map<String, dynamic>.from(obsState);
+
+  @override
+  Future<Map<String, dynamic>> applyObsPatch(Map<String, dynamic> body) async {
+    obsState.addAll(body);
+    if (body['spoutEnabled'] is bool) obsState['spoutActive'] = body['spoutEnabled'];
+    actions.add('obs:${body.keys.join(',')}');
+    return {'ok': true, 'obs': getObsStatusSnapshot()};
+  }
+
+  @override
+  Future<Uint8List?> captureObsFramePng({
+    int? width,
+    int? height,
+    String? backdrop,
+  }) async {
+    // Minimal PNG magic header for test verification
+    return Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
   }
 
   @override
@@ -206,6 +239,39 @@ void main() {
     final (s9, _) = await _httpJson('POST', '$base/api/agent/interrupt', {'resetState': true});
     expect(s9, 200);
     expect(delegate.state, 'idle');
-    expect(delegate.logs.length, greaterThanOrEqualTo(9));
+
+    // OBS status, config patch, Browser Source HTML, and live PNG frame
+    final (s10, obsPatchRes) = await _httpJson('POST', '$base/api/studio/obs', {
+      'spoutEnabled': true,
+      'backdrop': 'chromaGreen',
+      'width': 1920,
+      'height': 1080,
+    });
+    expect(s10, 200);
+    expect(obsPatchRes['obs']['spoutActive'], isTrue);
+    expect(obsPatchRes['obs']['backdrop'], 'chromaGreen');
+
+    final (s11, obsStatusRes) = await _httpJson('GET', '$base/api/obs/status');
+    expect(s11, 200);
+    expect(obsStatusRes['browserSourceUrl'], '$base/obs');
+
+    final client = HttpClient();
+    try {
+      final htmlReq = await client.getUrl(Uri.parse('$base/obs?fps=30'));
+      final htmlRes = await htmlReq.close();
+      final htmlBody = await utf8.decoder.bind(htmlRes).join();
+      expect(htmlRes.statusCode, 200);
+      expect(htmlBody, contains('QiTide OBS Browser Source'));
+
+      final pngReq = await client.getUrl(Uri.parse('$base/api/obs/frame.png'));
+      final pngRes = await pngReq.close();
+      final pngBytes = await pngRes.fold<List<int>>([], (a, b) => a..addAll(b));
+      expect(pngRes.statusCode, 200);
+      expect(pngBytes.take(4).toList(), [0x89, 0x50, 0x4E, 0x47]);
+    } finally {
+      client.close(force: true);
+    }
+
+    expect(delegate.logs.length, greaterThanOrEqualTo(11));
   });
 }

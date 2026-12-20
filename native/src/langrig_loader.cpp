@@ -728,6 +728,60 @@ bool LangRigEngine::RenderPoseToRgba(
   return true;
 }
 
+bool LangRigEngine::CaptureCurrentFramePng(
+    const ViewConfig& viewOverride,
+    uint32_t width,
+    uint32_t height,
+    std::vector<uint8_t>& outPng) {
+  outPng.clear();
+  if (!device_ || !context_ || !modelLoaded_ || width == 0 || height == 0) return false;
+  width = std::clamp(width, 64u, 2560u);
+  height = std::clamp(height, 64u, 2560u);
+
+  if (obsCapW_ != width || obsCapH_ != height || !obsCapRtTex_ || !obsCapRtv_ || !obsCapStagingTex_) {
+    obsCapStagingTex_.Reset();
+    obsCapRtv_.Reset();
+    obsCapRtTex_.Reset();
+
+    D3D11_TEXTURE2D_DESC rtDesc = {};
+    rtDesc.Width = width;
+    rtDesc.Height = height;
+    rtDesc.MipLevels = 1;
+    rtDesc.ArraySize = 1;
+    rtDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    rtDesc.SampleDesc.Count = 1;
+    rtDesc.Usage = D3D11_USAGE_DEFAULT;
+    rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    if (FAILED(device_->CreateTexture2D(&rtDesc, nullptr, &obsCapRtTex_))) return false;
+    if (FAILED(device_->CreateRenderTargetView(obsCapRtTex_.Get(), nullptr, &obsCapRtv_))) return false;
+
+    D3D11_TEXTURE2D_DESC stDesc = rtDesc;
+    stDesc.Usage = D3D11_USAGE_STAGING;
+    stDesc.BindFlags = 0;
+    stDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(device_->CreateTexture2D(&stDesc, nullptr, &obsCapStagingTex_))) return false;
+
+    obsCapW_ = width;
+    obsCapH_ = height;
+  }
+
+  RenderCleanFeed(viewOverride, obsCapRtv_.Get(), width, height);
+  context_->CopyResource(obsCapStagingTex_.Get(), obsCapRtTex_.Get());
+
+  D3D11_MAPPED_SUBRESOURCE mapped = {};
+  if (FAILED(context_->Map(obsCapStagingTex_.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
+  const bool ok = qitide::EncodePixelBufferToPngWic(
+      static_cast<const uint8_t*>(mapped.pData),
+      width,
+      height,
+      mapped.RowPitch,
+      true,
+      viewOverride.transparentBg,
+      outPng);
+  context_->Unmap(obsCapStagingTex_.Get(), 0);
+  return ok;
+}
+
 bool LangRigEngine::RenderPoseToPng(
     const json& paramsPatchJson,
     uint32_t width,

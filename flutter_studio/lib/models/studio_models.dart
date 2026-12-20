@@ -120,6 +120,8 @@ class EngineStatus {
       'smug',
     ],
     this.fps = 60.0,
+    this.targetFps = 60,
+    this.renderMs = 0.0,
     this.hotReloadCount = 0,
     this.message = '',
   });
@@ -135,10 +137,16 @@ class EngineStatus {
   final int parameterCount;
   final List<String> expressions;
   final double fps;
+  final int targetFps;
+  final double renderMs;
   final int hotReloadCount;
   final String message;
 
-  factory EngineStatus.fromJson(Map<String, dynamic> j) {
+  factory EngineStatus.fromJson(
+    Map<String, dynamic> j, {
+    int? targetFpsOverride,
+    double? renderMsOverride,
+  }) {
     final exprRaw = j['expressions'];
     final exprs = exprRaw is List
         ? exprRaw.map((e) => e.toString()).toList()
@@ -165,6 +173,8 @@ class EngineStatus {
       parameterCount: (j['parameterCount'] as num?)?.toInt() ?? 68,
       expressions: exprs,
       fps: (j['fps'] as num?)?.toDouble() ?? 60.0,
+      targetFps: targetFpsOverride ?? (j['targetFps'] as num?)?.toInt() ?? 60,
+      renderMs: renderMsOverride ?? (j['renderMs'] as num?)?.toDouble() ?? 0.0,
       hotReloadCount: (j['hotReloadCount'] as num?)?.toInt() ?? 0,
       message: (j['message'] ?? '').toString(),
     );
@@ -182,6 +192,8 @@ class EngineStatus {
     'parameterCount': parameterCount,
     'expressions': expressions,
     'fps': double.parse(fps.toStringAsFixed(1)),
+    'targetFps': targetFps,
+    'renderMs': double.parse(renderMs.toStringAsFixed(2)),
     'hotReloadCount': hotReloadCount,
     'message': message,
   };
@@ -352,6 +364,8 @@ class PhysicsSettings {
   }
 }
 
+const List<int> kTargetFpsPresets = [30, 60, 90, 120, 144, 240, 0];
+
 class ViewSettings {
   ViewSettings({
     this.zoom = 1.02,
@@ -362,6 +376,7 @@ class ViewSettings {
     this.head9AxisEnabled = true,
     this.gazeFollowCursor = true,
     this.renderPaused = false,
+    this.targetFps = 60,
   });
 
   double zoom;
@@ -372,6 +387,7 @@ class ViewSettings {
   bool head9AxisEnabled;
   bool gazeFollowCursor;
   bool renderPaused;
+  int targetFps;
 
   Map<String, dynamic> toEngineJson({required String valanceBgHex}) {
     final bool transparent =
@@ -392,6 +408,7 @@ class ViewSettings {
       'showMeshWireframe': showMeshWireframe,
       'head9AxisEnabled': head9AxisEnabled,
       'renderPaused': renderPaused,
+      'targetFps': targetFps,
     };
   }
 
@@ -404,6 +421,90 @@ class ViewSettings {
     'head9AxisEnabled': head9AxisEnabled,
     'gazeFollowCursor': gazeFollowCursor,
     'renderPaused': renderPaused,
+    'targetFps': targetFps,
+  };
+}
+
+class ObsSettings {
+  ObsSettings({
+    this.spoutEnabled = false,
+    this.spoutActive = false,
+    this.spoutSenderName = 'QiTide LangRig Studio',
+    this.cleanWindowOpen = false,
+    this.width = 1080,
+    this.height = 1080,
+    this.backdrop = 'transparent',
+    this.alwaysOnTop = false,
+    this.clickThrough = false,
+    this.followStudioView = true,
+    this.zoom = 1.02,
+    this.panX = 0.0,
+    this.panY = 0.0,
+    this.pureObsMode = false,
+  });
+
+  bool spoutEnabled;
+  bool spoutActive;
+  String spoutSenderName;
+  bool cleanWindowOpen;
+  int width;
+  int height;
+  String backdrop; // transparent | chromaGreen | chromaBlue | dark | #RRGGBB
+  bool alwaysOnTop;
+  bool clickThrough;
+  bool followStudioView;
+  double zoom;
+  double panX;
+  double panY;
+  bool pureObsMode;
+
+  void applyNativeJson(Map<String, dynamic> j) {
+    if (j['spoutEnabled'] is bool) spoutEnabled = j['spoutEnabled'] as bool;
+    if (j['spoutActive'] is bool) spoutActive = j['spoutActive'] as bool;
+    if (j['spoutSenderName'] is String && (j['spoutSenderName'] as String).isNotEmpty) {
+      spoutSenderName = j['spoutSenderName'] as String;
+    }
+    if (j['cleanWindowOpen'] is bool) cleanWindowOpen = j['cleanWindowOpen'] as bool;
+    if (j['width'] is num) width = (j['width'] as num).toInt().clamp(160, 3840);
+    if (j['height'] is num) height = (j['height'] as num).toInt().clamp(160, 2160);
+    if (j['backdrop'] is String && (j['backdrop'] as String).isNotEmpty) {
+      backdrop = j['backdrop'] as String;
+    }
+    if (j['alwaysOnTop'] is bool) alwaysOnTop = j['alwaysOnTop'] as bool;
+    if (j['clickThrough'] is bool) clickThrough = j['clickThrough'] as bool;
+    if (j['followStudioView'] is bool) {
+      followStudioView = j['followStudioView'] as bool;
+    }
+    if (j['zoom'] is num) zoom = (j['zoom'] as num).toDouble().clamp(0.35, 3.0);
+    if (j['panX'] is num) panX = (j['panX'] as num).toDouble().clamp(-1.5, 1.5);
+    if (j['panY'] is num) panY = (j['panY'] as num).toDouble().clamp(-1.5, 1.5);
+  }
+
+  void applyPatch(Map<String, dynamic> j) {
+    applyNativeJson(j);
+    if (j['pureObsMode'] is bool) pureObsMode = j['pureObsMode'] as bool;
+  }
+
+  Map<String, dynamic> toEngineJson() => {
+    'spoutEnabled': spoutEnabled,
+    'spoutSenderName': spoutSenderName,
+    'cleanWindowOpen': cleanWindowOpen,
+    'width': width,
+    'height': height,
+    'backdrop': backdrop,
+    'alwaysOnTop': alwaysOnTop,
+    'clickThrough': clickThrough,
+    'followStudioView': followStudioView,
+    'zoom': zoom,
+    'panX': panX,
+    'panY': panY,
+  };
+
+  Map<String, dynamic> toStatusJson({required String browserSourceUrl}) => {
+    ...toEngineJson(),
+    'spoutActive': spoutActive,
+    'pureObsMode': pureObsMode,
+    'browserSourceUrl': browserSourceUrl,
   };
 }
 

@@ -5,22 +5,31 @@
 #include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
+#include <intrin.h>
+#include <mmsystem.h>
+#include <objbase.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "langrig_engine.hpp"
+#include "obs_output_window.hpp"
+#include "spout_sender.hpp"
 #include "vts_udp_tracker.hpp"
 
 namespace {
@@ -28,6 +37,12 @@ namespace {
 namespace fs = std::filesystem;
 using Microsoft::WRL::ComPtr;
 using nlohmann::json;
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+
+constexpr int kSurfaceCount = 3;
 
 fs::path GetExecutableDirectory() {
   wchar_t buf[MAX_PATH * 4] = {};
@@ -46,6 +61,25 @@ bool ParseHexColorRgb(const std::string& hex, float& r, float& g, float& b) {
   g = static_cast<float>((v >> 8) & 0xFF) / 255.0f;
   b = static_cast<float>(v & 0xFF) / 255.0f;
   return true;
+}
+
+void ApplyBackdropToView(const std::string& backdrop, langrig::ViewConfig& cfg) {
+  if (backdrop == "transparent") {
+    cfg.transparentBg = true;
+    cfg.bgR = cfg.bgG = cfg.bgB = 0.0f;
+    return;
+  }
+  cfg.transparentBg = false;
+  if (backdrop == "chromaGreen") {
+    ParseHexColorRgb("#00B140", cfg.bgR, cfg.bgG, cfg.bgB);
+  } else if (backdrop == "chromaBlue") {
+    ParseHexColorRgb("#0047BB", cfg.bgR, cfg.bgG, cfg.bgB);
+  } else if (backdrop == "dark") {
+    ParseHexColorRgb("#0B1018", cfg.bgR, cfg.bgG, cfg.bgB);
+  } else if (!ParseHexColorRgb(backdrop, cfg.bgR, cfg.bgG, cfg.bgB)) {
+    cfg.transparentBg = true;
+    cfg.bgR = cfg.bgG = cfg.bgB = 0.0f;
+  }
 }
 
 std::string GetMapString(const flutter::EncodableMap* m, const char* key,
@@ -92,6 +126,11 @@ double GetMapDouble(const flutter::EncodableMap* m, const char* key,
   return fallback;
 }
 
+int SanitizeTargetFps(int fps) {
+  if (fps <= 0) return 0;  // 0 = Unlimited
+  return std::clamp(fps, 15, 360);
+}
+
 struct SharedSurface {
   ComPtr<ID3D11Texture2D> texture;
   ComPtr<ID3D11RenderTargetView> rtv;
@@ -135,6 +174,26 @@ bool CreateD3D11Device(IDXGIAdapter* preferred_adapter,
   return SUCCEEDED(hr) && outDevice && outContext;
 }
 
+struct ObsConfig {
+  bool spoutEnabled = false;
+  std::string spoutSenderName = "QiTide LangRig Studio";
+  bool cleanWindowOpen = false;
+  uint32_t width = 1080;
+  uint32_t height = 1080;
+  std::string backdrop = "transparent";  // transparent | chromaGreen | chromaBlue | dark | #RRGGBB
+  bool alwaysOnTop = false;
+  bool clickThrough = false;
+  bool followStudioView = true;
+  float zoom = 1.02f;
+  float panX = 0.0f;
+  float panY = 0.0f;
+};
+
+struct UiEvent {
+  std::string method;
+  flutter::EncodableValue payload;
+};
+
 }  // namespace
 
 struct LangRigFlutterBridge::Impl {
@@ -148,8 +207,12 @@ struct LangRigFlutterBridge::Impl {
   ComPtr<ID3D11Device> d3d_device;
   ComPtr<ID3D11DeviceContext> d3d_context;
 
+  // Protects all D3D11 immediate-context, LangRigEngine, VTS, Spout2, and config access.
+  mutable std::mutex engine_mutex;
+
+  // Triple-buffered DXGI shared surfaces for zero-contention Flutter GPU presentation.
   std::mutex surface_mutex;
-  SharedSurface surfaces[2];
+  SharedSurface surfaces[kSurfaceCount];
   int front_index = 0;
   uint32_t target_width = 768;
   uint32_t target_height = 960;
@@ -158,20 +221,75 @@ struct LangRigFlutterBridge::Impl {
   qitide::VtsUdpTracker vts;
   langrig::ViewConfig view_cfg;
 
-  std::chrono::steady_clock::time_point last_tick{};
-  std::chrono::steady_clock::time_point fps_window_start{};
-  std::chrono::steady_clock::time_point last_status_push{};
-  int fps_frames = 0;
-  float current_fps = 60.0f;
-  bool shutting_down = false;
+  // OBS output state
+  ObsConfig obs_cfg;
+  qitide::Spout2Sender spout_sender;
+  qitide::ObsOutputWindow obs_window;
+
+  // Dedicated high-precision render thread
+  std::thread render_thread;
+  std::atomic<bool> render_running{false};
+  std::atomic<bool> shutting_down{false};
+  std::atomic<int> target_fps{60};
+  std::atomic<float> current_fps{60.0f};
+  std::atomic<float> avg_render_ms{1.0f};
+  std::atomic<bool> render_paused{false};
+
+  // Render-thread -> UI-thread MethodChannel event queue
+  std::mutex ui_events_mutex;
+  std::deque<UiEvent> ui_events;
+
+  void PostUiEvent(std::string method, flutter::EncodableValue payload) {
+    if (shutting_down.load(std::memory_order_acquire)) return;
+    bool need_post = false;
+    {
+      std::lock_guard<std::mutex> lock(ui_events_mutex);
+      // Coalesce repeated onStatus events so the queue never grows unbounded.
+      if (method == "onStatus") {
+        bool replaced = false;
+        for (auto& ev : ui_events) {
+          if (ev.method == "onStatus") {
+            ev.payload = std::move(payload);
+            replaced = true;
+            break;
+          }
+        }
+        if (!replaced) {
+          need_post = ui_events.empty();
+          ui_events.push_back(UiEvent{std::move(method), std::move(payload)});
+        }
+      } else {
+        need_post = ui_events.empty();
+        ui_events.push_back(UiEvent{std::move(method), std::move(payload)});
+      }
+    }
+    if (need_post && hwnd && ::IsWindow(hwnd)) {
+      ::PostMessageW(hwnd, kWmAppLangRigEvents, 0, 0);
+    }
+  }
+
+  void FlushUiEvents() {
+    if (shutting_down.load(std::memory_order_acquire) || !channel) return;
+    std::deque<UiEvent> batch;
+    {
+      std::lock_guard<std::mutex> lock(ui_events_mutex);
+      batch.swap(ui_events);
+    }
+    for (auto& ev : batch) {
+      if (shutting_down.load(std::memory_order_acquire)) break;
+      channel->InvokeMethod(
+          ev.method,
+          std::make_unique<flutter::EncodableValue>(std::move(ev.payload)));
+    }
+  }
 
   bool CreateSharedSurfacesLocked(uint32_t w, uint32_t h) {
     if (!d3d_device) return false;
     w = std::clamp(w, 64u, 4096u);
     h = std::clamp(h, 64u, 4096u);
 
-    SharedSurface next[2];
-    for (int i = 0; i < 2; ++i) {
+    SharedSurface next[kSurfaceCount];
+    for (int i = 0; i < kSurfaceCount; ++i) {
       D3D11_TEXTURE2D_DESC desc = {};
       desc.Width = w;
       desc.Height = h;
@@ -202,12 +320,292 @@ struct LangRigFlutterBridge::Impl {
       next[i].height = h;
     }
 
-    surfaces[0] = std::move(next[0]);
-    surfaces[1] = std::move(next[1]);
+    for (int i = 0; i < kSurfaceCount; ++i) {
+      surfaces[i] = std::move(next[i]);
+    }
     target_width = w;
     target_height = h;
     front_index = 0;
     return true;
+  }
+
+  langrig::ViewConfig BuildObsViewConfigLocked() const {
+    langrig::ViewConfig cfg = view_cfg;
+    cfg.showMeshWireframe = false;
+    cfg.renderPaused = false;
+    if (!obs_cfg.followStudioView) {
+      cfg.zoom = obs_cfg.zoom;
+      cfg.panX = obs_cfg.panX;
+      cfg.panY = obs_cfg.panY;
+    }
+    ApplyBackdropToView(obs_cfg.backdrop, cfg);
+    return cfg;
+  }
+
+  json BuildObsStatusJsonLocked() const {
+    return json{
+        {"spoutEnabled", obs_cfg.spoutEnabled},
+        {"spoutActive", spout_sender.IsActive()},
+        {"spoutSenderName",
+         spout_sender.IsActive() ? spout_sender.SenderName()
+                                 : obs_cfg.spoutSenderName},
+        {"cleanWindowOpen", obs_window.IsOpen()},
+        {"width", obs_cfg.width},
+        {"height", obs_cfg.height},
+        {"backdrop", obs_cfg.backdrop},
+        {"alwaysOnTop", obs_cfg.alwaysOnTop},
+        {"clickThrough", obs_cfg.clickThrough},
+        {"followStudioView", obs_cfg.followStudioView},
+        {"zoom", obs_cfg.zoom},
+        {"panX", obs_cfg.panX},
+        {"panY", obs_cfg.panY},
+    };
+  }
+
+  json BuildFullStatusJsonLocked() const {
+    const float fps = current_fps.load(std::memory_order_relaxed);
+    const float render_ms = avg_render_ms.load(std::memory_order_relaxed);
+    const double rounded_ms = std::round(static_cast<double>(render_ms) * 100.0) / 100.0;
+    return json{
+        {"engine", rig.GetStatusJson(fps)},
+        {"vts", vts.GetStatusJson()},
+        {"textureId", texture_id},
+        {"surfaceWidth", target_width},
+        {"surfaceHeight", target_height},
+        {"targetFps", target_fps.load(std::memory_order_relaxed)},
+        {"renderMs", rounded_ms},
+        {"obs", BuildObsStatusJsonLocked()},
+    };
+  }
+
+  void RenderOutputsLocked(float dt) {
+    if (shutting_down.load(std::memory_order_acquire) || !d3d_device ||
+        !d3d_context || texture_id < 0) {
+      return;
+    }
+
+    int write_idx = 0;
+    ComPtr<ID3D11RenderTargetView> stage_rtv;
+    uint32_t stage_w = 0;
+    uint32_t stage_h = 0;
+    {
+      std::lock_guard<std::mutex> slock(surface_mutex);
+      write_idx = (front_index + 1) % kSurfaceCount;
+      stage_rtv = surfaces[write_idx].rtv;
+      stage_w = surfaces[write_idx].width;
+      stage_h = surfaces[write_idx].height;
+    }
+    if (!stage_rtv || stage_w == 0 || stage_h == 0) return;
+
+    // 1. Primary Studio Stage pass (steps physics + deforms vertices once)
+    rig.UpdateAndRender(dt, stage_rtv.Get(), stage_w, stage_h);
+
+    // 2. OBS Clean-Feed pass(es) reusing ALREADY-DEFORMED meshes (~0.25ms GPU!)
+    const bool need_spout = obs_cfg.spoutEnabled && spout_sender.IsActive();
+    const bool need_obs_win = obs_window.IsOpen();
+    if (need_spout || need_obs_win) {
+      const langrig::ViewConfig obs_view = BuildObsViewConfigLocked();
+      bool spout_rendered = false;
+
+      if (need_spout) {
+        spout_sender.EnsureSize(d3d_device.Get(), obs_cfg.width, obs_cfg.height);
+        if (spout_sender.LockAccess(8)) {
+          if (auto* sp_rtv = spout_sender.Rtv()) {
+            rig.RenderCleanFeed(obs_view, sp_rtv, spout_sender.Width(),
+                                spout_sender.Height());
+            spout_rendered = true;
+          }
+          // Unbind RTV cleanly before Flush / receiver access
+          ID3D11RenderTargetView* null_rtv = nullptr;
+          d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
+          spout_sender.UnlockAndSignal(d3d_context.Get());
+        }
+      }
+
+      if (need_obs_win) {
+        obs_window.RenderAndPresent(
+            [&](ID3D11RenderTargetView* win_rtv,
+                ID3D11Texture2D* win_backbuf,
+                uint32_t win_w,
+                uint32_t win_h) {
+              if (spout_rendered && spout_sender.Texture() &&
+                  spout_sender.Width() == win_w &&
+                  spout_sender.Height() == win_h) {
+                // Zero-cost GPU blit from the already-rendered Spout2 clean feed!
+                d3d_context->CopyResource(win_backbuf, spout_sender.Texture());
+              } else {
+                rig.RenderCleanFeed(obs_view, win_rtv, win_w, win_h);
+              }
+              ID3D11RenderTargetView* null_rtv = nullptr;
+              d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
+            });
+      }
+    }
+
+    // Flush D3D11 queue so the shared DXGI surface is immediately visible to Flutter's ANGLE/D3D11 rasterizer
+    d3d_context->Flush();
+
+    {
+      std::lock_guard<std::mutex> slock(surface_mutex);
+      front_index = write_idx;
+    }
+    texture_registrar->MarkTextureFrameAvailable(texture_id);
+  }
+
+  void RenderLoop() {
+    ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    ::timeBeginPeriod(1);
+
+    // High-resolution Windows waitable timer (sub-millisecond wake accuracy on Win10 1803+ / Win11)
+    HANDLE wait_timer = ::CreateWaitableTimerExW(
+        nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+        TIMER_ALL_ACCESS);
+    if (!wait_timer) {
+      wait_timer = ::CreateWaitableTimerW(nullptr, FALSE, nullptr);
+    }
+
+    LARGE_INTEGER qpf = {};
+    ::QueryPerformanceFrequency(&qpf);
+    const double qpc_to_sec = 1.0 / static_cast<double>(qpf.QuadPart);
+    const double qpc_to_ms = 1000.0 / static_cast<double>(qpf.QuadPart);
+
+    LARGE_INTEGER last_qpc = {};
+    ::QueryPerformanceCounter(&last_qpc);
+    LONGLONG next_deadline_qpc = last_qpc.QuadPart;
+    LONGLONG fps_window_start_qpc = last_qpc.QuadPart;
+    LONGLONG last_status_push_qpc = last_qpc.QuadPart;
+    int fps_frames = 0;
+
+    while (render_running.load(std::memory_order_acquire) &&
+           !shutting_down.load(std::memory_order_acquire)) {
+      LARGE_INTEGER frame_start = {};
+      ::QueryPerformanceCounter(&frame_start);
+
+      float dt = static_cast<float>((frame_start.QuadPart - last_qpc.QuadPart) *
+                                    qpc_to_sec);
+      last_qpc = frame_start;
+      dt = std::clamp(dt, 1.0f / 500.0f, 0.05f);
+
+      const bool paused = render_paused.load(std::memory_order_relaxed);
+      bool hot_reloaded = false;
+      int vts_hotkey = -1;
+      std::string status_payload;
+
+      {
+        std::lock_guard<std::mutex> lock(engine_mutex);
+        if (shutting_down.load(std::memory_order_acquire)) break;
+
+        if (rig.CheckHotReload()) {
+          hot_reloaded = true;
+        }
+
+        std::unordered_map<std::string, float> vts_params;
+        const bool vts_active = vts.SampleParameters(dt, vts_params, &vts_hotkey);
+        rig.SetVtsParameters(vts_params, vts_active);
+
+        if (!paused) {
+          RenderOutputsLocked(dt);
+        }
+
+        LARGE_INTEGER after_render = {};
+        ::QueryPerformanceCounter(&after_render);
+        const float frame_ms = static_cast<float>(
+            (after_render.QuadPart - frame_start.QuadPart) * qpc_to_ms);
+        const float prev_ms = avg_render_ms.load(std::memory_order_relaxed);
+        avg_render_ms.store(prev_ms * 0.85f + frame_ms * 0.15f,
+                            std::memory_order_relaxed);
+
+        if (!paused) {
+          fps_frames++;
+        }
+        const double fps_elapsed =
+            (after_render.QuadPart - fps_window_start_qpc) * qpc_to_sec;
+        if (fps_elapsed >= 0.45) {
+          current_fps.store(static_cast<float>(fps_frames / fps_elapsed),
+                            std::memory_order_relaxed);
+          fps_frames = 0;
+          fps_window_start_qpc = after_render.QuadPart;
+        }
+
+        const double push_elapsed =
+            (after_render.QuadPart - last_status_push_qpc) * qpc_to_sec;
+        if (hot_reloaded || push_elapsed >= 0.45) {
+          last_status_push_qpc = after_render.QuadPart;
+          status_payload = BuildFullStatusJsonLocked().dump();
+        }
+      }
+
+      if (vts_hotkey > 0) {
+        PostUiEvent("onVtsHotkey", flutter::EncodableValue(vts_hotkey));
+      }
+      if (hot_reloaded && !status_payload.empty()) {
+        PostUiEvent("onHotReload", flutter::EncodableValue(status_payload));
+      } else if (!status_payload.empty()) {
+        PostUiEvent("onStatus", flutter::EncodableValue(status_payload));
+      }
+
+      // Precision frame pacing
+      const int fps_cap = paused ? 30 : target_fps.load(std::memory_order_relaxed);
+      if (fps_cap <= 0) {
+        // Unlimited mode: briefly yield so Windows UI/Flutter rasterizer stays silky smooth
+        ::SwitchToThread();
+        LARGE_INTEGER now_qpc = {};
+        ::QueryPerformanceCounter(&now_qpc);
+        next_deadline_qpc = now_qpc.QuadPart;
+        continue;
+      }
+
+      const LONGLONG period_qpc = static_cast<LONGLONG>(
+          std::llround(static_cast<double>(qpf.QuadPart) /
+                       static_cast<double>(fps_cap)));
+      next_deadline_qpc += period_qpc;
+
+      LARGE_INTEGER now_qpc = {};
+      ::QueryPerformanceCounter(&now_qpc);
+
+      // If we drifted more than 2 frames behind (e.g., dialog or sleep), reset phase cleanly.
+      if (next_deadline_qpc < now_qpc.QuadPart - period_qpc * 2) {
+        next_deadline_qpc = now_qpc.QuadPart + period_qpc;
+      }
+
+      const double remain_sec =
+          (next_deadline_qpc - now_qpc.QuadPart) * qpc_to_sec;
+      if (remain_sec > 0.0008 && wait_timer) {
+        // Sleep until 0.45ms before deadline, then spin-yield for exact sub-0.05ms timing
+        const double sleep_sec = remain_sec - 0.00045;
+        LARGE_INTEGER due = {};
+        due.QuadPart = -static_cast<LONGLONG>(sleep_sec * 10000000.0);
+        if (due.QuadPart < 0) {
+          ::SetWaitableTimer(wait_timer, &due, 0, nullptr, nullptr, FALSE);
+          ::WaitForSingleObject(wait_timer, 50);
+        }
+      }
+
+      while (render_running.load(std::memory_order_acquire) &&
+             !shutting_down.load(std::memory_order_acquire)) {
+        ::QueryPerformanceCounter(&now_qpc);
+        if (now_qpc.QuadPart >= next_deadline_qpc) break;
+        _mm_pause();
+      }
+    }
+
+    if (wait_timer) {
+      ::CloseHandle(wait_timer);
+    }
+    ::timeEndPeriod(1);
+    ::CoUninitialize();
+  }
+
+  void StartRenderThread() {
+    if (render_running.exchange(true)) return;
+    render_thread = std::thread([this]() { RenderLoop(); });
+  }
+
+  void StopRenderThread() {
+    render_running.store(false, std::memory_order_release);
+    if (render_thread.joinable()) {
+      render_thread.join();
+    }
   }
 
   bool EnsureInitialized(uint32_t w, uint32_t h) {
@@ -215,24 +613,36 @@ struct LangRigFlutterBridge::Impl {
       ResizeSurfaces(w, h);
       return texture_id >= 0;
     }
-    if (!CreateD3D11Device(preferred_adapter.Get(), d3d_device, d3d_context)) {
-      return false;
-    }
-    const fs::path exe_dir = GetExecutableDirectory();
-    if (!rig.Initialize(d3d_device.Get(), d3d_context.Get(), exe_dir.wstring(),
-                        w, h)) {
-      return false;
-    }
-    // Default transparent background so Valance surface shows cleanly behind
-    // the character unless user chooses Studio/Dark/Chroma backdrop.
-    view_cfg.transparentBg = true;
-    view_cfg.zoom = 1.02f;
-    rig.SetViewConfig(view_cfg);
-    rig.AutoDiscoverAndLoadModel();
 
     {
-      std::lock_guard<std::mutex> lock(surface_mutex);
-      if (!CreateSharedSurfacesLocked(w, h)) return false;
+      std::lock_guard<std::mutex> lock(engine_mutex);
+      if (!CreateD3D11Device(preferred_adapter.Get(), d3d_device, d3d_context)) {
+        return false;
+      }
+      const fs::path exe_dir = GetExecutableDirectory();
+      if (!rig.Initialize(d3d_device.Get(), d3d_context.Get(),
+                          exe_dir.wstring(), w, h)) {
+        return false;
+      }
+      view_cfg.transparentBg = true;
+      view_cfg.zoom = 1.02f;
+      rig.SetViewConfig(view_cfg);
+      rig.AutoDiscoverAndLoadModel();
+
+      {
+        std::lock_guard<std::mutex> slock(surface_mutex);
+        if (!CreateSharedSurfacesLocked(w, h)) return false;
+      }
+
+      obs_window.SetOnClosedCallback([this]() {
+        std::string payload;
+        {
+          std::lock_guard<std::mutex> elock(engine_mutex);
+          obs_cfg.cleanWindowOpen = false;
+          payload = BuildFullStatusJsonLocked().dump();
+        }
+        PostUiEvent("onStatus", flutter::EncodableValue(payload));
+      });
     }
 
     texture_variant = std::make_unique<flutter::TextureVariant>(
@@ -241,7 +651,7 @@ struct LangRigFlutterBridge::Impl {
             [this](size_t /*req_w*/,
                    size_t /*req_h*/) -> const FlutterDesktopGpuSurfaceDescriptor* {
               std::lock_guard<std::mutex> lock(surface_mutex);
-              if (shutting_down) return nullptr;
+              if (shutting_down.load(std::memory_order_acquire)) return nullptr;
               const auto& s = surfaces[front_index];
               if (!s.texture || !s.shared_handle || s.width == 0 ||
                   s.height == 0) {
@@ -263,108 +673,56 @@ struct LangRigFlutterBridge::Impl {
             }));
 
     texture_id = texture_registrar->RegisterTexture(texture_variant.get());
-    last_tick = std::chrono::steady_clock::now();
-    fps_window_start = last_tick;
-    last_status_push = last_tick;
+    if (texture_id < 0) return false;
 
-    RenderOneFrame(1.0f / 60.0f);
-    return texture_id >= 0;
+    {
+      std::lock_guard<std::mutex> lock(engine_mutex);
+      RenderOutputsLocked(1.0f / 60.0f);
+    }
+
+    StartRenderThread();
+    return true;
   }
 
   void ResizeSurfaces(uint32_t w, uint32_t h) {
     w = std::clamp(w, 64u, 4096u);
     h = std::clamp(h, 64u, 4096u);
+    std::lock_guard<std::mutex> lock(engine_mutex);
     if (w == target_width && h == target_height && surfaces[0].texture) return;
     {
-      std::lock_guard<std::mutex> lock(surface_mutex);
+      std::lock_guard<std::mutex> slock(surface_mutex);
       CreateSharedSurfacesLocked(w, h);
     }
     rig.OnResize(w, h);
-    RenderOneFrame(1.0f / 60.0f);
+    RenderOutputsLocked(1.0f / 60.0f);
   }
 
-  void RenderOneFrame(float dt) {
-    if (shutting_down || !d3d_device || !d3d_context || texture_id < 0) return;
-
-    int back_idx = 0;
-    ComPtr<ID3D11RenderTargetView> rtv;
-    uint32_t w = 0;
-    uint32_t h = 0;
-    {
-      std::lock_guard<std::mutex> lock(surface_mutex);
-      back_idx = 1 - front_index;
-      rtv = surfaces[back_idx].rtv;
-      w = surfaces[back_idx].width;
-      h = surfaces[back_idx].height;
-    }
-    if (!rtv || w == 0 || h == 0) return;
-
-    rig.UpdateAndRender(dt, rtv.Get(), w, h);
-    d3d_context->Flush();
-
-    {
-      std::lock_guard<std::mutex> lock(surface_mutex);
-      front_index = back_idx;
-    }
-    texture_registrar->MarkTextureFrameAvailable(texture_id);
-  }
-
-  json BuildFullStatusJson() const {
-    return json{
-        {"engine", rig.GetStatusJson(current_fps)},
-        {"vts", vts.GetStatusJson()},
-        {"textureId", texture_id},
-        {"surfaceWidth", target_width},
-        {"surfaceHeight", target_height},
-    };
-  }
-
-  void PushStatusEvent(const char* event_name = "onStatus") {
-    if (!channel || shutting_down) return;
-    channel->InvokeMethod(
-        event_name,
-        std::make_unique<flutter::EncodableValue>(BuildFullStatusJson().dump()));
-  }
-
-  void TickFrame() {
-    if (shutting_down || !d3d_device || texture_id < 0) return;
-
-    const auto now = std::chrono::steady_clock::now();
-    float dt = std::chrono::duration<float>(now - last_tick).count();
-    last_tick = now;
-    dt = std::clamp(dt, 1.0f / 240.0f, 0.05f);
-
-    if (rig.CheckHotReload()) {
-      PushStatusEvent("onHotReload");
+  void ApplyObsStateLocked() {
+    if (!d3d_device) return;
+    if (obs_cfg.spoutEnabled) {
+      if (!spout_sender.Start(d3d_device.Get(), obs_cfg.spoutSenderName,
+                              obs_cfg.width, obs_cfg.height)) {
+        obs_cfg.spoutEnabled = false;
+      }
+    } else if (spout_sender.IsActive()) {
+      spout_sender.Stop();
     }
 
-    std::unordered_map<std::string, float> vts_params;
-    int hotkey = -1;
-    const bool vts_active = vts.SampleParameters(dt, vts_params, &hotkey);
-    rig.SetVtsParameters(vts_params, vts_active);
-    if (hotkey > 0 && channel) {
-      channel->InvokeMethod("onVtsHotkey",
-                            std::make_unique<flutter::EncodableValue>(hotkey));
-    }
-
-    if (!view_cfg.renderPaused) {
-      RenderOneFrame(dt);
-    }
-
-    fps_frames++;
-    const float fps_elapsed =
-        std::chrono::duration<float>(now - fps_window_start).count();
-    if (fps_elapsed >= 0.5f) {
-      current_fps = static_cast<float>(fps_frames) / fps_elapsed;
-      fps_frames = 0;
-      fps_window_start = now;
-    }
-
-    const float push_elapsed =
-        std::chrono::duration<float>(now - last_status_push).count();
-    if (push_elapsed >= 0.5f) {
-      last_status_push = now;
-      PushStatusEvent("onStatus");
+    const bool win_transparent = (obs_cfg.backdrop == "transparent");
+    if (obs_cfg.cleanWindowOpen) {
+      if (!obs_window.IsOpen()) {
+        if (!obs_window.Open(d3d_device.Get(), obs_cfg.width, obs_cfg.height,
+                             win_transparent, obs_cfg.alwaysOnTop,
+                             obs_cfg.clickThrough)) {
+          obs_cfg.cleanWindowOpen = false;
+        }
+      } else {
+        obs_window.UpdateConfig(d3d_device.Get(), obs_cfg.width, obs_cfg.height,
+                                win_transparent, obs_cfg.alwaysOnTop,
+                                obs_cfg.clickThrough);
+      }
+    } else if (obs_window.IsOpen()) {
+      obs_window.Close();
     }
   }
 
@@ -401,27 +759,31 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "getStatus") {
-      result->Success(flutter::EncodableValue(BuildFullStatusJson().dump()));
+      std::lock_guard<std::mutex> lock(engine_mutex);
+      result->Success(flutter::EncodableValue(BuildFullStatusJsonLocked().dump()));
       return;
     }
 
     if (method == "getRigJson") {
+      std::lock_guard<std::mutex> lock(engine_mutex);
       result->Success(flutter::EncodableValue(rig.GetRigJson().dump()));
       return;
     }
 
     if (method == "loadModel") {
       const std::string path_utf8 = GetMapString(args, "path");
+      std::lock_guard<std::mutex> lock(engine_mutex);
       std::string err;
       const bool ok =
           !path_utf8.empty() && rig.LoadModelFromFile(fs::u8path(path_utf8), &err);
-      if (ok) RenderOneFrame(1.0f / 60.0f);
-      json res = {{"ok", ok}, {"error", err}, {"status", BuildFullStatusJson()}};
+      if (ok) RenderOutputsLocked(1.0f / 60.0f);
+      json res = {{"ok", ok}, {"error", err}, {"status", BuildFullStatusJsonLocked()}};
       result->Success(flutter::EncodableValue(res.dump()));
       return;
     }
 
     if (method == "openModelDialog") {
+      // Never hold engine_mutex while modal OS file dialog is displayed!
       ComPtr<IFileOpenDialog> dlg;
       if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr,
                                   CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))) ||
@@ -446,14 +808,15 @@ struct LangRigFlutterBridge::Impl {
               file_path) {
             fs::path p(file_path);
             CoTaskMemFree(file_path);
+            std::lock_guard<std::mutex> lock(engine_mutex);
             std::string err;
             const bool ok = rig.LoadModelFromFile(p, &err);
-            if (ok) RenderOneFrame(1.0f / 60.0f);
+            if (ok) RenderOutputsLocked(1.0f / 60.0f);
             json res = {
                 {"ok", ok},
                 {"cancelled", false},
                 {"error", err},
-                {"status", BuildFullStatusJson()},
+                {"status", BuildFullStatusJsonLocked()},
             };
             result->Success(flutter::EncodableValue(res.dump()));
             return;
@@ -466,15 +829,17 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "reloadModel") {
+      std::lock_guard<std::mutex> lock(engine_mutex);
       std::string err;
       const bool ok = rig.ReloadCurrentModel(&err);
-      if (ok) RenderOneFrame(1.0f / 60.0f);
-      json res = {{"ok", ok}, {"error", err}, {"status", BuildFullStatusJson()}};
+      if (ok) RenderOutputsLocked(1.0f / 60.0f);
+      json res = {{"ok", ok}, {"error", err}, {"status", BuildFullStatusJsonLocked()}};
       result->Success(flutter::EncodableValue(res.dump()));
       return;
     }
 
     if (method == "saveRig") {
+      std::lock_guard<std::mutex> lock(engine_mutex);
       std::string err;
       const bool ok = rig.SaveRigToDisk(&err);
       json res = {{"ok", ok}, {"error", err}};
@@ -490,10 +855,11 @@ struct LangRigFlutterBridge::Impl {
       if (val.is_discarded()) {
         val = val_json_str;
       }
+      std::lock_guard<std::mutex> lock(engine_mutex);
       std::string err;
       const bool ok = rig.PatchRigDotPath(dot_path, val, save, &err);
-      if (ok) RenderOneFrame(1.0f / 60.0f);
-      json res = {{"ok", ok}, {"error", err}, {"status", BuildFullStatusJson()}};
+      if (ok) RenderOutputsLocked(1.0f / 60.0f);
+      json res = {{"ok", ok}, {"error", err}, {"status", BuildFullStatusJsonLocked()}};
       result->Success(flutter::EncodableValue(res.dump()));
       return;
     }
@@ -510,6 +876,7 @@ struct LangRigFlutterBridge::Impl {
             patch[it.key()] = it.value().get<float>();
           }
         }
+        std::lock_guard<std::mutex> lock(engine_mutex);
         rig.SetParametersPatch(patch, reset_others);
       }
       result->Success(flutter::EncodableValue(true));
@@ -517,12 +884,14 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "setExpression") {
+      std::lock_guard<std::mutex> lock(engine_mutex);
       rig.SetExpression(GetMapString(args, "id", "default"));
       result->Success(flutter::EncodableValue(true));
       return;
     }
 
     if (method == "triggerEarTwitch") {
+      std::lock_guard<std::mutex> lock(engine_mutex);
       rig.TriggerEarTwitch(
           GetMapString(args, "side", "both"),
           static_cast<float>(GetMapDouble(args, "strength", 1.0)));
@@ -531,6 +900,7 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "triggerTailWag") {
+      std::lock_guard<std::mutex> lock(engine_mutex);
       rig.TriggerTailWag(
           static_cast<float>(GetMapDouble(args, "strength", 1.0)));
       result->Success(flutter::EncodableValue(true));
@@ -547,6 +917,7 @@ struct LangRigFlutterBridge::Impl {
           patch[it.key()] = {it.value().value("visible", true),
                              it.value().value("opacity", 1.0f)};
         }
+        std::lock_guard<std::mutex> lock(engine_mutex);
         rig.SetPartVisibilityPatch(patch);
       }
       result->Success(flutter::EncodableValue(true));
@@ -572,6 +943,7 @@ struct LangRigFlutterBridge::Impl {
         pc.autoBlink = j.value("autoBlink", true);
         pc.blinkInterval = j.value("blinkInterval", 3.4f);
         pc.ledPulse = j.value("ledPulse", true);
+        std::lock_guard<std::mutex> lock(engine_mutex);
         rig.SetPhysicsConfig(pc);
       }
       result->Success(flutter::EncodableValue(true));
@@ -579,8 +951,16 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "resetPhysics") {
+      std::lock_guard<std::mutex> lock(engine_mutex);
       rig.ResetPhysics();
       result->Success(flutter::EncodableValue(true));
+      return;
+    }
+
+    if (method == "setTargetFps") {
+      const int fps = SanitizeTargetFps(GetMapInt(args, "fps", 60));
+      target_fps.store(fps, std::memory_order_relaxed);
+      result->Success(flutter::EncodableValue(fps));
       return;
     }
 
@@ -588,6 +968,7 @@ struct LangRigFlutterBridge::Impl {
       const std::string view_str = GetMapString(args, "viewJson", "{}");
       json j = json::parse(view_str, nullptr, false);
       if (j.is_object()) {
+        std::lock_guard<std::mutex> lock(engine_mutex);
         view_cfg.zoom = j.value("zoom", view_cfg.zoom);
         view_cfg.panX = j.value("panX", view_cfg.panX);
         view_cfg.panY = j.value("panY", view_cfg.panY);
@@ -597,9 +978,14 @@ struct LangRigFlutterBridge::Impl {
         view_cfg.head9AxisEnabled =
             j.value("head9AxisEnabled", view_cfg.head9AxisEnabled);
         view_cfg.renderPaused = j.value("renderPaused", view_cfg.renderPaused);
+        render_paused.store(view_cfg.renderPaused, std::memory_order_relaxed);
         if (j.contains("bgHex") && j["bgHex"].is_string()) {
           ParseHexColorRgb(j["bgHex"].get<std::string>(), view_cfg.bgR,
                            view_cfg.bgG, view_cfg.bgB);
+        }
+        if (j.contains("targetFps") && j["targetFps"].is_number()) {
+          target_fps.store(SanitizeTargetFps(j["targetFps"].get<int>()),
+                           std::memory_order_relaxed);
         }
         rig.SetViewConfig(view_cfg);
       }
@@ -607,10 +993,112 @@ struct LangRigFlutterBridge::Impl {
       return;
     }
 
+    if (method == "setObsConfig") {
+      const std::string cfg_str = GetMapString(args, "configJson", "{}");
+      json j = json::parse(cfg_str, nullptr, false);
+      std::lock_guard<std::mutex> lock(engine_mutex);
+      if (j.is_object()) {
+        if (j.contains("spoutEnabled") && j["spoutEnabled"].is_boolean()) {
+          obs_cfg.spoutEnabled = j["spoutEnabled"].get<bool>();
+        }
+        if (j.contains("spoutSenderName") && j["spoutSenderName"].is_string()) {
+          const std::string n = j["spoutSenderName"].get<std::string>();
+          if (!n.empty()) obs_cfg.spoutSenderName = n;
+        }
+        if (j.contains("cleanWindowOpen") && j["cleanWindowOpen"].is_boolean()) {
+          obs_cfg.cleanWindowOpen = j["cleanWindowOpen"].get<bool>();
+        }
+        if (j.contains("width") && j["width"].is_number()) {
+          obs_cfg.width = std::clamp<uint32_t>(j["width"].get<uint32_t>(), 160u, 3840u);
+        }
+        if (j.contains("height") && j["height"].is_number()) {
+          obs_cfg.height = std::clamp<uint32_t>(j["height"].get<uint32_t>(), 160u, 2160u);
+        }
+        if (j.contains("backdrop") && j["backdrop"].is_string()) {
+          obs_cfg.backdrop = j["backdrop"].get<std::string>();
+        }
+        if (j.contains("alwaysOnTop") && j["alwaysOnTop"].is_boolean()) {
+          obs_cfg.alwaysOnTop = j["alwaysOnTop"].get<bool>();
+        }
+        if (j.contains("clickThrough") && j["clickThrough"].is_boolean()) {
+          obs_cfg.clickThrough = j["clickThrough"].get<bool>();
+        }
+        if (j.contains("followStudioView") && j["followStudioView"].is_boolean()) {
+          obs_cfg.followStudioView = j["followStudioView"].get<bool>();
+        }
+        if (j.contains("zoom") && j["zoom"].is_number()) {
+          obs_cfg.zoom = std::clamp(j["zoom"].get<float>(), 0.35f, 3.0f);
+        }
+        if (j.contains("panX") && j["panX"].is_number()) {
+          obs_cfg.panX = std::clamp(j["panX"].get<float>(), -1.5f, 1.5f);
+        }
+        if (j.contains("panY") && j["panY"].is_number()) {
+          obs_cfg.panY = std::clamp(j["panY"].get<float>(), -1.5f, 1.5f);
+        }
+        ApplyObsStateLocked();
+      }
+      result->Success(flutter::EncodableValue(
+          json{{"ok", true}, {"obs", BuildObsStatusJsonLocked()}}.dump()));
+      return;
+    }
+
+    if (method == "setSpoutEnabled") {
+      const bool enabled = GetMapBool(args, "enabled", false);
+      const std::string sender_name = GetMapString(args, "senderName");
+      std::lock_guard<std::mutex> lock(engine_mutex);
+      obs_cfg.spoutEnabled = enabled;
+      if (!sender_name.empty()) obs_cfg.spoutSenderName = sender_name;
+      ApplyObsStateLocked();
+      result->Success(flutter::EncodableValue(
+          json{{"ok", true}, {"obs", BuildObsStatusJsonLocked()}}.dump()));
+      return;
+    }
+
+    if (method == "openObsWindow") {
+      std::lock_guard<std::mutex> lock(engine_mutex);
+      obs_cfg.cleanWindowOpen = true;
+      ApplyObsStateLocked();
+      result->Success(flutter::EncodableValue(
+          json{{"ok", obs_window.IsOpen()}, {"obs", BuildObsStatusJsonLocked()}}.dump()));
+      return;
+    }
+
+    if (method == "closeObsWindow") {
+      std::lock_guard<std::mutex> lock(engine_mutex);
+      obs_cfg.cleanWindowOpen = false;
+      ApplyObsStateLocked();
+      result->Success(flutter::EncodableValue(
+          json{{"ok", true}, {"obs", BuildObsStatusJsonLocked()}}.dump()));
+      return;
+    }
+
+    if (method == "captureObsFramePng") {
+      std::lock_guard<std::mutex> lock(engine_mutex);
+      const uint32_t w = static_cast<uint32_t>(
+          std::clamp(GetMapInt(args, "width", static_cast<int>(obs_cfg.width)),
+                     64, 2560));
+      const uint32_t h = static_cast<uint32_t>(
+          std::clamp(GetMapInt(args, "height", static_cast<int>(obs_cfg.height)),
+                     64, 2560));
+      langrig::ViewConfig ov = BuildObsViewConfigLocked();
+      const std::string bg_override = GetMapString(args, "backdrop");
+      if (!bg_override.empty()) {
+        ApplyBackdropToView(bg_override, ov);
+      }
+      std::vector<uint8_t> png_bytes;
+      if (!rig.CaptureCurrentFramePng(ov, w, h, png_bytes)) {
+        result->Success(flutter::EncodableValue(std::vector<uint8_t>{}));
+        return;
+      }
+      result->Success(flutter::EncodableValue(std::move(png_bytes)));
+      return;
+    }
+
     if (method == "vtsConnect") {
       const std::string ip = GetMapString(args, "ip");
-      const uint16_t port =
-          static_cast<uint16_t>(std::clamp(GetMapInt(args, "port", 21412), 1, 65535));
+      const uint16_t port = static_cast<uint16_t>(
+          std::clamp(GetMapInt(args, "port", 21412), 1, 65535));
+      std::lock_guard<std::mutex> lock(engine_mutex);
       std::string err;
       const bool ok = vts.Connect(ip, port, &err);
       json res = {{"ok", ok}, {"error", err}, {"vts", vts.GetStatusJson()}};
@@ -619,6 +1107,7 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "vtsDisconnect") {
+      std::lock_guard<std::mutex> lock(engine_mutex);
       vts.Disconnect();
       rig.SetVtsParameters({}, false);
       json res = {{"ok", true}, {"vts", vts.GetStatusJson()}};
@@ -627,6 +1116,7 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "vtsCalibrate") {
+      std::lock_guard<std::mutex> lock(engine_mutex);
       vts.Calibrate();
       result->Success(flutter::EncodableValue(true));
       return;
@@ -642,6 +1132,7 @@ struct LangRigFlutterBridge::Impl {
         cfg.headSensitivity = j.value("headSensitivity", 1.15f);
         cfg.eyeSensitivity = j.value("eyeSensitivity", 1.15f);
         cfg.mouthSensitivity = j.value("mouthSensitivity", 1.15f);
+        std::lock_guard<std::mutex> lock(engine_mutex);
         vts.SetConfig(cfg);
       }
       result->Success(flutter::EncodableValue(true));
@@ -670,6 +1161,10 @@ struct LangRigFlutterBridge::Impl {
                    ("langrig_pose_" + std::to_string(ts) + ".png");
       }
 
+      json pose = json::parse(params_str, nullptr, false);
+      if (!pose.is_object()) pose = json::object();
+
+      std::lock_guard<std::mutex> lock(engine_mutex);
       langrig::ViewConfig ov = view_cfg;
       ov.zoom = static_cast<float>(GetMapDouble(args, "zoom", view_cfg.zoom));
       ov.panX = static_cast<float>(GetMapDouble(args, "panX", view_cfg.panX));
@@ -678,9 +1173,6 @@ struct LangRigFlutterBridge::Impl {
       if (!bg_hex.empty()) {
         ParseHexColorRgb(bg_hex, ov.bgR, ov.bgG, ov.bgB);
       }
-
-      json pose = json::parse(params_str, nullptr, false);
-      if (!pose.is_object()) pose = json::object();
 
       const bool ok = rig.RenderPoseToPng(pose, w, h, out_path, &ov);
       const auto out_u8 = out_path.u8string();
@@ -703,6 +1195,7 @@ struct LangRigFlutterBridge::Impl {
             json{{"ok", false}, {"error", "MISSING_PATHS"}}.dump()));
         return;
       }
+      std::lock_guard<std::mutex> lock(engine_mutex);
       std::string err;
       const bool ok =
           rig.RenderSheetToPng(fs::u8path(spec_str), fs::u8path(out_str), &err);
@@ -715,17 +1208,22 @@ struct LangRigFlutterBridge::Impl {
   }
 
   void Shutdown() {
-    if (shutting_down) return;
-    shutting_down = true;
+    if (shutting_down.exchange(true)) return;
+    StopRenderThread();
+
+    std::lock_guard<std::mutex> lock(engine_mutex);
+    obs_window.Close();
+    spout_sender.Stop();
     vts.Disconnect();
     if (texture_registrar && texture_id >= 0) {
       texture_registrar->UnregisterTexture(texture_id);
       texture_id = -1;
     }
     {
-      std::lock_guard<std::mutex> lock(surface_mutex);
-      surfaces[0] = SharedSurface{};
-      surfaces[1] = SharedSurface{};
+      std::lock_guard<std::mutex> slock(surface_mutex);
+      for (int i = 0; i < kSurfaceCount; ++i) {
+        surfaces[i] = SharedSurface{};
+      }
     }
     rig.Shutdown();
     d3d_context.Reset();
@@ -755,8 +1253,8 @@ LangRigFlutterBridge::LangRigFlutterBridge(
 
 LangRigFlutterBridge::~LangRigFlutterBridge() { Shutdown(); }
 
-void LangRigFlutterBridge::TickFrame() {
-  if (impl_) impl_->TickFrame();
+void LangRigFlutterBridge::FlushUiEvents() {
+  if (impl_) impl_->FlushUiEvents();
 }
 
 void LangRigFlutterBridge::Shutdown() {

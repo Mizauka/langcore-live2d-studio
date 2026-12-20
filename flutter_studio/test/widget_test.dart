@@ -35,6 +35,7 @@ void main() {
       'parts',
       'kinematics',
       'tracking',
+      'obs',
       'mcp',
       'settings',
       'expressions',
@@ -44,6 +45,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     }
+
+    // Verify Pure OBS Mode toggle hides/restores workbench chrome cleanly
+    ctrl.togglePureObsMode(true);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('QITIDE'), findsNothing);
+    ctrl.togglePureObsMode(false);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('QITIDE'), findsOneWidget);
 
     // Switch right inspector tabs
     for (final tab in ['view', 'logs', 'physics']) {

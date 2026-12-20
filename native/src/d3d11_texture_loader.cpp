@@ -129,26 +129,21 @@ bool LoadPremultipliedTextureD3D11(
   return true;
 }
 
-bool SavePixelBufferToPngWic(
+namespace {
+
+void ConvertToStraightBgra(
     const uint8_t* pixels,
     uint32_t width,
     uint32_t height,
     uint32_t stride,
     bool isBgra,
     bool unpremultiply,
-    const std::filesystem::path& outPath) {
-  if (!pixels || width == 0 || height == 0 || stride < width * 4) return false;
-
-  std::error_code ec;
-  if (outPath.has_parent_path()) {
-    std::filesystem::create_directories(outPath.parent_path(), ec);
-  }
-
+    std::vector<uint8_t>& outBgra) {
   const uint32_t dstStride = width * 4;
-  std::vector<uint8_t> bgra(static_cast<size_t>(dstStride) * height);
+  outBgra.resize(static_cast<size_t>(dstStride) * height);
   for (uint32_t y = 0; y < height; ++y) {
     const uint8_t* srcRow = pixels + static_cast<size_t>(y) * stride;
-    uint8_t* dstRow = bgra.data() + static_cast<size_t>(y) * dstStride;
+    uint8_t* dstRow = outBgra.data() + static_cast<size_t>(y) * dstStride;
     for (uint32_t x = 0; x < width; ++x) {
       uint8_t r = isBgra ? srcRow[x * 4 + 2] : srcRow[x * 4 + 0];
       uint8_t g = srcRow[x * 4 + 1];
@@ -169,27 +164,20 @@ bool SavePixelBufferToPngWic(
       dstRow[x * 4 + 3] = a;
     }
   }
+}
 
-  ComPtr<IWICImagingFactory> factory;
-  HRESULT hr = CoCreateInstance(
-      CLSID_WICImagingFactory,
-      nullptr,
-      CLSCTX_INPROC_SERVER,
-      IID_PPV_ARGS(&factory));
-  if (FAILED(hr) || !factory) return false;
-
-  ComPtr<IWICStream> stream;
-  hr = factory->CreateStream(&stream);
-  if (FAILED(hr) || !stream) return false;
-
-  hr = stream->InitializeFromFilename(outPath.wstring().c_str(), GENERIC_WRITE);
-  if (FAILED(hr)) return false;
-
+bool EncodeBgraToIStreamWic(
+    IWICImagingFactory* factory,
+    IStream* outStream,
+    const std::vector<uint8_t>& bgra,
+    uint32_t width,
+    uint32_t height) {
+  const uint32_t dstStride = width * 4;
   ComPtr<IWICBitmapEncoder> encoder;
-  hr = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder);
+  HRESULT hr = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder);
   if (FAILED(hr) || !encoder) return false;
 
-  hr = encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache);
+  hr = encoder->Initialize(outStream, WICBitmapEncoderNoCache);
   if (FAILED(hr)) return false;
 
   ComPtr<IWICBitmapFrameEncode> frame;
@@ -207,7 +195,8 @@ bool SavePixelBufferToPngWic(
   hr = frame->SetPixelFormat(&format);
   if (FAILED(hr)) return false;
 
-  hr = frame->WritePixels(height, dstStride, static_cast<UINT>(bgra.size()), bgra.data());
+  hr = frame->WritePixels(height, dstStride, static_cast<UINT>(bgra.size()),
+                          const_cast<BYTE*>(bgra.data()));
   if (FAILED(hr)) return false;
 
   hr = frame->Commit();
@@ -215,6 +204,91 @@ bool SavePixelBufferToPngWic(
 
   hr = encoder->Commit();
   return SUCCEEDED(hr);
+}
+
+}  // namespace
+
+bool SavePixelBufferToPngWic(
+    const uint8_t* pixels,
+    uint32_t width,
+    uint32_t height,
+    uint32_t stride,
+    bool isBgra,
+    bool unpremultiply,
+    const std::filesystem::path& outPath) {
+  if (!pixels || width == 0 || height == 0 || stride < width * 4) return false;
+
+  std::error_code ec;
+  if (outPath.has_parent_path()) {
+    std::filesystem::create_directories(outPath.parent_path(), ec);
+  }
+
+  std::vector<uint8_t> bgra;
+  ConvertToStraightBgra(pixels, width, height, stride, isBgra, unpremultiply, bgra);
+
+  ComPtr<IWICImagingFactory> factory;
+  HRESULT hr = CoCreateInstance(
+      CLSID_WICImagingFactory,
+      nullptr,
+      CLSCTX_INPROC_SERVER,
+      IID_PPV_ARGS(&factory));
+  if (FAILED(hr) || !factory) return false;
+
+  ComPtr<IWICStream> stream;
+  hr = factory->CreateStream(&stream);
+  if (FAILED(hr) || !stream) return false;
+
+  hr = stream->InitializeFromFilename(outPath.wstring().c_str(), GENERIC_WRITE);
+  if (FAILED(hr)) return false;
+
+  return EncodeBgraToIStreamWic(factory.Get(), stream.Get(), bgra, width, height);
+}
+
+bool EncodePixelBufferToPngWic(
+    const uint8_t* pixels,
+    uint32_t width,
+    uint32_t height,
+    uint32_t stride,
+    bool isBgra,
+    bool unpremultiply,
+    std::vector<uint8_t>& outPng) {
+  outPng.clear();
+  if (!pixels || width == 0 || height == 0 || stride < width * 4) return false;
+
+  std::vector<uint8_t> bgra;
+  ConvertToStraightBgra(pixels, width, height, stride, isBgra, unpremultiply, bgra);
+
+  ComPtr<IWICImagingFactory> factory;
+  HRESULT hr = CoCreateInstance(
+      CLSID_WICImagingFactory,
+      nullptr,
+      CLSCTX_INPROC_SERVER,
+      IID_PPV_ARGS(&factory));
+  if (FAILED(hr) || !factory) return false;
+
+  ComPtr<IStream> memStream;
+  hr = CreateStreamOnHGlobal(nullptr, TRUE, &memStream);
+  if (FAILED(hr) || !memStream) return false;
+
+  if (!EncodeBgraToIStreamWic(factory.Get(), memStream.Get(), bgra, width, height)) {
+    return false;
+  }
+
+  HGLOBAL hMem = nullptr;
+  hr = GetHGlobalFromStream(memStream.Get(), &hMem);
+  if (FAILED(hr) || !hMem) return false;
+
+  STATSTG stat = {};
+  if (FAILED(memStream->Stat(&stat, STATFLAG_NONAME))) return false;
+  const size_t byteLen = static_cast<size_t>(stat.cbSize.QuadPart);
+  if (byteLen == 0) return false;
+
+  void* ptr = GlobalLock(hMem);
+  if (!ptr) return false;
+  outPng.resize(byteLen);
+  std::memcpy(outPng.data(), ptr, byteLen);
+  GlobalUnlock(hMem);
+  return true;
 }
 
 }  // namespace qitide

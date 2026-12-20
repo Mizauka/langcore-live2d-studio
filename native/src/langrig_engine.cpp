@@ -344,11 +344,19 @@ bool LangRigEngine::Initialize(
 
 void LangRigEngine::Shutdown() {
   ReleaseParts();
-  dsv_.Reset();
-  dsvTex_.Reset();
-  clipSrv_.Reset();
-  clipRtv_.Reset();
-  clipTex_.Reset();
+  for (auto& slot : auxTargets_) {
+    slot = {};
+  }
+  dsv_ = nullptr;
+  clipRtv_ = nullptr;
+  clipSrv_ = nullptr;
+  obsCapStagingTex_.Reset();
+  obsCapRtv_.Reset();
+  obsCapRtTex_.Reset();
+  obsCapW_ = 0;
+  obsCapH_ = 0;
+  hasDeformedFrame_ = false;
+  vsCbValid_ = false;
   dsStencilTestEq_.Reset();
   dsStencilWrite_.Reset();
   dsDisabled_.Reset();
@@ -475,13 +483,30 @@ bool LangRigEngine::InitD3DResources() {
 
 bool LangRigEngine::EnsureRenderTargets(uint32_t width, uint32_t height) {
   if (!device_ || width == 0 || height == 0) return false;
-  if (rtW_ == width && rtH_ == height && dsv_ && clipRtv_ && clipSrv_) return true;
+  for (size_t i = 0; i < auxTargets_.size(); ++i) {
+    auto& slot = auxTargets_[i];
+    if (slot.w == width && slot.h == height && slot.dsv && slot.clipRtv && slot.clipSrv) {
+      activeAuxSlot_ = i;
+      dsv_ = slot.dsv.Get();
+      clipRtv_ = slot.clipRtv.Get();
+      clipSrv_ = slot.clipSrv.Get();
+      return true;
+    }
+  }
 
-  dsv_.Reset();
-  dsvTex_.Reset();
-  clipSrv_.Reset();
-  clipRtv_.Reset();
-  clipTex_.Reset();
+  // Pick an empty slot first; otherwise evict in round-robin order so Stage + OBS Clean Feed
+  // coexist simultaneously at distinct resolutions with zero per-frame reallocations.
+  size_t slotIdx = nextAuxEvictSlot_;
+  for (size_t i = 0; i < auxTargets_.size(); ++i) {
+    if (!auxTargets_[i].dsv) {
+      slotIdx = i;
+      break;
+    }
+  }
+  nextAuxEvictSlot_ = (slotIdx + 1) % auxTargets_.size();
+
+  auto& slot = auxTargets_[slotIdx];
+  slot = {};
 
   D3D11_TEXTURE2D_DESC dsDesc = {};
   dsDesc.Width = width;
@@ -492,8 +517,8 @@ bool LangRigEngine::EnsureRenderTargets(uint32_t width, uint32_t height) {
   dsDesc.SampleDesc.Count = 1;
   dsDesc.Usage = D3D11_USAGE_DEFAULT;
   dsDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
-  if (FAILED(device_->CreateTexture2D(&dsDesc, nullptr, &dsvTex_))) return false;
-  if (FAILED(device_->CreateDepthStencilView(dsvTex_.Get(), nullptr, &dsv_))) return false;
+  if (FAILED(device_->CreateTexture2D(&dsDesc, nullptr, &slot.dsvTex))) return false;
+  if (FAILED(device_->CreateDepthStencilView(slot.dsvTex.Get(), nullptr, &slot.dsv))) return false;
 
   D3D11_TEXTURE2D_DESC cDesc = {};
   cDesc.Width = width;
@@ -504,12 +529,16 @@ bool LangRigEngine::EnsureRenderTargets(uint32_t width, uint32_t height) {
   cDesc.SampleDesc.Count = 1;
   cDesc.Usage = D3D11_USAGE_DEFAULT;
   cDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-  if (FAILED(device_->CreateTexture2D(&cDesc, nullptr, &clipTex_))) return false;
-  if (FAILED(device_->CreateRenderTargetView(clipTex_.Get(), nullptr, &clipRtv_))) return false;
-  if (FAILED(device_->CreateShaderResourceView(clipTex_.Get(), nullptr, &clipSrv_))) return false;
+  if (FAILED(device_->CreateTexture2D(&cDesc, nullptr, &slot.clipTex))) return false;
+  if (FAILED(device_->CreateRenderTargetView(slot.clipTex.Get(), nullptr, &slot.clipRtv))) return false;
+  if (FAILED(device_->CreateShaderResourceView(slot.clipTex.Get(), nullptr, &slot.clipSrv))) return false;
 
-  rtW_ = width;
-  rtH_ = height;
+  slot.w = width;
+  slot.h = height;
+  activeAuxSlot_ = slotIdx;
+  dsv_ = slot.dsv.Get();
+  clipRtv_ = slot.clipRtv.Get();
+  clipSrv_ = slot.clipSrv.Get();
   return true;
 }
 
@@ -517,6 +546,9 @@ void LangRigEngine::ReleaseParts() {
   parts_.clear();
   partIndexById_.clear();
   allBangsIndices_.clear();
+  drawOrder_.clear();
+  activeBangs_.clear();
+  hasDeformedFrame_ = false;
   exactBangsIndex_ = -1;
   lashThroughIndices_.clear();
   browIndices_.clear();
@@ -2807,18 +2839,18 @@ void LangRigEngine::DrawClipMask(
   ID3D11ShaderResourceView* nullSrv = nullptr;
   context_->PSSetShaderResources(1, 1, &nullSrv);
 
-  ID3D11RenderTargetView* rtv = clipRtv_.Get();
+  ID3D11RenderTargetView* rtv = clipRtv_;
   context_->OMSetRenderTargets(1, &rtv, nullptr);
   context_->OMSetDepthStencilState(dsDisabled_.Get(), 0);
   const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-  context_->ClearRenderTargetView(clipRtv_.Get(), zero);
+  context_->ClearRenderTargetView(clipRtv_, zero);
 
   const float bf[4] = {1.0f, 1.0f, 1.0f, 1.0f};
   context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
   DrawPartMesh(maskPart, 1.0f, 0.0f, 0.0f, 0.0f, 4, 0.0f, 0.0f, false);
 
-  context_->OMSetRenderTargets(1, &mainRtv, dsv_.Get());
-  ID3D11ShaderResourceView* clipSrv = clipSrv_.Get();
+  context_->OMSetRenderTargets(1, &mainRtv, dsv_);
+  ID3D11ShaderResourceView* clipSrv = clipSrv_;
   context_->PSSetShaderResources(1, 1, &clipSrv);
   (void)width;
   (void)height;
@@ -2852,8 +2884,13 @@ void LangRigEngine::DrawPartMesh(
     part.bufferDirty = false;
   }
 
-  // VS constant buffer
-  {
+  // VS constant buffer (cached across draws to eliminate ~94 redundant Map/Unmap stalls per frame)
+  if (!vsCbValid_ ||
+      lastVsCanvasW_ != curCanvasW_ || lastVsCanvasH_ != curCanvasH_ ||
+      lastVsViewportW_ != curViewportW_ || lastVsViewportH_ != curViewportH_ ||
+      lastVsPanX_ != curPanX_ || lastVsPanY_ != curPanY_ ||
+      lastVsOffsetX_ != offsetX || lastVsOffsetY_ != offsetY ||
+      lastVsZoom_ != curZoom_) {
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     if (SUCCEEDED(context_->Map(vsCb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
       VSConstants cb = {};
@@ -2868,6 +2905,16 @@ void LangRigEngine::DrawPartMesh(
       cb.zoom = curZoom_;
       std::memcpy(mapped.pData, &cb, sizeof(cb));
       context_->Unmap(vsCb_.Get(), 0);
+      lastVsCanvasW_ = curCanvasW_;
+      lastVsCanvasH_ = curCanvasH_;
+      lastVsViewportW_ = curViewportW_;
+      lastVsViewportH_ = curViewportH_;
+      lastVsPanX_ = curPanX_;
+      lastVsPanY_ = curPanY_;
+      lastVsOffsetX_ = offsetX;
+      lastVsOffsetY_ = offsetY;
+      lastVsZoom_ = curZoom_;
+      vsCbValid_ = true;
     }
   }
 
@@ -2959,13 +3006,50 @@ void LangRigEngine::DrawPartMesh(
   }
 }
 
-void LangRigEngine::RenderInternal(
-    const ParamValues& params,
+void LangRigEngine::UpdateFrameDeformation(
+    const ParamValues& params, float timeSec, bool active9Axis) {
+  if (!modelLoaded_ || parts_.empty()) {
+    hasDeformedFrame_ = false;
+    return;
+  }
+
+  PrepareFrameKinematics(params, timeSec, active9Axis);
+  for (auto& part : parts_) {
+    if (!part.meta.visible) continue;
+    DeformPart(part, params);
+  }
+  ApplyGripBindings();
+
+  // Dynamic draw order sort when zShiftByAngleX is present (reuses member buffers)
+  drawOrder_.resize(parts_.size());
+  for (size_t i = 0; i < parts_.size(); ++i) drawOrder_[i] = i;
+  const float angleXDeg = params[ParamId::ParamAngleX];
+  if (active9Axis && hasDynamicZShift_) {
+    std::stable_sort(drawOrder_.begin(), drawOrder_.end(), [&](size_t a, size_t b) {
+      const float za = ComputeEffectivePartZIndex(parts_[a].meta.zIndex, parts_[a].meta.zShiftByAngleX, angleXDeg, true);
+      const float zb = ComputeEffectivePartZIndex(parts_[b].meta.zIndex, parts_[b].meta.zShiftByAngleX, angleXDeg, true);
+      return za < zb;
+    });
+  }
+
+  activeBangs_ = allBangsIndices_;
+  if (active9Axis && hasDynamicZShift_) {
+    std::stable_sort(activeBangs_.begin(), activeBangs_.end(), [&](size_t a, size_t b) {
+      const float za = ComputeEffectivePartZIndex(parts_[a].meta.zIndex, parts_[a].meta.zShiftByAngleX, angleXDeg, true);
+      const float zb = ComputeEffectivePartZIndex(parts_[b].meta.zIndex, parts_[b].meta.zShiftByAngleX, angleXDeg, true);
+      return za < zb;
+    });
+  }
+
+  lastDeformedParams_ = params;
+  hasDeformedFrame_ = true;
+}
+
+void LangRigEngine::RenderDeformed(
     const ViewConfig& view,
     ID3D11RenderTargetView* targetRtv,
     uint32_t width,
-    uint32_t height,
-    float timeSec) {
+    uint32_t height) {
   if (!device_ || !context_ || !targetRtv || width == 0 || height == 0) return;
   if (!EnsureRenderTargets(width, height)) return;
 
@@ -2975,11 +3059,11 @@ void LangRigEngine::RenderInternal(
       view.transparentBg ? 0.0f : view.bgB,
       view.transparentBg ? 0.0f : 1.0f,
   };
-  context_->OMSetRenderTargets(1, &targetRtv, dsv_.Get());
+  context_->OMSetRenderTargets(1, &targetRtv, dsv_);
   context_->ClearRenderTargetView(targetRtv, clearColor);
-  context_->ClearDepthStencilView(dsv_.Get(), D3D11_CLEAR_STENCIL, 1.0f, 0);
+  context_->ClearDepthStencilView(dsv_, D3D11_CLEAR_STENCIL, 1.0f, 0);
 
-  if (!modelLoaded_ || parts_.empty()) return;
+  if (!modelLoaded_ || parts_.empty() || !hasDeformedFrame_) return;
 
   curCanvasW_ = manifest_.canvasWidth;
   curCanvasH_ = manifest_.canvasHeight;
@@ -2988,6 +3072,7 @@ void LangRigEngine::RenderInternal(
   curZoom_ = view.zoom;
   curPanX_ = view.panX;
   curPanY_ = view.panY;
+  vsCbValid_ = false;
 
   D3D11_VIEWPORT vp = {0.0f, 0.0f, curViewportW_, curViewportH_, 0.0f, 1.0f};
   context_->RSSetViewports(1, &vp);
@@ -3006,39 +3091,10 @@ void LangRigEngine::RenderInternal(
   context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
   context_->OMSetDepthStencilState(dsDisabled_.Get(), 0);
 
-  const bool active9Axis = view.head9AxisEnabled && manifest_.head9Axis.present;
-  PrepareFrameKinematics(params, timeSec, active9Axis);
-  for (auto& part : parts_) {
-    if (!part.meta.visible) continue;
-    DeformPart(part, params);
-  }
-  ApplyGripBindings();
-
-  // Dynamic draw order sort when zShiftByAngleX is present
-  std::vector<size_t> drawOrder(parts_.size());
-  for (size_t i = 0; i < parts_.size(); ++i) drawOrder[i] = i;
-  const float angleXDeg = params[ParamId::ParamAngleX];
-  if (active9Axis && hasDynamicZShift_) {
-    std::stable_sort(drawOrder.begin(), drawOrder.end(), [&](size_t a, size_t b) {
-      const float za = ComputeEffectivePartZIndex(parts_[a].meta.zIndex, parts_[a].meta.zShiftByAngleX, angleXDeg, true);
-      const float zb = ComputeEffectivePartZIndex(parts_[b].meta.zIndex, parts_[b].meta.zShiftByAngleX, angleXDeg, true);
-      return za < zb;
-    });
-  }
-
-  // Bangs pass plan
-  std::vector<size_t> activeBangs = allBangsIndices_;
-  if (active9Axis && hasDynamicZShift_) {
-    std::stable_sort(activeBangs.begin(), activeBangs.end(), [&](size_t a, size_t b) {
-      const float za = ComputeEffectivePartZIndex(parts_[a].meta.zIndex, parts_[a].meta.zShiftByAngleX, angleXDeg, true);
-      const float zb = ComputeEffectivePartZIndex(parts_[b].meta.zIndex, parts_[b].meta.zShiftByAngleX, angleXDeg, true);
-      return za < zb;
-    });
-  }
   bool hasVisibleBangs = false;
   bool useExactBangsShadow = false;
   int overBangsTriggerIdx = -1;
-  for (size_t bi : activeBangs) {
+  for (size_t bi : activeBangs_) {
     const auto& bp = parts_[bi];
     if (!bp.meta.visible || bp.liveOpacity <= kMainPassMinOpacity) continue;
     overBangsTriggerIdx = static_cast<int>(bi);
@@ -3066,9 +3122,9 @@ void LangRigEngine::RenderInternal(
   const bool useFallbackOverLipPass =
       !fHasVisibleDedicatedTongueOut_ && hasVisibleInnerTongue && fMouthTongueOut_ > 0.08f && lastDrawnCavityIdx >= 0;
 
-  const float axNorm = params[ParamId::ParamAngleX] / 30.0f;
+  const float axNorm = lastDeformedParams_[ParamId::ParamAngleX] / 30.0f;
 
-  for (size_t idx : drawOrder) {
+  for (size_t idx : drawOrder_) {
     auto& part = parts_[idx];
     if (!part.meta.visible || part.liveOpacity <= kMainPassMinOpacity) continue;
 
@@ -3078,7 +3134,7 @@ void LangRigEngine::RenderInternal(
         auto& maskPart = parts_[mit->second];
         if (maskPart.meta.visible && maskPart.liveOpacity > 0.01f) {
           if (!skull_.active) {
-            context_->ClearDepthStencilView(dsv_.Get(), D3D11_CLEAR_STENCIL, 1.0f, 0);
+            context_->ClearDepthStencilView(dsv_, D3D11_CLEAR_STENCIL, 1.0f, 0);
             context_->OMSetDepthStencilState(dsStencilWrite_.Get(), 1);
             context_->OMSetBlendState(blendNoColor_.Get(), bf, 0xFFFFFFFF);
             DrawPartMesh(maskPart, 1.0f, 0.0f, 0.0f, 0.0f, 2);
@@ -3116,7 +3172,7 @@ void LangRigEngine::RenderInternal(
 
     // Anime Pass 1: Dynamic Forehead Cast Shadow from visible Bangs clipped strictly inside face_base
     if (part.role == PartRole::FACE_BASE && hasVisibleBangs) {
-      context_->ClearDepthStencilView(dsv_.Get(), D3D11_CLEAR_STENCIL, 1.0f, 0);
+      context_->ClearDepthStencilView(dsv_, D3D11_CLEAR_STENCIL, 1.0f, 0);
       context_->OMSetDepthStencilState(dsStencilWrite_.Get(), 1);
       context_->OMSetBlendState(blendNoColor_.Get(), bf, 0xFFFFFFFF);
       DrawPartMesh(part, 1.0f, 0.0f, 0.0f, 0.0f, 2);
@@ -3131,7 +3187,7 @@ void LangRigEngine::RenderInternal(
         auto& bp = parts_[static_cast<size_t>(exactBangsIndex_)];
         DrawPartMesh(bp, Clamp01(shadowAlpha * bp.liveOpacity), 0.0f, 0.0f, 0.0f, 3, offX, offY);
       } else {
-        for (size_t bi : activeBangs) {
+        for (size_t bi : activeBangs_) {
           auto& bp = parts_[bi];
           if (!bp.meta.visible || bp.liveOpacity <= kBangsEffectMinOpacity) continue;
           DrawPartMesh(bp, Clamp01(shadowAlpha * bp.liveOpacity), 0.0f, 0.0f, 0.0f, 3, offX, offY);
@@ -3142,10 +3198,10 @@ void LangRigEngine::RenderInternal(
 
     // Anime Pass 2: Translucent Over-Bangs Brows & Lashes
     if (overBangsTriggerIdx >= 0 && static_cast<int>(idx) == overBangsTriggerIdx) {
-      context_->ClearDepthStencilView(dsv_.Get(), D3D11_CLEAR_STENCIL, 1.0f, 0);
+      context_->ClearDepthStencilView(dsv_, D3D11_CLEAR_STENCIL, 1.0f, 0);
       context_->OMSetDepthStencilState(dsStencilWrite_.Get(), 1);
       context_->OMSetBlendState(blendNoColor_.Get(), bf, 0xFFFFFFFF);
-      for (size_t bi : activeBangs) {
+      for (size_t bi : activeBangs_) {
         auto& bp = parts_[bi];
         if (!bp.meta.visible || bp.liveOpacity <= kBangsEffectMinOpacity) continue;
         DrawPartMesh(bp, 1.0f, 0.0f, 0.0f, 0.0f, 2);
@@ -3173,7 +3229,7 @@ void LangRigEngine::RenderInternal(
 
   if (view.showMeshWireframe) {
     context_->OMSetBlendState(blendWire_.Get(), bf, 0xFFFFFFFF);
-    for (size_t idx : drawOrder) {
+    for (size_t idx : drawOrder_) {
       auto& part = parts_[idx];
       if (!part.meta.visible || part.liveOpacity <= 0.05f) continue;
       DrawPartMesh(part, 0.45f, 0.0f, 0.0f, 0.0f, 1);
@@ -3183,6 +3239,33 @@ void LangRigEngine::RenderInternal(
   // Unbind SRVs cleanly
   ID3D11ShaderResourceView* nullSrvs[2] = {nullptr, nullptr};
   context_->PSSetShaderResources(0, 2, nullSrvs);
+}
+
+void LangRigEngine::RenderInternal(
+    const ParamValues& params,
+    const ViewConfig& view,
+    ID3D11RenderTargetView* targetRtv,
+    uint32_t width,
+    uint32_t height,
+    float timeSec) {
+  const bool active9Axis = view.head9AxisEnabled && manifest_.head9Axis.present;
+  UpdateFrameDeformation(params, timeSec, active9Axis);
+  RenderDeformed(view, targetRtv, width, height);
+}
+
+void LangRigEngine::RenderCleanFeed(
+    const ViewConfig& viewOverride,
+    ID3D11RenderTargetView* targetRtv,
+    uint32_t width,
+    uint32_t height) {
+  if (!modelLoaded_ || !targetRtv || width == 0 || height == 0) return;
+  if (!hasDeformedFrame_) {
+    const bool active9Axis = viewOverride.head9AxisEnabled && manifest_.head9Axis.present;
+    UpdateFrameDeformation(uiParams_, elapsedSec_, active9Axis);
+  }
+  ViewConfig clean = viewOverride;
+  clean.showMeshWireframe = false;
+  RenderDeformed(clean, targetRtv, width, height);
 }
 
 void LangRigEngine::UpdateAndRender(

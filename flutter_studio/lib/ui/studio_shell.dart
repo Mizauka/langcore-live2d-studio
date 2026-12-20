@@ -9,6 +9,7 @@ import '../state/studio_controller.dart';
 import 'panels/expressions_panel.dart';
 import 'panels/kinematics_panel.dart';
 import 'panels/mcp_console_panel.dart';
+import 'panels/obs_panel.dart';
 import 'panels/params_panel.dart';
 import 'panels/parts_panel.dart';
 import 'panels/right_inspector_panel.dart';
@@ -92,6 +93,55 @@ class _StudioShellState extends State<StudioShell> {
         onTrigger: () => ctrl.setWireframe(!ctrl.view.showMeshWireframe),
       ),
       VlCommandItem(
+        id: 'obs-spout-toggle',
+        title: ctrl.obs.spoutActive
+            ? ctrl.tr('关闭 OBS Spout2 推流', 'Stop OBS Spout2 Sender')
+            : ctrl.tr('开启 OBS Spout2 透明推流', 'Start OBS Spout2 Sender'),
+        subtitle: ctrl.obs.spoutSenderName,
+        icon: 'rss',
+        onTrigger: () => unawaited(ctrl.toggleSpout(!ctrl.obs.spoutEnabled)),
+      ),
+      VlCommandItem(
+        id: 'obs-window-toggle',
+        title: ctrl.obs.cleanWindowOpen
+            ? ctrl.tr('关闭 OBS 独立纯净窗口', 'Close OBS Clean-Feed Window')
+            : ctrl.tr('打开 OBS 独立纯净窗口', 'Open OBS Clean-Feed Window'),
+        subtitle: '${ctrl.obs.width}×${ctrl.obs.height} · ${ctrl.obs.backdrop}',
+        icon: 'external-link',
+        onTrigger: () => unawaited(ctrl.toggleObsWindow(!ctrl.obs.cleanWindowOpen)),
+      ),
+      VlCommandItem(
+        id: 'obs-pure-mode',
+        title: ctrl.tr('切换主窗口 OBS 纯净模式', 'Toggle Pure OBS Stage Mode'),
+        subtitle: 'F11 / Esc',
+        icon: 'maximize',
+        onTrigger: () => ctrl.togglePureObsMode(),
+      ),
+      VlCommandItem(
+        id: 'fps-60',
+        title: ctrl.tr('设置帧率上限：60 FPS', 'Set Target FPS: 60'),
+        icon: 'clock',
+        onTrigger: () => unawaited(ctrl.setTargetFps(60)),
+      ),
+      VlCommandItem(
+        id: 'fps-120',
+        title: ctrl.tr('设置帧率上限：120 FPS', 'Set Target FPS: 120'),
+        icon: 'clock',
+        onTrigger: () => unawaited(ctrl.setTargetFps(120)),
+      ),
+      VlCommandItem(
+        id: 'fps-144',
+        title: ctrl.tr('设置帧率上限：144 FPS', 'Set Target FPS: 144'),
+        icon: 'clock',
+        onTrigger: () => unawaited(ctrl.setTargetFps(144)),
+      ),
+      VlCommandItem(
+        id: 'fps-unlimited',
+        title: ctrl.tr('设置帧率上限：不限帧率', 'Set Target FPS: Unlimited'),
+        icon: 'clock',
+        onTrigger: () => unawaited(ctrl.setTargetFps(0)),
+      ),
+      VlCommandItem(
         id: 'toggle-theme',
         title: ctrl.tr('切换亮色 / 暗色主题', 'Toggle Light / Dark Theme'),
         icon: 'moon',
@@ -122,6 +172,7 @@ class _StudioShellState extends State<StudioShell> {
       'parts' => const PartsPanel(),
       'kinematics' => const KinematicsPanel(),
       'tracking' => const TrackingPanel(),
+      'obs' => const ObsPanel(),
       'mcp' => const McpConsolePanel(),
       'settings' => const SettingsPanel(),
       _ => const ExpressionsPanel(),
@@ -136,8 +187,13 @@ class _StudioShellState extends State<StudioShell> {
     final isDark = ctrl.theme.resolvedTheme == VlResolvedTheme.dark;
 
     final eng = ctrl.engineStatus;
+    final fpsCapLabel = ctrl.view.targetFps == 0
+        ? ctrl.tr('不限', 'MAX')
+        : '${ctrl.view.targetFps}';
+    final renderMsText =
+        eng.renderMs > 0 ? ' · ${eng.renderMs.toStringAsFixed(1)}ms' : '';
     final centerPillText = eng.modelLoaded
-        ? '${eng.modelName} · ${eng.partCount} ${ctrl.tr('部件', 'parts')} · ${eng.fps.round()} FPS'
+        ? '${eng.modelName} · ${eng.fps.round()}/$fpsCapLabel FPS$renderMsText'
         : ctrl.tr('LangRig Native Studio · 等待加载模型', 'LangRig Native Studio · Ready');
 
     return CallbackShortcuts(
@@ -152,6 +208,11 @@ class _StudioShellState extends State<StudioShell> {
             unawaited(ctrl.saveRig()),
         const SingleActivator(LogicalKeyboardKey.digit0, control: true):
             ctrl.resetCamera,
+        const SingleActivator(LogicalKeyboardKey.f11): () =>
+            ctrl.togglePureObsMode(),
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (ctrl.obs.pureObsMode) ctrl.togglePureObsMode(false);
+        },
       },
       child: Focus(
         autofocus: true,
@@ -162,7 +223,13 @@ class _StudioShellState extends State<StudioShell> {
           body: Stack(
             fit: StackFit.expand,
             children: [
-              VlWorkbenchShell(
+              if (ctrl.obs.pureObsMode)
+                StageViewport(
+                  onOpenCommandPalette: () => _openCommandPalette(ctrl),
+                  pureObsMode: true,
+                )
+              else
+                VlWorkbenchShell(
                 isMobile: false,
                 leftVisible: ctrl.leftVisible,
                 rightVisible: ctrl.rightVisible,
@@ -207,6 +274,13 @@ class _StudioShellState extends State<StudioShell> {
                       secondaryTone: ctrl.vtsStatus.receiving,
                     ),
                     VlActivityItem(
+                      id: 'obs',
+                      icon: 'rss',
+                      label: ctrl.tr('OBS 推流', 'OBS Output'),
+                      title: ctrl.tr('Spout2 零拷贝 / 独立纯净窗口 / 浏览器源', 'Spout2, Clean Window & OBS Browser Source'),
+                      secondaryTone: ctrl.obs.spoutActive || ctrl.obs.cleanWindowOpen,
+                    ),
+                    VlActivityItem(
                       id: 'mcp',
                       icon: 'terminal',
                       label: ctrl.tr('MCP & CLI', 'MCP & CLI'),
@@ -219,7 +293,7 @@ class _StudioShellState extends State<StudioShell> {
                       id: 'settings',
                       icon: 'settings',
                       label: ctrl.tr('外观与设置', 'Settings'),
-                      title: ctrl.tr('Valance UI 主题与语言', 'Valance UI Theme & Locale'),
+                      title: ctrl.tr('Valance UI 主题、语言与帧率', 'Valance UI Theme, Locale & FPS'),
                     ),
                   ],
                   onSelect: (item) => ctrl.selectLeftSection(item.id),
@@ -232,13 +306,19 @@ class _StudioShellState extends State<StudioShell> {
                 statusbar: VlStatusBar(
                   brand: 'LANGRIG v1',
                   left: [
-                    Text(eng.renderer),
+                    Text('${eng.fps.round()} FPS ($fpsCapLabel)'),
+                    if (eng.renderMs > 0)
+                      Text('${eng.renderMs.toStringAsFixed(1)} ms'),
+                    if (ctrl.obs.spoutActive)
+                      Text('Spout2: ${ctrl.obs.spoutSenderName}'),
+                    if (ctrl.obs.cleanWindowOpen)
+                      Text('OBS ${ctrl.obs.width}×${ctrl.obs.height}'),
                     if (eng.hotReloadCount > 0)
                       Text('reload #${eng.hotReloadCount}'),
                     Text(
                       ctrl.controlServer.isRunning
-                          ? 'MCP/CLI ${ctrl.controlServer.baseUrl}'
-                          : 'MCP/CLI OFF',
+                          ? 'MCP :${ctrl.controlServer.port}'
+                          : 'MCP OFF',
                     ),
                     if (ctrl.vtsStatus.connected)
                       Text(

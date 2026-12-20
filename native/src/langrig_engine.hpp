@@ -68,6 +68,20 @@ class LangRigEngine {
       uint32_t width,
       uint32_t height);
 
+  // Zero-redeformation clean-feed pass for OBS Spout2 / OBS Output Window (reuses already-deformed meshes!)
+  void RenderCleanFeed(
+      const ViewConfig& viewOverride,
+      ID3D11RenderTargetView* targetRtv,
+      uint32_t width,
+      uint32_t height);
+
+  // Fast in-memory PNG snapshot of the current deformed pose (for OBS Browser Source / live preview)
+  bool CaptureCurrentFramePng(
+      const ViewConfig& viewOverride,
+      uint32_t width,
+      uint32_t height,
+      std::vector<uint8_t>& outPng);
+
   // Headless D3D11 offscreen snapshot & contact sheet CLI
   bool RenderPoseToRgba(
       const nlohmann::json& paramsPatchJson,
@@ -256,6 +270,12 @@ class LangRigEngine {
   void ApplyGripBindings();
 
   // D3D11 Draw helpers
+  void UpdateFrameDeformation(const ParamValues& params, float timeSec, bool active9Axis);
+  void RenderDeformed(
+      const ViewConfig& view,
+      ID3D11RenderTargetView* targetRtv,
+      uint32_t width,
+      uint32_t height);
   void RenderInternal(
       const ParamValues& params,
       const ViewConfig& view,
@@ -307,14 +327,45 @@ class LangRigEngine {
   Microsoft::WRL::ComPtr<ID3D11DepthStencilState> dsStencilWrite_;
   Microsoft::WRL::ComPtr<ID3D11DepthStencilState> dsStencilTestEq_;
 
-  // Dynamic resolution-dependent targets (depth-stencil + soft clip mask RT)
-  uint32_t rtW_ = 0;
-  uint32_t rtH_ = 0;
-  Microsoft::WRL::ComPtr<ID3D11Texture2D> dsvTex_;
-  Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv_;
-  Microsoft::WRL::ComPtr<ID3D11Texture2D> clipTex_;
-  Microsoft::WRL::ComPtr<ID3D11RenderTargetView> clipRtv_;
-  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> clipSrv_;
+  // Dynamic resolution-dependent targets (2-slot cache so Stage + OBS Clean Feed never reallocate!)
+  struct AuxRenderTargets {
+    uint32_t w = 0;
+    uint32_t h = 0;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> dsvTex;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> clipTex;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> clipRtv;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> clipSrv;
+  };
+  std::array<AuxRenderTargets, 2> auxTargets_{};
+  size_t activeAuxSlot_ = 0;
+  size_t nextAuxEvictSlot_ = 0;
+  ID3D11DepthStencilView* dsv_ = nullptr;
+  ID3D11RenderTargetView* clipRtv_ = nullptr;
+  ID3D11ShaderResourceView* clipSrv_ = nullptr;
+
+  // Cached offscreen capture targets for fast in-memory OBS Browser Source PNG frames
+  uint32_t obsCapW_ = 0;
+  uint32_t obsCapH_ = 0;
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> obsCapRtTex_;
+  Microsoft::WRL::ComPtr<ID3D11RenderTargetView> obsCapRtv_;
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> obsCapStagingTex_;
+
+  // Per-frame reusable buffers & VSConstants cache (eliminates ~94 Map/Unmap calls/frame)
+  std::vector<size_t> drawOrder_;
+  std::vector<size_t> activeBangs_;
+  bool hasDeformedFrame_ = false;
+  ParamValues lastDeformedParams_;
+  bool vsCbValid_ = false;
+  float lastVsCanvasW_ = 0.0f;
+  float lastVsCanvasH_ = 0.0f;
+  float lastVsViewportW_ = 0.0f;
+  float lastVsViewportH_ = 0.0f;
+  float lastVsPanX_ = 0.0f;
+  float lastVsPanY_ = 0.0f;
+  float lastVsOffsetX_ = 0.0f;
+  float lastVsOffsetY_ = 0.0f;
+  float lastVsZoom_ = 0.0f;
 
   // Loaded parts & indices
   std::vector<LoadedPart> parts_;

@@ -41,4 +41,16 @@ bool SavePixelBufferToPngWic(
     bool unpremultiply,
     const std::filesystem::path& outPath);
 
+/**
+ * Encodes an 8-bit RGBA or BGRA pixel buffer to lossless PNG bytes in memory via WIC (zero disk I/O).
+ */
+bool EncodePixelBufferToPngWic(
+    const uint8_t* pixels,
+    uint32_t width,
+    uint32_t height,
+    uint32_t stride,
+    bool isBgra,
+    bool unpremultiply,
+    std::vector<uint8_t>& outPng);
+
 }  // namespace qitide

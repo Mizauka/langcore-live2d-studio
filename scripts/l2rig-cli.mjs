@@ -40,7 +40,8 @@ Live Flutter Studio Remote Control (--url http://127.0.0.1:17355):
   node scripts/l2rig-cli.mjs studio save
   node scripts/l2rig-cli.mjs studio parts --set id=true|false [--opacity 0.5]
   node scripts/l2rig-cli.mjs studio physics [--set key=val ...] [--reset]
-  node scripts/l2rig-cli.mjs studio view [--zoom 1.5] [--pan-x 0] [--pan-y -0.5] [--bg valance|studio|dark|chroma|transparent] [--wireframe true|false] [--theme light|dark|system] [--palette valance|monet|...]
+  node scripts/l2rig-cli.mjs studio view [--fps 120|0] [--zoom 1.5] [--pan-x 0] [--pan-y -0.5] [--bg valance|studio|dark|chroma|transparent] [--wireframe true|false] [--theme light|dark|system] [--palette valance|monet|...]
+  node scripts/l2rig-cli.mjs studio obs <status | spout <on|off> | window <open|close> | pure <on|off> | config> [--width 1080] [--height 1080] [--bg transparent|chromaGreen|chromaBlue|dark] [--top true|false] [--click-through true|false]
   node scripts/l2rig-cli.mjs studio vts <connect <ip> [port=21412] | disconnect | calibrate>
   node scripts/l2rig-cli.mjs studio perform [--text "你好"] [--expr happy] [--duration 2.5] [--mode queue|interrupt]
   node scripts/l2rig-cli.mjs studio interrupt
@@ -371,6 +372,7 @@ async function cmdStudio(args) {
     }
     case 'view': {
       const body = {};
+      const fps = extractFlag(rest, '--fps');
       const zoom = extractFlag(rest, '--zoom');
       const panX = extractFlag(rest, '--pan-x');
       const panY = extractFlag(rest, '--pan-y');
@@ -379,6 +381,7 @@ async function cmdStudio(args) {
       const h9 = extractFlag(rest, '--head9axis');
       const theme = extractFlag(rest, '--theme');
       const palette = extractFlag(rest, '--palette');
+      if (fps !== null) body.targetFps = Number(fps);
       if (zoom !== null) body.zoom = Number(zoom);
       if (panX !== null) body.panX = Number(panX);
       if (panY !== null) body.panY = Number(panY);
@@ -388,6 +391,54 @@ async function cmdStudio(args) {
       if (theme !== null) body.theme = theme;
       if (palette !== null) body.palette = palette;
       const data = await studioFetch(baseUrl, 'POST', '/api/studio/view', body);
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'obs': {
+      const pos = rest.filter((a) => !a.startsWith('--'));
+      const action = pos[0] || 'status';
+      if (action === 'status') {
+        const data = await studioFetch(baseUrl, 'GET', '/api/obs/status');
+        console.log(JSON.stringify(data, null, 2));
+        return;
+      }
+      const body = {};
+      const width = extractFlag(rest, '--width');
+      const height = extractFlag(rest, '--height');
+      const bg = extractFlag(rest, '--bg');
+      const name = extractFlag(rest, '--name');
+      const top = extractFlag(rest, '--top');
+      const clickThrough = extractFlag(rest, '--click-through');
+      const follow = extractFlag(rest, '--follow');
+      const zoom = extractFlag(rest, '--zoom');
+      const panX = extractFlag(rest, '--pan-x');
+      const panY = extractFlag(rest, '--pan-y');
+      if (width !== null) body.width = Number(width);
+      if (height !== null) body.height = Number(height);
+      if (bg !== null) body.backdrop = bg;
+      if (name !== null) body.spoutSenderName = name;
+      if (top !== null) body.alwaysOnTop = top === 'true';
+      if (clickThrough !== null) body.clickThrough = clickThrough === 'true';
+      if (follow !== null) body.followStudioView = follow === 'true';
+      if (zoom !== null) body.zoom = Number(zoom);
+      if (panX !== null) body.panX = Number(panX);
+      if (panY !== null) body.panY = Number(panY);
+
+      if (action === 'spout') {
+        const arg = (pos[1] || 'on').toLowerCase();
+        body.spoutEnabled = arg === 'on' || arg === 'true' || arg === '1';
+      } else if (action === 'window') {
+        const arg = (pos[1] || 'open').toLowerCase();
+        body.cleanWindowOpen = arg === 'open' || arg === 'on' || arg === 'true' || arg === '1';
+      } else if (action === 'pure') {
+        const arg = (pos[1] || 'on').toLowerCase();
+        body.pureObsMode = arg === 'on' || arg === 'true' || arg === '1';
+      } else if (action !== 'config') {
+        console.error('Usage: studio obs <status | spout <on|off> | window <open|close> | pure <on|off> | config>');
+        process.exit(1);
+      }
+
+      const data = await studioFetch(baseUrl, 'POST', '/api/studio/obs', body);
       console.log(JSON.stringify(data, null, 2));
       return;
     }

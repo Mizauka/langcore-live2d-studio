@@ -3,7 +3,6 @@
 #include <dwmapi.h>
 #include <flutter/plugin_registrar_windows.h>
 #include <flutter/standard_method_codec.h>
-#include <mmsystem.h>
 
 #include <cstdio>
 #include <optional>
@@ -13,8 +12,6 @@
 #include "flutter/generated_plugin_registrant.h"
 
 namespace {
-
-constexpr UINT_PTR kLangRigRenderTimerId = 0x51544C52;  // 'QTLR'
 
 std::optional<std::string> ReadWindowsAccentHex() {
   DWORD accent_abgr = 0;
@@ -183,10 +180,6 @@ bool FlutterWindow::OnCreate() {
         }
       });
 
-  // 4. Start 60Hz D3D11 LangRig frame ticker with 1ms multimedia timer precision
-  ::timeBeginPeriod(1);
-  ::SetTimer(GetHandle(), kLangRigRenderTimerId, 16, nullptr);
-
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });
@@ -195,10 +188,6 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
-  if (GetHandle()) {
-    ::KillTimer(GetHandle(), kLangRigRenderTimerId);
-  }
-  ::timeEndPeriod(1);
   if (langrig_bridge_) {
     langrig_bridge_->Shutdown();
     langrig_bridge_.reset();
@@ -214,9 +203,9 @@ void FlutterWindow::OnDestroy() {
 LRESULT FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                                       WPARAM const wparam,
                                       LPARAM const lparam) noexcept {
-  if (message == WM_TIMER && wparam == kLangRigRenderTimerId) {
+  if (message == kWmAppLangRigEvents) {
     if (langrig_bridge_) {
-      langrig_bridge_->TickFrame();
+      langrig_bridge_->FlushUiEvents();
     }
     return 0;
   }

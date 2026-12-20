@@ -145,6 +145,68 @@ class LangRigBridge {
     await _safeInvoke('setViewConfig', {'viewJson': jsonEncode(view)});
   }
 
+  Future<int?> setTargetFps(int fps) async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('setTargetFps', {'fps': fps});
+      if (res is int) return res;
+      return fps;
+    } on MissingPluginException {
+      return fps;
+    } catch (err) {
+      debugPrint('[LangRigBridge] setTargetFps error: $err');
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>> setObsConfig(Map<String, dynamic> config) async {
+    final raw = await _safeInvokeString('setObsConfig', {
+      'configJson': jsonEncode(config),
+    });
+    return _tryDecodeMap(raw) ?? {'ok': true, 'obs': config};
+  }
+
+  Future<Map<String, dynamic>> setSpoutEnabled(
+    bool enabled, {
+    String? senderName,
+  }) async {
+    final raw = await _safeInvokeString('setSpoutEnabled', {
+      'enabled': enabled,
+      if (senderName != null && senderName.isNotEmpty) 'senderName': senderName,
+    });
+    return _tryDecodeMap(raw) ?? {'ok': true};
+  }
+
+  Future<Map<String, dynamic>> openObsWindow() async {
+    final raw = await _safeInvokeString('openObsWindow');
+    return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
+  }
+
+  Future<Map<String, dynamic>> closeObsWindow() async {
+    final raw = await _safeInvokeString('closeObsWindow');
+    return _tryDecodeMap(raw) ?? {'ok': true};
+  }
+
+  Future<Uint8List?> captureObsFramePng({
+    int? width,
+    int? height,
+    String? backdrop,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('captureObsFramePng', {
+        'width': ?width,
+        'height': ?height,
+        if (backdrop != null && backdrop.isNotEmpty) 'backdrop': backdrop,
+      });
+      if (res is Uint8List && res.isNotEmpty) return res;
+      return null;
+    } on MissingPluginException {
+      return null;
+    } catch (err) {
+      debugPrint('[LangRigBridge] captureObsFramePng error: $err');
+      return null;
+    }
+  }
+
   Future<Map<String, dynamic>> vtsConnect(String ip, int port) async {
     final raw = await _safeInvokeString('vtsConnect', {'ip': ip, 'port': port});
     return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};

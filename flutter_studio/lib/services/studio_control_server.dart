@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import '../models/studio_models.dart';
 
@@ -32,6 +33,13 @@ abstract class StudioControlDelegate {
     bool reset = false,
   });
   Future<void> applyViewPatch(Map<String, dynamic> patch);
+  Future<Map<String, dynamic>> applyObsPatch(Map<String, dynamic> body);
+  Map<String, dynamic> getObsStatusSnapshot();
+  Future<Uint8List?> captureObsFramePng({
+    int? width,
+    int? height,
+    String? backdrop,
+  });
   Future<Map<String, dynamic>> handleVtsAction(Map<String, dynamic> body);
   Future<Map<String, dynamic>> renderPosePng(Map<String, dynamic> body);
   Future<Map<String, dynamic>> captureUiScreenshot(Map<String, dynamic> body);
@@ -158,6 +166,48 @@ class StudioControlServer {
       req.response.statusCode = 204;
       _setCorsHeaders(req.response);
       await req.response.close();
+      return;
+    }
+
+    // --- OBS Browser Source HTML & Live Transparent PNG Stream (no JSON log spam) ---
+    if (method == 'GET' && (path == '/obs' || path == '/obs/')) {
+      final fpsParam = int.tryParse(req.uri.queryParameters['fps'] ?? '') ?? 30;
+      final fps = fpsParam.clamp(1, 60);
+      final wParam = int.tryParse(req.uri.queryParameters['width'] ?? '');
+      final hParam = int.tryParse(req.uri.queryParameters['height'] ?? '');
+      final bgParam = req.uri.queryParameters['backdrop'] ?? '';
+      await _sendHtml(
+        req,
+        _buildObsBrowserSourceHtml(
+          fps: fps,
+          width: wParam,
+          height: hParam,
+          backdrop: bgParam,
+        ),
+      );
+      return;
+    }
+
+    if (method == 'GET' && path == '/api/obs/frame.png') {
+      final w = int.tryParse(req.uri.queryParameters['width'] ?? '');
+      final h = int.tryParse(req.uri.queryParameters['height'] ?? '');
+      final bg = req.uri.queryParameters['backdrop'];
+      final png = await delegate.captureObsFramePng(
+        width: w,
+        height: h,
+        backdrop: bg,
+      );
+      if (png == null || png.isEmpty) {
+        await _sendJson(req, 503, {'ok': false, 'error': 'FRAME_UNAVAILABLE'});
+        return;
+      }
+      final res = req.response;
+      res.statusCode = 200;
+      _setCorsHeaders(res);
+      res.headers.contentType = ContentType('image', 'png');
+      res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.add(png);
+      await res.close();
       return;
     }
 
@@ -353,6 +403,16 @@ class StudioControlServer {
         await delegate.applyViewPatch(body);
         responseBody = {'ok': true};
         summary = 'view update';
+      } else if (method == 'GET' && path == '/api/obs/status') {
+        responseBody = {
+          'ok': true,
+          'browserSourceUrl': '$baseUrl/obs',
+          'obs': delegate.getObsStatusSnapshot(),
+        };
+        summary = 'obs status';
+      } else if (method == 'POST' && path == '/api/studio/obs') {
+        responseBody = await delegate.applyObsPatch(body);
+        summary = 'obs update';
       } else if (method == 'POST' && path == '/api/studio/vts') {
         responseBody = await delegate.handleVtsAction(body);
         summary = 'vts ${body['action'] ?? 'config'}';
@@ -518,6 +578,79 @@ class StudioControlServer {
     res.headers.set('Access-Control-Allow-Origin', 'http://127.0.0.1');
     res.headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.headers.set('Access-Control-Allow-Headers', 'Content-Type');
+  }
+
+  Future<void> _sendHtml(HttpRequest req, String html) async {
+    final res = req.response;
+    res.statusCode = 200;
+    _setCorsHeaders(res);
+    res.headers.contentType = ContentType.html;
+    res.headers.set('Cache-Control', 'no-store');
+    res.write(html);
+    await res.close();
+  }
+
+  String _buildObsBrowserSourceHtml({
+    required int fps,
+    int? width,
+    int? height,
+    String backdrop = '',
+  }) {
+    final q = <String>[];
+    if (width != null && width >= 64) q.add('width=${width.clamp(64, 2560)}');
+    if (height != null && height >= 64) q.add('height=${height.clamp(64, 2560)}');
+    if (backdrop.isNotEmpty) q.add('backdrop=${Uri.encodeQueryComponent(backdrop)}');
+    final querySuffix = q.isEmpty ? '' : '&${q.join('&')}';
+    final intervalMs = (1000 / fps).round().clamp(16, 1000);
+    return '''<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>QiTide OBS Browser Source</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: transparent !important;
+  }
+  canvas {
+    display: block; width: 100vw; height: 100vh;
+    object-fit: contain; background: transparent;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script>
+(() => {
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d', { alpha: true });
+  let busy = false;
+  let seq = 0;
+  async function pull() {
+    if (busy) return;
+    busy = true;
+    try {
+      const resp = await fetch('/api/obs/frame.png?t=' + (++seq) + '$querySuffix', { cache: 'no-store' });
+      if (resp.ok) {
+        const blob = await resp.blob();
+        const bmp = await createImageBitmap(blob);
+        if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+          canvas.width = bmp.width;
+          canvas.height = bmp.height;
+        }
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(bmp, 0, 0);
+        bmp.close();
+      }
+    } catch (_) {}
+    busy = false;
+  }
+  pull();
+  setInterval(pull, $intervalMs);
+})();
+</script>
+</body>
+</html>''';
   }
 
   Future<void> _sendJson(

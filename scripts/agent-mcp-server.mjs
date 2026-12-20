@@ -284,13 +284,14 @@ export const TOOLS = [
   {
     name: 'rig_set_view',
     description:
-      'Control Flutter Valance Studio camera, backdrop (valance/studio/dark/chroma/transparent), wireframe, 9-axis head grid, and light/dark theme or Valance palette.',
+      'Control Flutter Valance Studio camera, target FPS cap (0 = unlimited, or 30/60/90/120/144/240), backdrop (valance/studio/dark/chroma/transparent), wireframe, 9-axis head grid, and light/dark theme or Valance palette.',
     inputSchema: {
       type: 'object',
       properties: {
         zoom: { type: 'number' },
         panX: { type: 'number' },
         panY: { type: 'number' },
+        targetFps: { type: 'number' },
         backdrop: {
           type: 'string',
           enum: ['valance', 'studio', 'dark', 'chroma', 'transparent'],
@@ -301,6 +302,32 @@ export const TOOLS = [
         renderPaused: { type: 'boolean' },
         theme: { type: 'string', enum: ['light', 'dark', 'system'] },
         palette: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'rig_set_obs',
+    description:
+      'Configure OBS Studio broadcast integration: toggle zero-copy Spout2 GPU sender, open/close frameless D3D11 OBS clean-feed window, set OBS resolution/backdrop (transparent/chromaGreen/chromaBlue/dark), always-on-top, click-through, pure OBS stage mode (F11), or query OBS status & browser source URL.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        spoutEnabled: { type: 'boolean' },
+        spoutSenderName: { type: 'string' },
+        cleanWindowOpen: { type: 'boolean' },
+        width: { type: 'number' },
+        height: { type: 'number' },
+        backdrop: {
+          type: 'string',
+          enum: ['transparent', 'chromaGreen', 'chromaBlue', 'dark'],
+        },
+        alwaysOnTop: { type: 'boolean' },
+        clickThrough: { type: 'boolean' },
+        followStudioView: { type: 'boolean' },
+        zoom: { type: 'number' },
+        panX: { type: 'number' },
+        panY: { type: 'number' },
+        pureObsMode: { type: 'boolean' },
       },
     },
   },
@@ -576,6 +603,12 @@ export async function executeTool(name, args) {
 
     case 'rig_set_view':
       return callBridge('POST', '/api/studio/view', safeArgs);
+
+    case 'rig_set_obs':
+      if (Object.keys(safeArgs).length === 0) {
+        return callBridge('GET', '/api/obs/status');
+      }
+      return callBridge('POST', '/api/studio/obs', safeArgs);
 
     case 'rig_render_pose': {
       try {

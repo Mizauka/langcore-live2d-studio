@@ -10,9 +10,13 @@
 #include <cstdint>
 #include <memory>
 
-// Bridges our pure C++20 Direct3D 11 LangRigEngine + VtsUdpTracker directly
-// into Flutter Windows via zero-copy DXGI shared GPU surface textures and a
-// MethodChannel ("qitide/langrig").
+// Custom Win32 message posted from the dedicated C++20 render thread to deliver
+// MethodChannel events (onStatus / onHotReload / onVtsHotkey) safely on the UI thread.
+constexpr UINT kWmAppLangRigEvents = WM_APP + 0x41;
+
+// Bridges our pure C++20 Direct3D 11 LangRigEngine + VtsUdpTracker + Spout2 +
+// OBS Clean-Feed Output Window directly into Flutter Windows via triple-buffered
+// zero-copy DXGI shared GPU surface textures and MethodChannel ("qitide/langrig").
 class LangRigFlutterBridge {
  public:
   LangRigFlutterBridge(HWND hwnd,
@@ -24,12 +28,12 @@ class LangRigFlutterBridge {
   LangRigFlutterBridge(const LangRigFlutterBridge&) = delete;
   LangRigFlutterBridge& operator=(const LangRigFlutterBridge&) = delete;
 
-  // Called on a 60Hz Win32 UI timer to poll hot-reload, step VTS/physics,
-  // render the D3D11 frame into the back DXGI shared surface, and notify
-  // Flutter's rasterizer via MarkTextureFrameAvailable.
-  void TickFrame();
+  // Drains queued render-thread events onto the Flutter UI MethodChannel.
+  // Must be called on the UI thread when receiving kWmAppLangRigEvents.
+  void FlushUiEvents();
 
-  // Unregisters the Flutter texture and shuts down VTS / D3D11 cleanly.
+  // Stops the render thread, closes Spout2 & OBS window, unregisters the
+  // Flutter texture, and shuts down VTS / D3D11 cleanly.
   void Shutdown();
 
  private:

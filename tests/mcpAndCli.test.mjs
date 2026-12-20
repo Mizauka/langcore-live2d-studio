@@ -114,13 +114,14 @@ test('MCP stdio server exposes all legacy avatar_* and LangRig native rig_* tool
         { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'rig_patch', arguments: { path: 'kinematics.hair.backGravityRelax', value: 0.85, save: true } } },
         { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'rig_set_params', arguments: { expression: 'surprised', params: { ParamAngleZ: 18 } } } },
         { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'rig_trigger_action', arguments: { action: 'ear_twitch', side: 'L', strength: 1.0 } } },
-        { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'rig_set_view', arguments: { backdrop: 'chroma', theme: 'dark', zoom: 1.6 } } },
+        { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'rig_set_view', arguments: { backdrop: 'chroma', theme: 'dark', zoom: 1.6, targetFps: 120 } } },
         { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'rig_render_pose', arguments: { transparent: true, width: 640, height: 800 } } },
         { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'rig_validate', arguments: { filePath: 'models/qitide/qitide.l2rig.json' } } },
+        { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'rig_set_obs', arguments: { spoutEnabled: true, cleanWindowOpen: true, width: 1920, height: 1080, backdrop: 'transparent' } } },
       ]
     );
 
-    assert.equal(responses.length, 9);
+    assert.equal(responses.length, 10);
     const tools = responses[1].result.tools.map((t) => t.name);
     for (const required of [
       'avatar_get_capabilities',
@@ -133,6 +134,7 @@ test('MCP stdio server exposes all legacy avatar_* and LangRig native rig_* tool
       'rig_set_parts',
       'rig_set_physics',
       'rig_set_view',
+      'rig_set_obs',
       'rig_render_pose',
       'rig_validate',
       'rig_convert',
@@ -151,7 +153,8 @@ test('MCP stdio server exposes all legacy avatar_* and LangRig native rig_* tool
     assert.ok(srv.calls.some((c) => c.url === '/api/rig/expression' && c.body.id === 'surprised'));
     assert.ok(srv.calls.some((c) => c.url === '/api/rig/params' && c.body.params.ParamAngleZ === 18));
     assert.ok(srv.calls.some((c) => c.url === '/api/rig/ear-twitch' && c.body.side === 'L'));
-    assert.ok(srv.calls.some((c) => c.url === '/api/studio/view' && c.body.backdrop === 'chroma'));
+    assert.ok(srv.calls.some((c) => c.url === '/api/studio/view' && c.body.backdrop === 'chroma' && c.body.targetFps === 120));
+    assert.ok(srv.calls.some((c) => c.url === '/api/studio/obs' && c.body.spoutEnabled === true && c.body.cleanWindowOpen === true));
     assert.ok(srv.calls.some((c) => c.url === '/api/studio/render' && c.body.transparent === true));
   } finally {
     await srv.close();
@@ -195,19 +198,31 @@ test('l2rig-cli studio subcommands drive running Flutter Studio loopback API', a
     const r6 = await runCli(['studio', 'patch', '--set', 'kinematics.neck.rollFollow=0.06', '--save']);
     assert.equal(r6.status, 0, r6.stderr);
 
-    const r7 = await runCli(['studio', 'view', '--zoom', '2.1', '--bg', 'dark', '--theme', 'dark']);
+    const r7 = await runCli(['studio', 'view', '--fps', '120', '--zoom', '2.1', '--bg', 'dark', '--theme', 'dark']);
     assert.equal(r7.status, 0, r7.stderr);
 
     const r8 = await runCli(['studio', 'render', '--transparent']);
     assert.equal(r8.status, 0, r8.stderr);
     assert.equal(JSON.parse(r8.stdout).path, 'mock_out.png');
 
+    const r9 = await runCli(['studio', 'obs', 'spout', 'on', '--width', '1920', '--height', '1080']);
+    assert.equal(r9.status, 0, r9.stderr);
+
+    const r10 = await runCli(['studio', 'obs', 'window', 'open', '--bg', 'chromaGreen', '--top', 'true']);
+    assert.equal(r10.status, 0, r10.stderr);
+
+    const r11 = await runCli(['studio', 'obs', 'pure', 'on']);
+    assert.equal(r11.status, 0, r11.stderr);
+
     assert.ok(srv.calls.some((c) => c.url === '/api/rig/expression' && c.body.id === 'happy'));
     assert.ok(srv.calls.some((c) => c.url === '/api/rig/params' && c.body.params.ParamMouthTongueOut === 0.7));
     assert.ok(srv.calls.some((c) => c.url === '/api/rig/ear-twitch' && c.body.side === 'R'));
     assert.ok(srv.calls.some((c) => c.url === '/api/rig/tail-wag'));
     assert.ok(srv.calls.some((c) => c.url === '/api/rig/patch' && c.body.save === true));
-    assert.ok(srv.calls.some((c) => c.url === '/api/studio/view' && c.body.zoom === 2.1));
+    assert.ok(srv.calls.some((c) => c.url === '/api/studio/view' && c.body.zoom === 2.1 && c.body.targetFps === 120));
+    assert.ok(srv.calls.some((c) => c.url === '/api/studio/obs' && c.body.spoutEnabled === true && c.body.width === 1920));
+    assert.ok(srv.calls.some((c) => c.url === '/api/studio/obs' && c.body.cleanWindowOpen === true && c.body.backdrop === 'chromaGreen'));
+    assert.ok(srv.calls.some((c) => c.url === '/api/studio/obs' && c.body.pureObsMode === true));
   } finally {
     await srv.close();
   }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
@@ -62,10 +63,13 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   List<PartItem> parts = const [];
   final PhysicsSettings physics = PhysicsSettings();
   final ViewSettings view = ViewSettings();
+  final ObsSettings obs = ObsSettings();
   final VtsConfig vtsConfig = VtsConfig();
   final KinematicsSettings kinematics = KinematicsSettings();
   String vtsIpDraft = '';
   int vtsPortDraft = 21412;
+
+  String get obsBrowserSourceUrl => '${controlServer.baseUrl}/obs';
 
   // MCP / CLI request log
   final BoundedLogQueue<ControlLogEntry> _controlLogs = BoundedLogQueue(80);
@@ -132,9 +136,18 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   }
 
   void _applyStatusMap(Map<String, dynamic> payload) {
+    final topTargetFps = (payload['targetFps'] as num?)?.toInt();
+    final topRenderMs = (payload['renderMs'] as num?)?.toDouble();
+    if (topTargetFps != null) {
+      view.targetFps = topTargetFps;
+    }
     final eng = payload['engine'];
     if (eng is Map<String, dynamic>) {
-      engineStatus = EngineStatus.fromJson(eng);
+      engineStatus = EngineStatus.fromJson(
+        eng,
+        targetFpsOverride: topTargetFps ?? view.targetFps,
+        renderMsOverride: topRenderMs,
+      );
     }
     final vts = payload['vts'];
     if (vts is Map<String, dynamic>) {
@@ -142,6 +155,10 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       if (vtsIpDraft.isEmpty && vtsStatus.iphoneIp.isNotEmpty) {
         vtsIpDraft = vtsStatus.iphoneIp;
       }
+    }
+    final obsMap = payload['obs'];
+    if (obsMap is Map<String, dynamic>) {
+      obs.applyNativeJson(obsMap);
     }
   }
 
@@ -243,6 +260,67 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   void setHead9AxisEnabled(bool enabled) {
     view.head9AxisEnabled = enabled;
     unawaited(syncViewToEngine());
+    notifyListeners();
+  }
+
+  Future<void> setTargetFps(int fps) async {
+    final clean = fps <= 0 ? 0 : fps.clamp(15, 360);
+    view.targetFps = clean;
+    notifyListeners();
+    await bridge.setTargetFps(clean);
+  }
+
+  Future<void> toggleSpout(bool enabled) async {
+    obs.spoutEnabled = enabled;
+    notifyListeners();
+    final res = await bridge.setSpoutEnabled(
+      enabled,
+      senderName: obs.spoutSenderName,
+    );
+    if (res['obs'] is Map<String, dynamic>) {
+      obs.applyNativeJson(res['obs'] as Map<String, dynamic>);
+    } else {
+      obs.spoutActive = enabled;
+    }
+    toast.show(
+      obs.spoutActive
+          ? tr('已开启 Spout2 推流 (${obs.spoutSenderName})',
+              'Spout2 active (${obs.spoutSenderName})')
+          : tr('已关闭 Spout2 推流', 'Spout2 stopped'),
+      tone: obs.spoutActive ? VlToastTone.success : VlToastTone.info,
+    );
+    notifyListeners();
+  }
+
+  Future<void> toggleObsWindow(bool open) async {
+    obs.cleanWindowOpen = open;
+    notifyListeners();
+    final res = open ? await bridge.openObsWindow() : await bridge.closeObsWindow();
+    if (res['obs'] is Map<String, dynamic>) {
+      obs.applyNativeJson(res['obs'] as Map<String, dynamic>);
+    }
+    toast.show(
+      obs.cleanWindowOpen
+          ? tr('已打开 OBS 独立纯净窗口 (${obs.width}×${obs.height})',
+              'Opened OBS clean-feed window (${obs.width}x${obs.height})')
+          : tr('已关闭 OBS 独立输出窗口', 'Closed OBS clean-feed window'),
+      tone: obs.cleanWindowOpen ? VlToastTone.success : VlToastTone.info,
+    );
+    notifyListeners();
+  }
+
+  void togglePureObsMode([bool? enabled]) {
+    final next = enabled ?? !obs.pureObsMode;
+    if (obs.pureObsMode == next) return;
+    obs.pureObsMode = next;
+    if (next) {
+      toast.show(
+        tr('已进入 OBS 纯净模式，按 F11 或 Esc 恢复界面',
+            'Pure OBS mode enabled — press F11 or Esc to restore UI'),
+        tone: VlToastTone.info,
+        duration: const Duration(milliseconds: 2200),
+      );
+    }
     notifyListeners();
   }
 
@@ -498,6 +576,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       'engine': engineStatus.toJson(),
       'vts': vtsStatus.toJson(),
       'view': view.toStatusJson(),
+      'obs': obs.toStatusJson(browserSourceUrl: obsBrowserSourceUrl),
       'physics': physics.toJson(),
       'capabilities': {
         'characterId': engineStatus.modelPath.isNotEmpty ? 'qitide' : '',
@@ -507,6 +586,9 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
         'parameterCount': engineStatus.parameterCount,
         'nativeD3D11': true,
         'langRigV1': true,
+        'spout2': true,
+        'obsCleanWindow': true,
+        'obsBrowserSource': true,
       },
     };
   }
@@ -649,6 +731,11 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     if (patch['renderPaused'] is bool) {
       view.renderPaused = patch['renderPaused'] as bool;
     }
+    final fpsRaw = patch['targetFps'] ?? patch['fps'];
+    if (fpsRaw is num) {
+      final f = fpsRaw.toInt();
+      view.targetFps = f <= 0 ? 0 : f.clamp(15, 360);
+    }
     final bgStr = (patch['backdrop'] ?? patch['backgroundStyle'])?.toString();
     if (bgStr != null) {
       for (final m in BackdropMode.values) {
@@ -674,6 +761,36 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     await syncViewToEngine();
     notifyListeners();
   }
+
+  @override
+  Map<String, dynamic> getObsStatusSnapshot() =>
+      obs.toStatusJson(browserSourceUrl: obsBrowserSourceUrl);
+
+  @override
+  Future<Map<String, dynamic>> applyObsPatch(Map<String, dynamic> body) async {
+    obs.applyPatch(body);
+    final res = await bridge.setObsConfig(obs.toEngineJson());
+    if (res['obs'] is Map<String, dynamic>) {
+      obs.applyNativeJson(res['obs'] as Map<String, dynamic>);
+    }
+    notifyListeners();
+    return {
+      'ok': true,
+      'obs': getObsStatusSnapshot(),
+    };
+  }
+
+  @override
+  Future<Uint8List?> captureObsFramePng({
+    int? width,
+    int? height,
+    String? backdrop,
+  }) =>
+      bridge.captureObsFramePng(
+        width: width,
+        height: height,
+        backdrop: backdrop,
+      );
 
   @override
   Future<Map<String, dynamic>> handleVtsAction(Map<String, dynamic> body) async {

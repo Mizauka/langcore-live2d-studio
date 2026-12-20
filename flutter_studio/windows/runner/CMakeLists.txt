@@ -29,6 +29,8 @@ add_library(langrig_core STATIC
   "${LANGRIG_NATIVE_SRC}/langrig_engine.cpp"
   "${LANGRIG_NATIVE_SRC}/d3d11_texture_loader.cpp"
   "${LANGRIG_NATIVE_SRC}/vts_udp_tracker.cpp"
+  "spout_sender.cpp"
+  "obs_output_window.cpp"
   "langrig_flutter_bridge.cpp"
 )
 
@@ -57,6 +59,7 @@ target_link_libraries(langrig_core PRIVATE
   flutter_wrapper_plugin
   d3d11
   dxgi
+  dcomp
   d3dcompiler
   windowscodecs
   ws2_32
@@ -66,6 +69,7 @@ target_link_libraries(langrig_core PRIVATE
   oleaut32
   uuid
   shell32
+  winmm
 )
 
 # ---------------------------------------------------------------------------

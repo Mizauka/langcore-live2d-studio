@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:valance_ui/valance_ui.dart';
 
+import '../../models/studio_models.dart';
 import '../../state/studio_controller.dart';
 
 class RightInspectorPanel extends StatelessWidget {
@@ -316,6 +317,55 @@ class RightInspectorPanel extends StatelessWidget {
                       child: Text(ctrl.tr('面部特写', 'Face Closeup')),
                     ),
                   ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          VlCard(
+            padding: VlCardPadding.sm,
+            title: ctrl.tr('帧率与性能 (FPS)', 'Frame Rate (FPS)'),
+            extra: VlBadge(
+              size: VlBadgeSize.xs,
+              tone: VlTone.primary,
+              child: Text(
+                '${ctrl.engineStatus.fps.toStringAsFixed(0)} FPS'
+                '${ctrl.engineStatus.renderMs > 0 ? ' · ${ctrl.engineStatus.renderMs.toStringAsFixed(1)}ms' : ''}',
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final fps in kTargetFpsPresets)
+                      VlTag(
+                        clickable: true,
+                        active: v.targetFps == fps,
+                        tone: fps >= 120 || fps == 0
+                            ? VlTone.secondary
+                            : VlTone.primary,
+                        size: VlTagSize.sm,
+                        onTap: () => unawaited(ctrl.setTargetFps(fps)),
+                        child: Text(
+                          fps == 0 ? ctrl.tr('不限', 'Max') : '$fps',
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  ctrl.tr(
+                    '独立高精度 C++20 渲染线程 + 三缓冲 DXGI 纹理，支持 60/90/120/144/240 FPS 与不限帧率。',
+                    'Dedicated high-resolution C++20 render thread with triple-buffered DXGI textures.',
+                  ),
+                  style: TextStyle(
+                    color: t.textMuted,
+                    fontSize: scale.fontXs,
+                    height: 1.4,
+                  ),
                 ),
               ],
             ),
