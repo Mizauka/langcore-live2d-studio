@@ -1,6 +1,7 @@
 #include "langrig_engine.hpp"
 
 #include <d3dcompiler.h>
+#include <intrin.h>
 #include <wincodec.h>
 
 #include <algorithm>
@@ -32,6 +33,23 @@ struct MeshVertex {
   float y;
   float u;
   float v;
+};
+
+thread_local SkullSurface* gTlsSkull = nullptr;
+thread_local PartRole gTlsSkullRole = PartRole::FACE_BASE;
+
+struct ScopedThreadSkull {
+  SkullSurface* prevSkull;
+  PartRole prevRole;
+  ScopedThreadSkull(SkullSurface* s, PartRole r)
+      : prevSkull(gTlsSkull), prevRole(gTlsSkullRole) {
+    gTlsSkull = s;
+    gTlsSkullRole = r;
+  }
+  ~ScopedThreadSkull() {
+    gTlsSkull = prevSkull;
+    gTlsSkullRole = prevRole;
+  }
 };
 
 struct alignas(16) VSConstants {
@@ -348,6 +366,7 @@ bool LangRigEngine::Initialize(
 }
 
 void LangRigEngine::Shutdown() {
+  StopDeformWorkers();
   ReleaseParts();
   for (auto& slot : auxTargets_) {
     slot = {};
@@ -362,6 +381,8 @@ void LangRigEngine::Shutdown() {
   obsCapH_ = 0;
   hasDeformedFrame_ = false;
   vsCbValid_ = false;
+  psCbValid_ = false;
+  lastBoundSrv0_ = nullptr;
   dsStencilTestEq_.Reset();
   dsStencilWrite_.Reset();
   dsDisabled_.Reset();
@@ -582,12 +603,23 @@ bool LangRigEngine::EnsureRenderTargets(uint32_t width, uint32_t height) {
 void LangRigEngine::ReleaseParts() {
   const bool hadParts = !parts_.empty();
   parts_.clear();
+  sharedVertexBuffer_.Reset();
+  sharedIndexBuffer_.Reset();
+  sharedWireIndexBuffer_.Reset();
+  sharedStagingVerts_.clear();
+  sharedStagingVerts_.shrink_to_fit();
+  totalVertices_ = 0;
+  sharedVbDirty_ = true;
   partIndexById_.clear();
   allBangsIndices_.clear();
   drawOrder_.clear();
   activeBangs_.clear();
   hasDeformedFrame_ = false;
   exactBangsIndex_ = -1;
+  faceBaseIndex_ = -1;
+  eyeLScleraIndex_ = -1;
+  eyeRScleraIndex_ = -1;
+  hasDedicatedBlush_ = false;
   lashThroughIndices_.clear();
   browIndices_.clear();
   mouthCavityIndices_.clear();
@@ -612,6 +644,8 @@ void LangRigEngine::ReleaseParts() {
     // BEFORE allocating new textures (eliminates 2x VRAM spikes during model switch/reload).
     context_->ClearState();
     vsCbValid_ = false;
+    psCbValid_ = false;
+    lastBoundSrv0_ = nullptr;
     if (hadParts) {
       FlushAndSyncGpu(true);
     }
@@ -817,6 +851,9 @@ bool LangRigEngine::LoadModelInternal(
   ::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&mainThreadWicFactory));
 
   parts_.reserve(sorted.size());
+  std::vector<SharedMeshVertex> allInitVerts;
+  std::vector<uint32_t> allIndices;
+  std::vector<uint32_t> allWireIndices;
   size_t batchStart = 0;
   while (batchStart < sorted.size()) {
     size_t batchEnd = batchStart;
@@ -1010,13 +1047,15 @@ bool LangRigEngine::LoadModelInternal(
       lp.deformedPositions.resize(vertCount * 2);
       lp.uvs.resize(vertCount * 2);
       lp.texUvs.resize(vertCount * 2);
-      std::vector<MeshVertex> initVerts(vertCount);
+
+      lp.baseVertexLocation = static_cast<UINT>(allInitVerts.size());
+      allInitVerts.resize(allInitVerts.size() + vertCount);
 
       const float invMetaW = meta.bounds.w > 1e-5f ? (1.0f / meta.bounds.w) : 0.0f;
       const float invMetaH = meta.bounds.h > 1e-5f ? (1.0f / meta.bounds.h) : 0.0f;
 
       size_t vi = 0;
-      size_t vIdx = 0;
+      size_t vIdx = lp.baseVertexLocation;
       for (int r = 0; r <= lp.rows; ++r) {
         const float tv = lp.vBreaks.empty() ? static_cast<float>(r) / static_cast<float>(lp.rows)
                                             : lp.vBreaks[static_cast<size_t>(r)];
@@ -1035,71 +1074,84 @@ bool LangRigEngine::LoadModelInternal(
           lp.uvs[vi + 1] = deformV;
           lp.texUvs[vi] = tu;
           lp.texUvs[vi + 1] = tv;
-          initVerts[vIdx++] = {px, py, tu, tv};
+          allInitVerts[vIdx++] = {px, py, tu, tv};
           vi += 2;
         }
       }
 
-      std::vector<uint32_t> indices(static_cast<size_t>(lp.rows * lp.cols * 6));
-      std::vector<uint32_t> wireIndices(static_cast<size_t>(lp.rows * lp.cols * 10));
-      size_t ii = 0, wi = 0;
+      const size_t partIdxCount = static_cast<size_t>(lp.rows * lp.cols * 6);
+      const size_t partWireCount = static_cast<size_t>(lp.rows * lp.cols * 10);
+      lp.startIndexLocation = static_cast<UINT>(allIndices.size());
+      lp.startWireIndexLocation = static_cast<UINT>(allWireIndices.size());
+      lp.indexCount = static_cast<UINT>(partIdxCount);
+      lp.wireIndexCount = static_cast<UINT>(partWireCount);
+      allIndices.resize(allIndices.size() + partIdxCount);
+      allWireIndices.resize(allWireIndices.size() + partWireCount);
+
+      size_t ii = lp.startIndexLocation;
+      size_t wi = lp.startWireIndexLocation;
       for (int r = 0; r < lp.rows; ++r) {
         for (int c = 0; c < lp.cols; ++c) {
           const uint32_t tl = static_cast<uint32_t>(r * (lp.cols + 1) + c);
           const uint32_t tr = tl + 1;
           const uint32_t bl = tl + static_cast<uint32_t>(lp.cols + 1);
           const uint32_t br = bl + 1;
-          indices[ii++] = tl;
-          indices[ii++] = bl;
-          indices[ii++] = tr;
-          indices[ii++] = tr;
-          indices[ii++] = bl;
-          indices[ii++] = br;
-          wireIndices[wi++] = tl; wireIndices[wi++] = tr;
-          wireIndices[wi++] = tr; wireIndices[wi++] = br;
-          wireIndices[wi++] = br; wireIndices[wi++] = bl;
-          wireIndices[wi++] = bl; wireIndices[wi++] = tl;
-          wireIndices[wi++] = tr; wireIndices[wi++] = bl;
+          allIndices[ii++] = tl;
+          allIndices[ii++] = bl;
+          allIndices[ii++] = tr;
+          allIndices[ii++] = tr;
+          allIndices[ii++] = bl;
+          allIndices[ii++] = br;
+          allWireIndices[wi++] = tl; allWireIndices[wi++] = tr;
+          allWireIndices[wi++] = tr; allWireIndices[wi++] = br;
+          allWireIndices[wi++] = br; allWireIndices[wi++] = bl;
+          allWireIndices[wi++] = bl; allWireIndices[wi++] = tl;
+          allWireIndices[wi++] = tr; allWireIndices[wi++] = bl;
         }
-      }
-      lp.indexCount = static_cast<UINT>(indices.size());
-      lp.wireIndexCount = static_cast<UINT>(wireIndices.size());
-
-      D3D11_BUFFER_DESC vbd = {};
-      vbd.ByteWidth = static_cast<UINT>(initVerts.size() * sizeof(MeshVertex));
-      vbd.Usage = D3D11_USAGE_DYNAMIC;
-      vbd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-      vbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-      D3D11_SUBRESOURCE_DATA initV = {initVerts.data(), 0, 0};
-      if (FAILED(device_->CreateBuffer(&vbd, &initV, &lp.vertexBuffer))) {
-        ReleaseParts();
-        return false;
-      }
-
-      D3D11_BUFFER_DESC ibd = {};
-      ibd.ByteWidth = static_cast<UINT>(indices.size() * sizeof(uint32_t));
-      ibd.Usage = D3D11_USAGE_IMMUTABLE;
-      ibd.BindFlags = D3D11_BIND_INDEX_BUFFER;
-      D3D11_SUBRESOURCE_DATA initI = {indices.data(), 0, 0};
-      if (FAILED(device_->CreateBuffer(&ibd, &initI, &lp.indexBuffer))) {
-        ReleaseParts();
-        return false;
-      }
-
-      ibd.ByteWidth = static_cast<UINT>(wireIndices.size() * sizeof(uint32_t));
-      initI.pSysMem = wireIndices.data();
-      if (FAILED(device_->CreateBuffer(&ibd, &initI, &lp.wireIndexBuffer))) {
-        ReleaseParts();
-        return false;
       }
 
       partIndexById_[meta.id] = parts_.size();
       parts_.push_back(std::move(lp));
     }
 
-    // Drain D3D11 upload staging queue per chunk (<= 64 MB) so PrivateMemory/WS never balloon!
+    // Drain D3D11 upload staging queue per chunk (<= 256 MB) so PrivateMemory/WS never balloon!
     FlushAndSyncGpu(true);
     batchStart = batchEnd;
+  }
+
+  // Create single unified dynamic VB + unified immutable IB/WireIB for the whole model!
+  // Collapses N per-part Map(DISCARD)/IASetVertexBuffers/IASetIndexBuffer calls into 1x per frame.
+  totalVertices_ = allInitVerts.size();
+  sharedStagingVerts_ = std::move(allInitVerts);
+  sharedVbDirty_ = true;
+  if (!sharedStagingVerts_.empty() && !allIndices.empty()) {
+    D3D11_BUFFER_DESC vbd = {};
+    vbd.ByteWidth = static_cast<UINT>(sharedStagingVerts_.size() * sizeof(SharedMeshVertex));
+    vbd.Usage = D3D11_USAGE_DYNAMIC;
+    vbd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    vbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    D3D11_SUBRESOURCE_DATA initV = {sharedStagingVerts_.data(), 0, 0};
+    if (FAILED(device_->CreateBuffer(&vbd, &initV, &sharedVertexBuffer_))) {
+      ReleaseParts();
+      return false;
+    }
+
+    D3D11_BUFFER_DESC ibd = {};
+    ibd.ByteWidth = static_cast<UINT>(allIndices.size() * sizeof(uint32_t));
+    ibd.Usage = D3D11_USAGE_IMMUTABLE;
+    ibd.BindFlags = D3D11_BIND_INDEX_BUFFER;
+    D3D11_SUBRESOURCE_DATA initI = {allIndices.data(), 0, 0};
+    if (FAILED(device_->CreateBuffer(&ibd, &initI, &sharedIndexBuffer_))) {
+      ReleaseParts();
+      return false;
+    }
+
+    ibd.ByteWidth = static_cast<UINT>(allWireIndices.size() * sizeof(uint32_t));
+    initI.pSysMem = allWireIndices.data();
+    if (FAILED(device_->CreateBuffer(&ibd, &initI, &sharedWireIndexBuffer_))) {
+      ReleaseParts();
+      return false;
+    }
   }
 
   physicsCfg_ = manifest_.physics.defaults;
@@ -1123,11 +1175,41 @@ void LangRigEngine::BuildDerivedCaches() {
   hasDynamicZShift_ = false;
   hasIndependentPupilsL_ = false;
   hasIndependentPupilsR_ = false;
+  faceBaseIndex_ = -1;
+  eyeLScleraIndex_ = -1;
+  eyeRScleraIndex_ = -1;
+  hasDedicatedBlush_ = (partIndexById_.count("blush_L") > 0 || partIndexById_.count("blush_R") > 0);
+  if (auto it = partIndexById_.find("face_base"); it != partIndexById_.end()) {
+    faceBaseIndex_ = static_cast<int>(it->second);
+  }
+  if (auto it = partIndexById_.find("eye_L_sclera"); it != partIndexById_.end()) {
+    eyeLScleraIndex_ = static_cast<int>(it->second);
+  }
+  if (auto it = partIndexById_.find("eye_R_sclera"); it != partIndexById_.end()) {
+    eyeRScleraIndex_ = static_cast<int>(it->second);
+  }
 
   for (size_t i = 0; i < parts_.size(); ++i) {
     auto& p = parts_[i];
     p.head9AxisPartGrid = nullptr;
     p.head9AxisGroupIndex = -1;
+    p.clipByIndex = -1;
+    p.gripTargetIndex = -1;
+    p.hasPairedGlowOverlay = false;
+    if (!p.meta.clipBy.empty()) {
+      auto cit = partIndexById_.find(p.meta.clipBy);
+      if (cit != partIndexById_.end()) p.clipByIndex = static_cast<int>(cit->second);
+    }
+    if (p.meta.grip.has_value()) {
+      auto git = partIndexById_.find(p.meta.grip->part);
+      if (git != partIndexById_.end()) p.gripTargetIndex = static_cast<int>(git->second);
+    }
+    if (p.role == PartRole::CAT_EAR) {
+      auto glIt = partIndexById_.find(p.meta.id + "_glow");
+      if (glIt != partIndexById_.end() && parts_[glIt->second].isGlowOverlay) {
+        p.hasPairedGlowOverlay = true;
+      }
+    }
     if (manifest_.head9Axis.present && IsHead9AxisEligiblePart(p.meta)) {
       auto it = manifest_.head9Axis.parts.find(p.meta.id);
       if (it != manifest_.head9Axis.parts.end()) {
@@ -1695,10 +1777,12 @@ void LangRigEngine::EvalBodyPoint(
 void LangRigEngine::ApplyHeadTransform(
     float x, float y, float depthParallaxX, float depthParallaxY, float perspScale,
     bool facialFeature, float& outX, float& outY) {
-  if (skull_.active) {
-    skull_.Project(x, y, skullRole_, facialFeature);
-    const float dx = skull_.x - fHeadBase0X_;
-    const float dy = skull_.y - fHeadBase0Y_;
+  SkullSurface& sk = gTlsSkull ? *gTlsSkull : skull_;
+  const PartRole sRole = gTlsSkull ? gTlsSkullRole : skullRole_;
+  if (sk.active) {
+    sk.Project(x, y, sRole, facialFeature);
+    const float dx = sk.x - fHeadBase0X_;
+    const float dy = sk.y - fHeadBase0Y_;
     outX = fLiveHeadPivotX_ + dx * fCosHeadRoll_ - dy * fSinHeadRoll_;
     outY = fLiveHeadPivotY_ + dx * fSinHeadRoll_ + dy * fCosHeadRoll_;
     return;
@@ -1826,8 +1910,7 @@ float LangRigEngine::LidOutside(bool left, float x) const {
 }
 
 void LangRigEngine::FaceRestToLive(float x, float y, float& outX, float& outY) {
-  auto it = partIndexById_.find("face_base");
-  const PartRect b = it != partIndexById_.end() ? parts_[it->second].meta.bounds : PartRect{};
+  const PartRect b = faceBaseIndex_ >= 0 ? parts_[static_cast<size_t>(faceBaseIndex_)].meta.bounds : PartRect{};
   const float u = (x - b.x) / std::max(1e-5f, b.w);
   const float v = (y - b.y) / std::max(1e-5f, b.h);
   float wdx = 0.0f, wdy = 0.0f;
@@ -1836,10 +1919,17 @@ void LangRigEngine::FaceRestToLive(float x, float y, float& outX, float& outY) {
   const float chinLock =
       1.0f - std::pow(std::max(0.0f, (v - chinStart) / std::max(0.05f, 1.0f - chinStart)), 1.5f) *
                  manifest_.kinematics.head.chinLockStrength;
-  const PartRole saved = skullRole_;
-  skullRole_ = PartRole::FACE_BASE;
-  ApplyHeadTransform(x + wdx, y + wdy, 0.42f * chinLock, 0.36f * chinLock, 0.055f, false, outX, outY);
-  skullRole_ = saved;
+  if (gTlsSkull) {
+    const PartRole saved = gTlsSkullRole;
+    gTlsSkullRole = PartRole::FACE_BASE;
+    ApplyHeadTransform(x + wdx, y + wdy, 0.42f * chinLock, 0.36f * chinLock, 0.055f, false, outX, outY);
+    gTlsSkullRole = saved;
+  } else {
+    const PartRole saved = skullRole_;
+    skullRole_ = PartRole::FACE_BASE;
+    ApplyHeadTransform(x + wdx, y + wdy, 0.42f * chinLock, 0.36f * chinLock, 0.055f, false, outX, outY);
+    skullRole_ = saved;
+  }
 }
 
 void LangRigEngine::MouthShape(
@@ -2125,7 +2215,11 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
   const auto& uvs = part.uvs;
   const auto& b = part.meta.bounds;
 
-  skullRole_ = role;
+  if (gTlsSkull) {
+    gTlsSkullRole = role;
+  } else {
+    skullRole_ = role;
+  }
   const float ax = skull_.active ? 0.0f : fAx_;
   const float axParallax = ax * fHead9AxisParallaxScale_;
   const float ay = fAy_;
@@ -2215,16 +2309,13 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
     opacity *= Clamp01(g + shimmer * 0.5f);
     ledGlow = std::max(0.0f, (g - 0.35f) * 1.1f + shimmer);
   } else if (role == PartRole::CAT_EAR) {
-    auto git = partIndexById_.find(part.meta.id + "_glow");
-    const bool hasPaired = (git != partIndexById_.end() && parts_[git->second].isGlowOverlay);
-    ledGlow = hasPaired ? 0.0f : std::max(0.0f, (p[ParamId::ParamCatEarGlow] - 0.45f) * 0.95f);
+    ledGlow = part.hasPairedGlowOverlay ? 0.0f : std::max(0.0f, (p[ParamId::ParamCatEarGlow] - 0.45f) * 0.95f);
   }
   if (role == PartRole::BUTTERFLY) {
     sparkleBoost = 0.25f + (fSmileL_ + fSmileR_) * 0.2f + std::fabs(p[ParamId::ParamCatEarBounce]) * 0.35f;
   }
   if (role == PartRole::FACE_BASE) {
-    const bool hasDedicated = partIndexById_.count("blush_L") > 0 || partIndexById_.count("blush_R") > 0;
-    cheekBlush = hasDedicated ? 0.0f : std::max(0.0f, p[ParamId::ParamCheek]);
+    cheekBlush = hasDedicatedBlush_ ? 0.0f : std::max(0.0f, p[ParamId::ParamCheek]);
   }
   if (role == PartRole::BLUSH) {
     opacity *= ClampF(0.2f + p[ParamId::ParamCheek] * 0.68f, 0.15f, 0.88f);
@@ -2294,10 +2385,8 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
 
   const auto eg = ResolveEyeGazeConfig(manifest_.render.eyeGaze, isLeftPart ? hasIndependentPupilsL_ : hasIndependentPupilsR_);
   const bool hasIndepPupil = isLeftPart ? hasIndependentPupilsL_ : hasIndependentPupilsR_;
-  const auto* scleraPart = [&]() -> const LoadedPart* {
-    auto it = partIndexById_.find(isLeftPart ? "eye_L_sclera" : "eye_R_sclera");
-    return it != partIndexById_.end() ? &parts_[it->second] : nullptr;
-  }();
+  const int scleraIdx = isLeftPart ? eyeLScleraIndex_ : eyeRScleraIndex_;
+  const LoadedPart* scleraPart = scleraIdx >= 0 ? &parts_[static_cast<size_t>(scleraIdx)] : nullptr;
 
   const float chinStart = manifest_.kinematics.head.chinLockStartV;
   const float chinStr = manifest_.kinematics.head.chinLockStrength;
@@ -3051,8 +3140,9 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
       if (d < 1.22f) {
         const float t = Clamp01((1.22f - d) / 0.88f);
         const float w = t * t * (3.0f - 2.0f * t);
-        skull_.Project(bx0, by0, PartRole::FACE_BASE, false);
-        const float dx = skull_.x - fHeadBase0X_, dy = skull_.y - fHeadBase0Y_;
+        SkullSurface& sk = gTlsSkull ? *gTlsSkull : skull_;
+        sk.Project(bx0, by0, PartRole::FACE_BASE, false);
+        const float dx = sk.x - fHeadBase0X_, dy = sk.y - fHeadBase0Y_;
         const float hx = fLiveHeadPivotX_ + dx * fCosHeadRoll_ - dy * fSinHeadRoll_;
         const float hy = fLiveHeadPivotY_ + dx * fSinHeadRoll_ + dy * fCosHeadRoll_;
         float tx = 0.0f, ty = 0.0f;
@@ -3095,21 +3185,78 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
 
     dst[i] = x;
     dst[i + 1] = y;
+    auto& sv = sharedStagingVerts_[part.baseVertexLocation + (i >> 1)];
+    sv.x = x;
+    sv.y = y;
   }
 
   part.liveOpacity = opacity;
   part.liveLedGlow = ledGlow;
   part.liveCheekBlush = cheekBlush;
   part.liveSparkleBoost = sparkleBoost;
-  part.bufferDirty = true;
+}
+
+void LangRigEngine::EnsureDeformWorkers() {
+  if (!deformWorkers_.empty()) return;
+  const unsigned int hw = std::thread::hardware_concurrency();
+  const size_t totalCores = std::clamp<size_t>(hw == 0 ? 4u : hw, 2u, 8u);
+  const size_t bgWorkers = totalCores - 1;  // Main thread also participates!
+  deformStop_ = false;
+  deformWorkers_.reserve(bgWorkers);
+  for (size_t w = 0; w < bgWorkers; ++w) {
+    deformWorkers_.emplace_back([this]() {
+      uint64_t seenGen = 0;
+      while (true) {
+        {
+          std::unique_lock<std::mutex> lock(deformMu_);
+          deformCv_.wait(lock, [&]() { return deformStop_ || deformJobGen_ != seenGen; });
+          if (deformStop_) return;
+          seenGen = deformJobGen_;
+        }
+
+        const ParamValues* pPtr = deformJobParams_;
+        if (pPtr) {
+          SkullSurface localSkull = skull_;
+          ScopedThreadSkull skullScope(&localSkull, PartRole::FACE_BASE);
+          const size_t nParts = parts_.size();
+          constexpr size_t kChunk = 8;
+          while (true) {
+            const size_t start = deformNextPart_.fetch_add(kChunk, std::memory_order_relaxed);
+            if (start >= nParts) break;
+            const size_t end = std::min(nParts, start + kChunk);
+            for (size_t idx = start; idx < end; ++idx) {
+              auto& part = parts_[idx];
+              if (!part.meta.visible) continue;
+              DeformPart(part, *pPtr);
+            }
+          }
+        }
+
+        deformRemainingWorkers_.fetch_sub(1, std::memory_order_release);
+      }
+    });
+  }
+}
+
+void LangRigEngine::StopDeformWorkers() {
+  if (deformWorkers_.empty()) return;
+  {
+    std::lock_guard<std::mutex> lock(deformMu_);
+    deformStop_ = true;
+  }
+  deformCv_.notify_all();
+  for (auto& th : deformWorkers_) {
+    if (th.joinable()) th.join();
+  }
+  deformWorkers_.clear();
+  deformStop_ = false;
 }
 
 void LangRigEngine::ApplyGripBindings() {
   for (auto& part : parts_) {
-    if (!part.meta.grip.has_value() || !part.meta.visible) continue;
-    auto it = partIndexById_.find(part.meta.grip->part);
-    if (it == partIndexById_.end() || !parts_[it->second].meta.visible) continue;
-    const auto& target = parts_[it->second];
+    if (!part.meta.grip.has_value() || !part.meta.visible || part.gripTargetIndex < 0) continue;
+    const auto& target = parts_[static_cast<size_t>(part.gripTargetIndex)];
+    if (!target.meta.visible) continue;
     const float gx = part.meta.grip->atX;
     const float gy = part.meta.grip->atY;
     GripGridMesh tMesh{&target.deformedPositions, target.cols, target.rows, target.uBreaks, target.vBreaks, target.meta.bounds};
@@ -3118,7 +3265,12 @@ void LangRigEngine::ApplyGripBindings() {
     SampleGrid(tMesh, gx, gy, tx, ty);
     SampleGrid(sMesh, gx, gy, sx, sy);
     ApplyGripOffsetInPlace(part.deformedPositions, part.basePositions, part.rootX, part.rootY, gx, gy, tx - sx, ty - sy);
-    part.bufferDirty = true;
+    const size_t nVerts = part.deformedPositions.size() / 2;
+    auto* svBase = sharedStagingVerts_.data() + part.baseVertexLocation;
+    for (size_t i = 0; i < nVerts; ++i) {
+      svBase[i].x = part.deformedPositions[i * 2];
+      svBase[i].y = part.deformedPositions[i * 2 + 1];
+    }
   }
 }
 
@@ -3158,26 +3310,7 @@ void LangRigEngine::DrawPartMesh(
     float offsetX,
     float offsetY,
     bool useClip) {
-  if (part.bufferDirty) {
-    D3D11_MAPPED_SUBRESOURCE mapped = {};
-    if (SUCCEEDED(context_->Map(part.vertexBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-      auto* dst = static_cast<MeshVertex*>(mapped.pData);
-      const size_t nVerts = part.deformedPositions.size() / 2;
-      const auto& drawUvs = (part.texUvs.size() == part.deformedPositions.size()) ? part.texUvs : part.uvs;
-      for (size_t i = 0; i < nVerts; ++i) {
-        dst[i] = {
-            part.deformedPositions[i * 2],
-            part.deformedPositions[i * 2 + 1],
-            drawUvs[i * 2],
-            drawUvs[i * 2 + 1],
-        };
-      }
-      context_->Unmap(part.vertexBuffer.Get(), 0);
-    }
-    part.bufferDirty = false;
-  }
-
-  // VS constant buffer (cached across draws to eliminate ~94 redundant Map/Unmap stalls per frame)
+  // VS constant buffer (cached across draws to eliminate redundant Map/Unmap stalls per frame)
   if (!vsCbValid_ ||
       lastVsCanvasW_ != curCanvasW_ || lastVsCanvasH_ != curCanvasH_ ||
       lastVsViewportW_ != curViewportW_ || lastVsViewportH_ != curViewportH_ ||
@@ -3211,8 +3344,18 @@ void LangRigEngine::DrawPartMesh(
     }
   }
 
-  // PS constant buffer
-  {
+  // PS constant buffer (dirty-tracked: skips ~98% of redundant 320B Map/Unmap calls on multi-layer rigs!)
+  const bool isFace = (mode == 0 && part.role == PartRole::FACE_BASE && skull_.active);
+  const bool psDirty =
+      !psCbValid_ || isFace || lastPsIsFace_ ||
+      lastPsMode_ != mode ||
+      lastPsOpacity_ != opacity ||
+      lastPsLedGlow_ != ledGlow ||
+      lastPsCheekBlush_ != cheekBlush ||
+      lastPsSparkleBoost_ != sparkleBoost ||
+      lastPsUseClip_ != useClip;
+
+  if (psDirty) {
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     if (SUCCEEDED(context_->Map(psCb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
       PSConstants cb = {};
@@ -3224,7 +3367,7 @@ void LangRigEngine::DrawPartMesh(
       cb.useClip = useClip ? 1.0f : 0.0f;
       cb.mode = mode;
 
-      if (mode == 0 && part.role == PartRole::FACE_BASE && skull_.active) {
+      if (isFace) {
         const auto& b = part.meta.bounds;
         const float unit = poseSpan_;
         cb.headAngles[0] = fAx_ * fHead9AxisParallaxScale_;
@@ -3237,13 +3380,12 @@ void LangRigEngine::DrawPartMesh(
         cb.faceOrigin[1] = (b.y - (manifest_.eyeLCenterY + manifest_.eyeRCenterY) * 0.5f) / unit;
 
         if (hasNoseRest_ && manifest_.kinematics.head.noseProfileShadow) {
-          const PartRole saved = skullRole_;
-          skullRole_ = PartRole::NOSE;
+          SkullSurface localSkull = skull_;
+          ScopedThreadSkull noseScope(&localSkull, PartRole::NOSE);
           float noseX = 0.0f, noseY = 0.0f;
           ApplyHeadTransform(
               noseRestX_, noseRestY_ + ComputeNoseSneerTipLiftY(fNoseSneer_),
               0.88f, 0.78f, 0.04f, true, noseX, noseY);
-          skullRole_ = saved;
           float noseSpan = poseSpan_;
           if (body6Dof_.active) {
             const float sc = ProjectBody6DofPoint(body6Dof_, noseX, noseY, noseX, noseY, 1.0f);
@@ -3278,24 +3420,26 @@ void LangRigEngine::DrawPartMesh(
 
       std::memcpy(mapped.pData, &cb, sizeof(cb));
       context_->Unmap(psCb_.Get(), 0);
+      lastPsOpacity_ = opacity;
+      lastPsLedGlow_ = ledGlow;
+      lastPsCheekBlush_ = cheekBlush;
+      lastPsSparkleBoost_ = sparkleBoost;
+      lastPsUseClip_ = useClip;
+      lastPsMode_ = mode;
+      lastPsIsFace_ = isFace;
+      psCbValid_ = true;
     }
   }
 
-  ID3D11Buffer* vb = part.vertexBuffer.Get();
-  UINT stride = sizeof(MeshVertex);
-  UINT offset = 0;
-  context_->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
-
   if (mode == 1) {
-    context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
-    context_->IASetIndexBuffer(part.wireIndexBuffer.Get(), DXGI_FORMAT_R32_UINT, 0);
-    context_->DrawIndexed(part.wireIndexCount, 0, 0);
+    context_->DrawIndexed(part.wireIndexCount, part.startWireIndexLocation, static_cast<INT>(part.baseVertexLocation));
   } else {
     ID3D11ShaderResourceView* texSrv = part.texture.srv.Get();
-    context_->PSSetShaderResources(0, 1, &texSrv);
-    context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    context_->IASetIndexBuffer(part.indexBuffer.Get(), DXGI_FORMAT_R32_UINT, 0);
-    context_->DrawIndexed(part.indexCount, 0, 0);
+    if (texSrv != lastBoundSrv0_) {
+      context_->PSSetShaderResources(0, 1, &texSrv);
+      lastBoundSrv0_ = texSrv;
+    }
+    context_->DrawIndexed(part.indexCount, part.startIndexLocation, static_cast<INT>(part.baseVertexLocation));
   }
 }
 
@@ -3307,11 +3451,50 @@ void LangRigEngine::UpdateFrameDeformation(
   }
 
   PrepareFrameKinematics(params, timeSec, active9Axis);
-  for (auto& part : parts_) {
-    if (!part.meta.visible) continue;
-    DeformPart(part, params);
+
+  if (totalVertices_ >= 10000 && parts_.size() >= 16) {
+    EnsureDeformWorkers();
+    deformJobParams_ = &params;
+    deformNextPart_.store(0, std::memory_order_relaxed);
+    deformRemainingWorkers_.store(deformWorkers_.size(), std::memory_order_release);
+    {
+      std::lock_guard<std::mutex> lock(deformMu_);
+      deformJobGen_++;
+    }
+    deformCv_.notify_all();
+
+    // Main thread participates alongside worker threads via lock-free chunk stealing
+    {
+      SkullSurface localSkull = skull_;
+      ScopedThreadSkull skullScope(&localSkull, PartRole::FACE_BASE);
+      const size_t nParts = parts_.size();
+      constexpr size_t kChunk = 8;
+      while (true) {
+        const size_t start = deformNextPart_.fetch_add(kChunk, std::memory_order_relaxed);
+        if (start >= nParts) break;
+        const size_t end = std::min(nParts, start + kChunk);
+        for (size_t idx = start; idx < end; ++idx) {
+          auto& part = parts_[idx];
+          if (!part.meta.visible) continue;
+          DeformPart(part, params);
+        }
+      }
+    }
+
+    while (deformRemainingWorkers_.load(std::memory_order_acquire) > 0) {
+      _mm_pause();
+    }
+  } else {
+    SkullSurface localSkull = skull_;
+    ScopedThreadSkull skullScope(&localSkull, PartRole::FACE_BASE);
+    for (auto& part : parts_) {
+      if (!part.meta.visible) continue;
+      DeformPart(part, params);
+    }
   }
+
   ApplyGripBindings();
+  sharedVbDirty_ = true;
 
   // Dynamic draw order sort when zShiftByAngleX is present (reuses member buffers)
   drawOrder_.resize(parts_.size());
@@ -3415,11 +3598,32 @@ void LangRigEngine::RenderDeformed(
   curPanX_ = view.panX;
   curPanY_ = view.panY;
   vsCbValid_ = false;
+  psCbValid_ = false;
+  lastBoundSrv0_ = nullptr;
+
+  if (!sharedVertexBuffer_ || !sharedIndexBuffer_) return;
+
+  // Single unified dynamic VB upload once per deformed frame (shared across Stage + OBS Clean Feed!)
+  if (sharedVbDirty_ && !sharedStagingVerts_.empty()) {
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (SUCCEEDED(context_->Map(sharedVertexBuffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+      std::memcpy(mapped.pData, sharedStagingVerts_.data(),
+                  sharedStagingVerts_.size() * sizeof(SharedMeshVertex));
+      context_->Unmap(sharedVertexBuffer_.Get(), 0);
+      sharedVbDirty_ = false;
+    }
+  }
 
   D3D11_VIEWPORT vp = {0.0f, 0.0f, curViewportW_, curViewportH_, 0.0f, 1.0f};
   context_->RSSetViewports(1, &vp);
   context_->RSSetState(rastState_.Get());
   context_->IASetInputLayout(inputLayout_.Get());
+  ID3D11Buffer* vbPtr = sharedVertexBuffer_.Get();
+  UINT vbStride = sizeof(SharedMeshVertex);
+  UINT vbOffset = 0;
+  context_->IASetVertexBuffers(0, 1, &vbPtr, &vbStride, &vbOffset);
+  context_->IASetIndexBuffer(sharedIndexBuffer_.Get(), DXGI_FORMAT_R32_UINT, 0);
+  context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   context_->VSSetShader(vs_.Get(), nullptr, 0);
   context_->PSSetShader(ps_.Get(), nullptr, 0);
   ID3D11Buffer* vsCbPtr = vsCb_.Get();
@@ -3470,30 +3674,27 @@ void LangRigEngine::RenderDeformed(
     auto& part = parts_[idx];
     if (!part.meta.visible || part.liveOpacity <= kMainPassMinOpacity) continue;
 
-    if (!part.meta.clipBy.empty() && part.role != PartRole::MOUTH_TONGUE_OUT) {
-      auto mit = partIndexById_.find(part.meta.clipBy);
-      if (mit != partIndexById_.end()) {
-        auto& maskPart = parts_[mit->second];
-        if (maskPart.meta.visible && maskPart.liveOpacity > 0.01f) {
-          if (!skull_.active) {
-            context_->ClearDepthStencilView(dsv_, D3D11_CLEAR_STENCIL, 1.0f, 0);
-            context_->OMSetDepthStencilState(dsStencilWrite_.Get(), 1);
-            context_->OMSetBlendState(blendNoColor_.Get(), bf, 0xFFFFFFFF);
-            DrawPartMesh(maskPart, 1.0f, 0.0f, 0.0f, 0.0f, 2);
+    if (part.clipByIndex >= 0 && part.role != PartRole::MOUTH_TONGUE_OUT) {
+      auto& maskPart = parts_[static_cast<size_t>(part.clipByIndex)];
+      if (maskPart.meta.visible && maskPart.liveOpacity > 0.01f) {
+        if (!skull_.active) {
+          context_->ClearDepthStencilView(dsv_, D3D11_CLEAR_STENCIL, 1.0f, 0);
+          context_->OMSetDepthStencilState(dsStencilWrite_.Get(), 1);
+          context_->OMSetBlendState(blendNoColor_.Get(), bf, 0xFFFFFFFF);
+          DrawPartMesh(maskPart, 1.0f, 0.0f, 0.0f, 0.0f, 2);
 
-            context_->OMSetDepthStencilState(dsStencilTestEq_.Get(), 1);
-            context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
-            DrawPartMesh(part, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0);
-            context_->OMSetDepthStencilState(dsDisabled_.Get(), 0);
-          } else {
-            DrawClipMask(maskPart, targetRtv, width, height);
-            const bool multiply = (part.role == PartRole::NECK_SHADOW && fCollarPinned_);
-            if (multiply) context_->OMSetBlendState(blendMultiply_.Get(), bf, 0xFFFFFFFF);
-            DrawPartMesh(part, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0, 0.0f, 0.0f, true);
-            if (multiply) context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
-            ID3D11ShaderResourceView* nullSrv = nullptr;
-            context_->PSSetShaderResources(1, 1, &nullSrv);
-          }
+          context_->OMSetDepthStencilState(dsStencilTestEq_.Get(), 1);
+          context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
+          DrawPartMesh(part, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0);
+          context_->OMSetDepthStencilState(dsDisabled_.Get(), 0);
+        } else {
+          DrawClipMask(maskPart, targetRtv, width, height);
+          const bool multiply = (part.role == PartRole::NECK_SHADOW && fCollarPinned_);
+          if (multiply) context_->OMSetBlendState(blendMultiply_.Get(), bf, 0xFFFFFFFF);
+          DrawPartMesh(part, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0, 0.0f, 0.0f, true);
+          if (multiply) context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
+          ID3D11ShaderResourceView* nullSrv = nullptr;
+          context_->PSSetShaderResources(1, 1, &nullSrv);
         }
       }
     } else {
@@ -3569,8 +3770,10 @@ void LangRigEngine::RenderDeformed(
     }
   }
 
-  if (view.showMeshWireframe) {
+  if (view.showMeshWireframe && sharedWireIndexBuffer_) {
     context_->OMSetBlendState(blendWire_.Get(), bf, 0xFFFFFFFF);
+    context_->IASetIndexBuffer(sharedWireIndexBuffer_.Get(), DXGI_FORMAT_R32_UINT, 0);
+    context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
     for (size_t idx : drawOrder_) {
       auto& part = parts_[idx];
       if (!part.meta.visible || part.liveOpacity <= 0.05f) continue;
@@ -3581,6 +3784,7 @@ void LangRigEngine::RenderDeformed(
   // Unbind SRVs cleanly
   ID3D11ShaderResourceView* nullSrvs[2] = {nullptr, nullptr};
   context_->PSSetShaderResources(0, 2, nullSrvs);
+  lastBoundSrv0_ = nullptr;
 }
 
 void LangRigEngine::RenderInternal(

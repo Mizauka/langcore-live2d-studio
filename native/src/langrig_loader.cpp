@@ -548,9 +548,9 @@ void LangRigEngine::ApplyHotReloadableFields(const RigManifest& next) {
       lp.meta.glowPhase = nm.glowPhase;
       lp.isGlowOverlay = nm.glowOverlay;
       lp.glowPhase = nm.glowPhase;
-      lp.bufferDirty = true;
     }
   }
+  sharedVbDirty_ = true;
 
   physics_.ConfigureFromSpec(manifest_.physics);
   BuildDerivedCaches();

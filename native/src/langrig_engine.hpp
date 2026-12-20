@@ -4,10 +4,14 @@
 #include <wrl/client.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -191,11 +195,14 @@ class LangRigEngine {
     float rootY = 0.0f;
 
     qitide::LoadedTextureD3D11 texture;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> vertexBuffer;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> indexBuffer;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> wireIndexBuffer;
+    UINT baseVertexLocation = 0;
+    UINT startIndexLocation = 0;
+    UINT startWireIndexLocation = 0;
     UINT indexCount = 0;
     UINT wireIndexCount = 0;
+    int clipByIndex = -1;
+    int gripTargetIndex = -1;
+    bool hasPairedGlowOverlay = false;
 
     std::vector<float> basePositions;
     std::vector<float> deformedPositions;
@@ -213,7 +220,13 @@ class LangRigEngine {
     float liveLedGlow = 0.0f;
     float liveCheekBlush = 0.0f;
     float liveSparkleBoost = 0.0f;
-    bool bufferDirty = true;
+  };
+
+  struct SharedMeshVertex {
+    float x;
+    float y;
+    float u;
+    float v;
   };
 
   struct LidEdges {
@@ -283,6 +296,8 @@ class LangRigEngine {
   void MouthShape(PartRole role, const PartRect& b, float px, float py, float u, float v, float& outX, float& outY) const;
   void KeepMouthLine(const LoadedPart& part, size_t vertIdx, PartRole role, const PartRect& b, float px, float py, float& ioX, float& ioY) const;
 
+  void EnsureDeformWorkers();
+  void StopDeformWorkers();
   void PrepareFrameKinematics(const ParamValues& p, float timeSec, bool active9Axis);
   void DeformPart(LoadedPart& part, const ParamValues& p);
   void ApplyGripBindings();
@@ -370,7 +385,15 @@ class LangRigEngine {
   Microsoft::WRL::ComPtr<ID3D11RenderTargetView> obsCapRtv_;
   Microsoft::WRL::ComPtr<ID3D11Texture2D> obsCapStagingTex_;
 
-  // Per-frame reusable buffers & VSConstants cache (eliminates ~94 Map/Unmap calls/frame)
+  // Unified per-model dynamic vertex buffer & immutable index buffers (1x Map/Unmap per frame!)
+  Microsoft::WRL::ComPtr<ID3D11Buffer> sharedVertexBuffer_;
+  Microsoft::WRL::ComPtr<ID3D11Buffer> sharedIndexBuffer_;
+  Microsoft::WRL::ComPtr<ID3D11Buffer> sharedWireIndexBuffer_;
+  std::vector<SharedMeshVertex> sharedStagingVerts_;
+  size_t totalVertices_ = 0;
+  bool sharedVbDirty_ = true;
+
+  // Per-frame reusable buffers, VSConstants & PSConstants caches (eliminates redundant Map/Unmap stalls)
   std::vector<size_t> drawOrder_;
   std::vector<size_t> activeBangs_;
   bool hasDeformedFrame_ = false;
@@ -385,6 +408,31 @@ class LangRigEngine {
   float lastVsOffsetX_ = 0.0f;
   float lastVsOffsetY_ = 0.0f;
   float lastVsZoom_ = 0.0f;
+  bool psCbValid_ = false;
+  float lastPsOpacity_ = -1.0f;
+  float lastPsLedGlow_ = -1.0f;
+  float lastPsCheekBlush_ = -1.0f;
+  float lastPsSparkleBoost_ = -1.0f;
+  bool lastPsUseClip_ = false;
+  int lastPsMode_ = -1;
+  bool lastPsIsFace_ = false;
+  ID3D11ShaderResourceView* lastBoundSrv0_ = nullptr;
+
+  // Persistent worker pool for high-vertex-count parallel CPU deformation (>= 10k verts)
+  std::vector<std::thread> deformWorkers_;
+  std::mutex deformMu_;
+  std::condition_variable deformCv_;
+  bool deformStop_ = false;
+  uint64_t deformJobGen_ = 0;
+  const ParamValues* deformJobParams_ = nullptr;
+  std::atomic<size_t> deformNextPart_{0};
+  std::atomic<size_t> deformRemainingWorkers_{0};
+
+  // Pre-resolved fast part indices (zero per-frame hash/string lookups)
+  int faceBaseIndex_ = -1;
+  int eyeLScleraIndex_ = -1;
+  int eyeRScleraIndex_ = -1;
+  bool hasDedicatedBlush_ = false;
 
   // Loaded parts & indices
   std::vector<LoadedPart> parts_;
