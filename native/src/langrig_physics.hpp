@@ -101,7 +101,7 @@ class PhysicsEngine {
   float bustFxLp_ = 0.0f;
   float bustFyLp_ = 0.0f;
 
-  float elapsed_ = 0.0f;
+  double elapsed_ = 0.0;
   float blinkTimer_ = 2.4f;
   float blinkPhase_ = -1.0f;
   std::mt19937 rng_{0x51746964u};

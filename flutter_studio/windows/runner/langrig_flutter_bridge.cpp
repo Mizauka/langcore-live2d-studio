@@ -517,7 +517,9 @@ struct LangRigFlutterBridge::Impl {
       float dt = static_cast<float>((frame_start.QuadPart - last_qpc.QuadPart) *
                                     qpc_to_sec);
       last_qpc = frame_start;
-      dt = std::clamp(dt, 1.0f / 500.0f, 0.05f);
+      // Never impose a 1/500s or 1ms floor on dt: uncapped mode runs at 1,500-3,000+ FPS
+      // (dt ~0.3-0.6 ms), and flooring dt artificially accelerates all animations & physics!
+      dt = std::clamp(dt, 1e-5f, 0.05f);
 
       const bool paused = render_paused.load(std::memory_order_relaxed);
       bool hot_reloaded = false;

@@ -238,17 +238,18 @@ void PhysicsEngine::Update(
     const PhysicsConfig& config,
     bool allowAutoBlink,
     ParamValues& out) {
-  const float dt = ClampF(dtRaw, 0.001f, 0.05f);
-  elapsed_ += dt;
+  const float dt = ClampF(dtRaw, 1e-5f, 0.05f);
+  elapsed_ += static_cast<double>(dt);
+  const float tSec = static_cast<float>(elapsed_);
   out = input;
 
   if (config.breathEnabled) {
-    const float wave = 0.5f + 0.5f * std::sin(elapsed_ * 1.82f * config.breathSpeed);
+    const float wave = 0.5f + 0.5f * std::sin(tSec * 1.82f * config.breathSpeed);
     out[ParamId::ParamBreath] = Clamp01(wave * std::min(1.4f, config.breathAmp));
   }
 
   if (config.ledPulse && out[ParamId::ParamCatEarGlow] > 0.01f) {
-    const float pulse = 0.16f * std::sin(elapsed_ * 2.4f) + 0.06f * std::sin(elapsed_ * 5.3f);
+    const float pulse = 0.16f * std::sin(tSec * 2.4f) + 0.06f * std::sin(tSec * 5.3f);
     out[ParamId::ParamCatEarGlow] = ClampF(out[ParamId::ParamCatEarGlow] + pulse, 0.05f, 1.5f);
   }
 
@@ -331,8 +332,8 @@ void PhysicsEngine::Update(
     const float clothMult = config.clothIntensity;
     const float jellyMult = config.eyeJellyIntensity;
 
-    const float breeze1 = std::sin(elapsed_ * 1.45f) * 0.042f + std::sin(elapsed_ * 2.7f) * 0.014f;
-    const float breeze2 = std::sin(elapsed_ * 1.2f + 0.8f) * 0.05f;
+    const float breeze1 = std::sin(tSec * 1.45f) * 0.042f + std::sin(tSec * 2.7f) * 0.014f;
+    const float breeze2 = std::sin(tSec * 1.2f + 0.8f) * 0.05f;
 
     const float headGravityTilt =
         (out[ParamId::ParamAngleZ] / 30.0f) * 0.72f + (out[ParamId::ParamBodyAngleZ] / 15.0f) * 0.35f;
@@ -404,8 +405,8 @@ void PhysicsEngine::Update(
     out[ParamId::ParamEarTwitchR] = earTwitchR_ == 0.0f ? 0.0f : 1.2f * std::tanh(earTwitchR_ / 1.2f);
 
     const float tailWave =
-        std::sin(elapsed_ * 1.35f) * 0.14f +
-        std::sin(elapsed_ * 0.68f + 1.1f) * 0.06f +
+        std::sin(tSec * 1.35f) * 0.14f +
+        std::sin(tSec * 0.68f + 1.1f) * 0.06f +
         (out[ParamId::ParamBreath] - 0.5f) * 0.12f;
     const float manualWag = Clamp01(out[ParamId::ParamTailWag]);
     float manualWagTarget = 0.0f;

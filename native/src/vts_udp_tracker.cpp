@@ -52,7 +52,7 @@ uint64_t NowTickMs() {
 }  // namespace
 
 float OneEuroFilterCpp::Alpha(float cutoff, float dt) {
-  const float safeDt = std::max(0.001f, dt);
+  const float safeDt = std::max(1e-5f, dt);
   const float tau = 1.0f / (2.0f * kPi * std::max(0.01f, cutoff));
   return 1.0f / (1.0f + tau / safeDt);
 }
@@ -63,7 +63,7 @@ float OneEuroFilterCpp::Filter(float x, float dt) {
     xPrev_ = x;
     return x;
   }
-  const float safeDt = std::max(0.001f, dt);
+  const float safeDt = std::max(1e-5f, dt);
   const float dx = (x - xPrev_) / safeDt;
   const float ad = Alpha(dCutoff_, safeDt);
   const float dxHat = ad * dx + (1.0f - ad) * dxPrev_;

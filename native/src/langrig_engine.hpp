@@ -470,7 +470,7 @@ class LangRigEngine {
   bool vtsActive_ = false;
   std::unordered_map<std::string, float> vtsRawMap_;
   std::string activeExpression_ = "default";
-  float elapsedSec_ = 0.0f;
+  double elapsedSec_ = 0.0;
 
   // Per-frame cached kinematics
   SkullSurface skull_;

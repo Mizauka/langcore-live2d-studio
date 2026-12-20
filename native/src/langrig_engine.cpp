@@ -3808,7 +3808,7 @@ void LangRigEngine::RenderCleanFeed(
   if (!modelLoaded_ || !targetRtv || width == 0 || height == 0) return;
   if (!hasDeformedFrame_) {
     const bool active9Axis = viewOverride.head9AxisEnabled && manifest_.head9Axis.present;
-    UpdateFrameDeformation(uiParams_, elapsedSec_, active9Axis);
+    UpdateFrameDeformation(uiParams_, static_cast<float>(elapsedSec_), active9Axis);
   }
   ViewConfig clean = viewOverride;
   clean.showMeshWireframe = false;
@@ -3824,8 +3824,8 @@ void LangRigEngine::UpdateAndRender(
 
   if (viewCfg_.renderPaused) return;
 
-  const float safeDt = ClampF(dt, 0.001f, 0.05f);
-  elapsedSec_ += safeDt;
+  const float safeDt = ClampF(dt, 1e-5f, 0.05f);
+  elapsedSec_ += static_cast<double>(safeDt);
 
   ParamValues input = uiParams_;
   if (vtsActive_) {
@@ -3839,7 +3839,7 @@ void LangRigEngine::UpdateAndRender(
   ParamValues solved;
   // Disable autoBlink when live VTS face tracking is driving the eyes
   physics_.Update(safeDt, input, physicsCfg_, !vtsActive_, solved);
-  RenderInternal(solved, viewCfg_, targetRtv, width, height, elapsedSec_);
+  RenderInternal(solved, viewCfg_, targetRtv, width, height, static_cast<float>(elapsedSec_));
 }
 
 }  // namespace langrig
