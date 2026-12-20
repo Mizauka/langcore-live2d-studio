@@ -12,7 +12,6 @@ import {
   setByDotPath,
   validateLangRig,
 } from './l2rig-core.mjs';
-import { exportWebglPackToLangRig, importLangRigToWebglPack } from './l2rig-convert.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -20,13 +19,11 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 function printUsage() {
   console.log(`LangRig v1 & Flutter Valance Studio — Unified Agent-Native CLI
 
-Offline Manifest & Conversion Commands:
+Offline Manifest Commands:
   node scripts/l2rig-cli.mjs validate <model.l2rig.json> [--no-files]
   node scripts/l2rig-cli.mjs inspect  <model.l2rig.json> [--section <dot.path|parts>] [--part <id>]
   node scripts/l2rig-cli.mjs patch    <model.l2rig.json> --set key.path=val [--set ...] [--dry-run]
   node scripts/l2rig-cli.mjs diff     <a.l2rig.json> <b.l2rig.json>
-  node scripts/l2rig-cli.mjs export   [characterId=qitide]
-  node scripts/l2rig-cli.mjs import   <model.l2rig.json> [characterId=qitide]
 
 Live Flutter Studio Remote Control (--url http://127.0.0.1:17355):
   node scripts/l2rig-cli.mjs studio status
@@ -571,22 +568,6 @@ async function main() {
     case 'diff':
       cmdDiff(rest);
       break;
-    case 'export': {
-      const charId = rest.find((a) => !a.startsWith('--')) || 'qitide';
-      const out = exportWebglPackToLangRig(charId);
-      console.log(JSON.stringify({ ok: true, ...out }, null, 2));
-      break;
-    }
-    case 'import': {
-      const pos = rest.filter((a) => !a.startsWith('--'));
-      if (!pos[0]) {
-        printUsage();
-        process.exit(1);
-      }
-      const out = importLangRigToWebglPack(pos[0]);
-      console.log(JSON.stringify({ ok: true, ...out }, null, 2));
-      break;
-    }
     case 'studio':
       await cmdStudio(rest);
       break;

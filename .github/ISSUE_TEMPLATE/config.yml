@@ -1,8 +1,0 @@
-blank_issues_enabled: true
-contact_links:
-  - name: 🌐 Live Studio (GitHub Pages)
-    url: https://mizauka.github.io/langcore-live2d-studio/
-    about: Open QiTide Live2D Studio directly in your browser. 在线体验亓月专属 Live2D 工作室。
-  - name: 📦 Upstream Engine (LangCore Live2D Studio)
-    url: https://github.com/Misakago/langcore-live2d-studio
-    about: Upstream open-source WebGL2 Live2D engine (AGPL-3.0).

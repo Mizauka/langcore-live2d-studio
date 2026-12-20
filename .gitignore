@@ -1,33 +1,23 @@
-# Dependencies & build outputs
-node_modules/
-dist/
-coverage/
-exports/
-.wrangler/
-.env
-.env.*
-*.local
-
 # OS & editor files
 .DS_Store
 Thumbs.db
 *.log
 .vscode/
 .idea/
+.env
+.env.*
+*.local
 
-# Local agent session logs, packaging, demos & standalone scratch assets (keep repo focused on LangCore + Skill)
+# Flutter & Native C++ build outputs
+flutter_studio/build/
+flutter_studio/.dart_tool/
+flutter_studio/.flutter-plugins
+flutter_studio/.flutter-plugins-dependencies
+native/build/
+exports/
+
+# Local scratch & media artifacts
 agy-session-*.md
 *.zip
 *.mp4
-bilibili-cover.jpg
-github-social-preview.png
-520954065f0b2315dac95d7df151307a.jpg
 assets-src/
-scripts/process_lumi_rig.mjs
-
-# Native C++ build outputs & proprietary Live2D Cubism SDK Core binaries
-native/build/
-native/third_party/Core/*
-!native/third_party/Core/README.md
-native/third_party/CubismSdkForNative/
-

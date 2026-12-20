@@ -8,19 +8,16 @@ project(runner LANGUAGES CXX)
 get_filename_component(LANGRIG_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 set(LANGRIG_NATIVE_SRC "${LANGRIG_REPO_ROOT}/native/src")
 
-# Resolve nlohmann/json header-only library (prefer local native/build cache, fallback to FetchContent)
-set(LANGRIG_JSON_INCLUDE "${LANGRIG_REPO_ROOT}/native/build/_deps/nlohmann_json-src/include")
-if(NOT EXISTS "${LANGRIG_JSON_INCLUDE}/nlohmann/json.hpp")
-  include(FetchContent)
-  FetchContent_Declare(
-    nlohmann_json
-    URL https://github.com/nlohmann/json/releases/download/v3.11.3/include.zip
-    URL_HASH SHA256=a22461d13119ac5c78f205d3df1db13403e58ce1bb1794edc9313677313f4a9d
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-  )
-  FetchContent_MakeAvailable(nlohmann_json)
-  set(LANGRIG_JSON_INCLUDE "${nlohmann_json_SOURCE_DIR}/include")
-endif()
+# Resolve nlohmann/json header-only library via FetchContent (cached inside Flutter build dir)
+include(FetchContent)
+FetchContent_Declare(
+  nlohmann_json
+  URL https://github.com/nlohmann/json/releases/download/v3.11.3/include.zip
+  URL_HASH SHA256=a22461d13119ac5c78f205d3df1db13403e58ce1bb1794edc9313677313f4a9d
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+FetchContent_MakeAvailable(nlohmann_json)
+set(LANGRIG_JSON_INCLUDE "${nlohmann_json_SOURCE_DIR}/include")
 
 add_library(langrig_core STATIC
   "${LANGRIG_NATIVE_SRC}/langrig_math.cpp"

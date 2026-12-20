@@ -1,6 +1,5 @@
 #pragma once
-// Auto-generated from src/engine/hairKeyforms.ts via scripts/gen-hair-keyforms-hpp.mjs
-// Do not edit hand-transcribed numbers; regenerate if hairKeyforms.ts changes.
+// Hair & headwear keyform tables for 2.5D SkullSurface projection (LangRig v1 native C++20 engine).
 
 #include <algorithm>
 #include <cmath>

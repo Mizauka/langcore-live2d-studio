@@ -1,31 +1,26 @@
 # AGENTS.md
 
-Workflow, PR issue-linking, and asset guidelines live in `.github/CONTRIBUTING.md`.
+QiTide LangRig Studio is a standalone **Flutter Desktop (Windows x64) + Pure C++20 Direct3D 11** Live2D native application with zero Web/WebGL/Electron/Cubism SDK dependencies.
 
-## Architecture & Packaging
-- **Zero Cubism SDK**: keep `src/engine/webglRenderer.ts` and `src/engine/physics.ts` self-contained WebGL2/TypeScript with no character-specific branches.
-- **Keep `.webp` valid**: `src/characters/parseRig.ts` supports both `.png` and `.webp` textures; never ban `.webp` in scripts or tests.
-- **Sync all 5 locales**: update `zh-CN`, `zh-TW`, `en`, `ja`, and `ko` together for UI copy in `src/i18n/`.
-- **Source-ZIP self-containment** (`config/sourceArchive.ts` excludes `config/*.json`, `public/characters/`, and non-default `src/characters/*/pack.json`):
-  - Put config imported by `scripts/` or `tests/` in `scripts/*.mjs`, not `config/*.json`.
-  - New `scripts/*.mjs` and `tests/*.test.mjs` must pass in single-pack mode (use `os.tmpdir()` fixtures or skip gracefully when `public/characters/` is absent).
+## Architecture
+- **C++20 Engine (`native/src/`)**: Single-source-of-truth Direct3D 11 renderer (`langrig_engine.cpp`), 2.5D skull projection & deformation math (`langrig_math.cpp`), 480 Hz spring-pendulum physics (`langrig_physics.cpp`), pure C++ PSD/PSB decoder (`psd_reader.cpp`), manifest loader (`langrig_loader.cpp`), and iPhone VTS UDP tracker (`vts_udp_tracker.cpp`).
+- **Flutter Desktop Runner & UI (`flutter_studio/`)**: Valance UI (`ValanceUIFlutter`) workbench, high-precision render thread & triple-buffered DXGI texture bridge (`langrig_flutter_bridge.cpp`), Spout2 sender (`spout_sender.cpp`), frameless OBS clean-feed window (`obs_output_window.cpp`), loopback HTTP control server (`studio_control_server.dart`), and persistent preferences (`studio_prefs_store.dart`).
+- **Standard Model Format (`models/<id>/`)**: Editable layered `<id>.psd` + `<id>.l2rig.json` + optional `head9axis.json` + `avatar.png`. Never commit extracted loose `parts/` bitmaps into `models/`; parts are unpacked automatically into `%LOCALAPPDATA%\QiTideLangRigStudio\cache\parts\`.
+- **Zero-Dependency Tooling (`scripts/`)**: `build-flutter.ps1`, `l2rig-cli.mjs`, `l2rig-core.mjs`, `psd-codec.mjs`, and `agent-mcp-server.mjs` use only Node.js built-ins (no `node_modules` required).
 
-## Hosting & Assets
-- **Cloudflare caching (`public/_headers`)**: keep `Cache-Control` off `/*` (security/permissions headers only) and keep `/downloads/*` on `must-revalidate`.
-- **No silent 404s**: SPA routing (`config/wrangler.jsonc`) serves `index.html` instead of 404 for missing static paths; every referenced asset URL must exist in `dist/`.
-- **No `StudioSlider` `scaleX` or `contain: paint`**: clips the hover/active thumb glow ring in `src/index.css`.
-- **No Git LFS or `public/` texture atlasing/KTX2**: offline builds need real files on checkout, and source-ZIP parity requires standalone `public/model/rig.json` + `.png` parts.
+## Build & Verification Commands
+Before rebuilding `qitide_studio.exe`, stop any running `qitide_studio` process so MSVC can write the executable:
+```powershell
+Stop-Process -Name qitide_studio -Force -ErrorAction SilentlyContinue
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-flutter.ps1
+```
 
-## Deferred Tradeoffs (Revisit Only With Measurements)
-- **Service Worker precaching**: cache-invalidation risk alongside Worker `_headers` and `?v=` busting.
-- **103 Early Hints**: assets are dynamic content-hashed chunks or rig-driven part lists; premature hints risk stale preloads.
-- **Async i18n splitting**: small locale bundles vs. flash-of-untranslated-text across synchronous controls.
-- **MediaPipe idle prefetch**: multi-MB cost when face tracking is unused; load on demand from `public/mediapipe/`.
-- **Static-frame or forced `DPR=1` benchmarks**: misrepresent live deformation, mipmap sampling, and Retina pixel cost.
+Run full validation & test checks:
+```powershell
+npm run rig:validate
+npm test
+cd flutter_studio && flutter analyze && flutter test
+```
 
-## Checks
-Run `npm run check:packs && npm test && npm run build` (plus `node scripts/check-perf-budget.mjs` for VRAM/dimension budget warnings; exits non-zero only on hard limits or broken textures).
-
-Motion gate for PRs that change motion or rendering (scripts in `scripts/qa/`, usage in each file header):
-- `node scripts/qa/check-physics.mjs` (Node only): fails on a >=5 % frequency/damping/amplitude shift between 60 and 144 Hz, instability at 30 Hz, or a channel moving before its driver. Run it with `--json > base.json` on the base commit, then with `--baseline base.json` on the branch.
-- `node scripts/qa/capture-motion.mjs --scenario all --compare <branch checkout>` renders frame-exact A/B clips (Chrome via `CHROME_PATH` or auto-detect, ffmpeg on PATH). `node scripts/qa/review-motion.mjs --clip <clip.mp4>` builds a review bundle and asks `MOTION_REVIEW_CMD` (default `agy`) for a verdict when that CLI is installed.
+## Visual QA via Live Loopback API
+When modifying deformation, shaders, physics, or layout, launch `qitide_studio.exe` and capture multi-angle Direct3D 11 snapshots via `POST http://127.0.0.1:17355/api/studio/render` (or `npm run rig:studio -- render ...`) and inspect the rendered PNGs before finishing.

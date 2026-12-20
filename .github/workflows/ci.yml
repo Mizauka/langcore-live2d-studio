@@ -1,0 +1,33 @@
+name: Native CI Checks
+
+on:
+  push:
+    branches: [main, native-langrig]
+  pull_request:
+    branches: [main, native-langrig]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  langrig-and-mcp:
+    name: Validate LangRig PSD & CLI/MCP Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate bundled LangRig v1 + PSD model
+        run: npm run rig:validate
+
+      - name: Run zero-dependency LangRig, PSD, CLI & MCP unit tests
+        run: npm test
