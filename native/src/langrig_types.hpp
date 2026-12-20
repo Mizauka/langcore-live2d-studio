@@ -543,6 +543,7 @@ struct ViewConfig {
   bool showMeshWireframe = false;
   bool head9AxisEnabled = true;
   bool renderPaused = false;
+  uint32_t maxTextureSize = 0;  // 0 = Native full resolution; e.g. 1024/2048/4096 caps max texture edge
   float bgR = 0.957f;
   float bgG = 0.965f;
   float bgB = 0.984f;

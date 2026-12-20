@@ -199,7 +199,8 @@ class LangRigEngine {
 
     std::vector<float> basePositions;
     std::vector<float> deformedPositions;
-    std::vector<float> uvs;
+    std::vector<float> uvs;     // Logical [0..1] parametric coords over meta.bounds (for DeformPart)
+    std::vector<float> texUvs;  // Actual [0..1] texture UV coords over cropped PNG textureRect
     int cols = 1;
     int rows = 1;
     std::vector<float> uBreaks;
@@ -230,12 +231,24 @@ class LangRigEngine {
     std::vector<float> ys;
   };
 
+  struct AuxRenderTargets {
+    uint32_t w = 0;
+    uint32_t h = 0;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> dsvTex;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> clipTex;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> clipRtv;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> clipSrv;
+  };
+
   bool LoadModelInternal(
       const std::filesystem::path& l2rigPath,
       bool forceRebuildCache,
       std::string* outError);
   bool InitD3DResources();
+  bool CreateAuxRenderTargets(uint32_t width, uint32_t height, AuxRenderTargets& outSlot);
   bool EnsureRenderTargets(uint32_t width, uint32_t height);
+  void FlushAndSyncGpu(bool waitEvent);
   void ReleaseParts();
   bool ParseRigJsonIntoManifest(
       const nlohmann::json& j,
@@ -280,14 +293,16 @@ class LangRigEngine {
       const ViewConfig& view,
       ID3D11RenderTargetView* targetRtv,
       uint32_t width,
-      uint32_t height);
+      uint32_t height,
+      bool cacheAuxTargets = true);
   void RenderInternal(
       const ParamValues& params,
       const ViewConfig& view,
       ID3D11RenderTargetView* targetRtv,
       uint32_t width,
       uint32_t height,
-      float timeSec);
+      float timeSec,
+      bool cacheAuxTargets = true);
   void DrawClipMask(LoadedPart& maskPart, ID3D11RenderTargetView* mainRtv, uint32_t width, uint32_t height);
   void DrawPartMesh(
       LoadedPart& part,
@@ -313,6 +328,9 @@ class LangRigEngine {
   bool lastLoadWasCacheHit_ = false;
   std::chrono::steady_clock::time_point lastHotReloadPoll_{};
   uint32_t hotReloadCount_ = 0;
+  uint64_t vramEstimateBytes_ = 0;
+  uint32_t croppedPartCount_ = 0;
+  uint64_t savedVramCropBytes_ = 0;
 
   nlohmann::json rawRigJson_;
   RigManifest manifest_;
@@ -335,17 +353,9 @@ class LangRigEngine {
   Microsoft::WRL::ComPtr<ID3D11DepthStencilState> dsDisabled_;
   Microsoft::WRL::ComPtr<ID3D11DepthStencilState> dsStencilWrite_;
   Microsoft::WRL::ComPtr<ID3D11DepthStencilState> dsStencilTestEq_;
+  Microsoft::WRL::ComPtr<ID3D11Query> gpuSyncQuery_;
 
   // Dynamic resolution-dependent targets (2-slot cache so Stage + OBS Clean Feed never reallocate!)
-  struct AuxRenderTargets {
-    uint32_t w = 0;
-    uint32_t h = 0;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> dsvTex;
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> clipTex;
-    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> clipRtv;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> clipSrv;
-  };
   std::array<AuxRenderTargets, 2> auxTargets_{};
   size_t activeAuxSlot_ = 0;
   size_t nextAuxEvictSlot_ = 0;

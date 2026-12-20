@@ -194,6 +194,39 @@ struct UiEvent {
   flutter::EncodableValue payload;
 };
 
+// Fair UI-priority mutex: prevents a 700-2700 FPS uncapped RenderLoop from starving
+// UI/HTTP method calls (loadModel/reloadModel/renderPose) via Windows SRWLock barging.
+class PriorityEngineMutex {
+ public:
+  void lock() {
+    ui_waiters_.fetch_add(1, std::memory_order_acq_rel);
+    mu_.lock();
+    ui_waiters_.fetch_sub(1, std::memory_order_release);
+  }
+  void unlock() { mu_.unlock(); }
+
+  void LockRender(const std::atomic<bool>& shutting_down) {
+    while (ui_waiters_.load(std::memory_order_acquire) > 0 &&
+           !shutting_down.load(std::memory_order_acquire)) {
+      ::Sleep(1);
+    }
+    mu_.lock();
+  }
+  void UnlockRender() { mu_.unlock(); }
+
+ private:
+  std::mutex mu_;
+  std::atomic<int> ui_waiters_{0};
+};
+
+struct RenderLockGuard {
+  PriorityEngineMutex& mu;
+  RenderLockGuard(PriorityEngineMutex& m, const std::atomic<bool>& shutting_down) : mu(m) {
+    mu.LockRender(shutting_down);
+  }
+  ~RenderLockGuard() { mu.UnlockRender(); }
+};
+
 }  // namespace
 
 struct LangRigFlutterBridge::Impl {
@@ -208,7 +241,7 @@ struct LangRigFlutterBridge::Impl {
   ComPtr<ID3D11DeviceContext> d3d_context;
 
   // Protects all D3D11 immediate-context, LangRigEngine, VTS, Spout2, and config access.
-  mutable std::mutex engine_mutex;
+  mutable PriorityEngineMutex engine_mutex;
 
   // Triple-buffered DXGI shared surfaces for zero-contention Flutter GPU presentation.
   std::mutex surface_mutex;
@@ -492,7 +525,7 @@ struct LangRigFlutterBridge::Impl {
       std::string status_payload;
 
       {
-        std::lock_guard<std::mutex> lock(engine_mutex);
+        RenderLockGuard lock(engine_mutex, shutting_down);
         if (shutting_down.load(std::memory_order_acquire)) break;
 
         if (rig.CheckHotReload()) {
@@ -615,7 +648,7 @@ struct LangRigFlutterBridge::Impl {
     }
 
     {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       if (!CreateD3D11Device(preferred_adapter.Get(), d3d_device, d3d_context)) {
         return false;
       }
@@ -637,7 +670,7 @@ struct LangRigFlutterBridge::Impl {
       obs_window.SetOnClosedCallback([this]() {
         std::string payload;
         {
-          std::lock_guard<std::mutex> elock(engine_mutex);
+          std::lock_guard<PriorityEngineMutex> elock(engine_mutex);
           obs_cfg.cleanWindowOpen = false;
           payload = BuildFullStatusJsonLocked().dump();
         }
@@ -676,7 +709,7 @@ struct LangRigFlutterBridge::Impl {
     if (texture_id < 0) return false;
 
     {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       RenderOutputsLocked(1.0f / 60.0f);
     }
 
@@ -687,7 +720,7 @@ struct LangRigFlutterBridge::Impl {
   void ResizeSurfaces(uint32_t w, uint32_t h) {
     w = std::clamp(w, 64u, 4096u);
     h = std::clamp(h, 64u, 4096u);
-    std::lock_guard<std::mutex> lock(engine_mutex);
+    std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
     if (w == target_width && h == target_height && surfaces[0].texture) return;
     {
       std::lock_guard<std::mutex> slock(surface_mutex);
@@ -759,20 +792,20 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "getStatus") {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       result->Success(flutter::EncodableValue(BuildFullStatusJsonLocked().dump()));
       return;
     }
 
     if (method == "getRigJson") {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       result->Success(flutter::EncodableValue(rig.GetRigJson().dump()));
       return;
     }
 
     if (method == "loadModel") {
       const std::string path_utf8 = GetMapString(args, "path");
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       std::string err;
       const bool ok =
           !path_utf8.empty() && rig.LoadModelFromFile(fs::u8path(path_utf8), &err);
@@ -808,7 +841,7 @@ struct LangRigFlutterBridge::Impl {
               file_path) {
             fs::path p(file_path);
             CoTaskMemFree(file_path);
-            std::lock_guard<std::mutex> lock(engine_mutex);
+            std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
             std::string err;
             const bool ok = rig.LoadModelFromFile(p, &err);
             if (ok) RenderOutputsLocked(1.0f / 60.0f);
@@ -829,7 +862,7 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "reloadModel") {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       std::string err;
       const bool ok = rig.ReloadCurrentModel(&err);
       if (ok) RenderOutputsLocked(1.0f / 60.0f);
@@ -839,7 +872,7 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "rebuildPartsCache") {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       std::string err;
       const bool ok = rig.RebuildPartsCache(&err);
       if (ok) RenderOutputsLocked(1.0f / 60.0f);
@@ -849,7 +882,7 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "saveRig") {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       std::string err;
       const bool ok = rig.SaveRigToDisk(&err);
       json res = {{"ok", ok}, {"error", err}};
@@ -865,7 +898,7 @@ struct LangRigFlutterBridge::Impl {
       if (val.is_discarded()) {
         val = val_json_str;
       }
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       std::string err;
       const bool ok = rig.PatchRigDotPath(dot_path, val, save, &err);
       if (ok) RenderOutputsLocked(1.0f / 60.0f);
@@ -886,7 +919,7 @@ struct LangRigFlutterBridge::Impl {
             patch[it.key()] = it.value().get<float>();
           }
         }
-        std::lock_guard<std::mutex> lock(engine_mutex);
+        std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
         rig.SetParametersPatch(patch, reset_others);
       }
       result->Success(flutter::EncodableValue(true));
@@ -894,14 +927,14 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "setExpression") {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       rig.SetExpression(GetMapString(args, "id", "default"));
       result->Success(flutter::EncodableValue(true));
       return;
     }
 
     if (method == "triggerEarTwitch") {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       rig.TriggerEarTwitch(
           GetMapString(args, "side", "both"),
           static_cast<float>(GetMapDouble(args, "strength", 1.0)));
@@ -910,7 +943,7 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "triggerTailWag") {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       rig.TriggerTailWag(
           static_cast<float>(GetMapDouble(args, "strength", 1.0)));
       result->Success(flutter::EncodableValue(true));
@@ -927,7 +960,7 @@ struct LangRigFlutterBridge::Impl {
           patch[it.key()] = {it.value().value("visible", true),
                              it.value().value("opacity", 1.0f)};
         }
-        std::lock_guard<std::mutex> lock(engine_mutex);
+        std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
         rig.SetPartVisibilityPatch(patch);
       }
       result->Success(flutter::EncodableValue(true));
@@ -953,7 +986,7 @@ struct LangRigFlutterBridge::Impl {
         pc.autoBlink = j.value("autoBlink", true);
         pc.blinkInterval = j.value("blinkInterval", 3.4f);
         pc.ledPulse = j.value("ledPulse", true);
-        std::lock_guard<std::mutex> lock(engine_mutex);
+        std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
         rig.SetPhysicsConfig(pc);
       }
       result->Success(flutter::EncodableValue(true));
@@ -961,7 +994,7 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "resetPhysics") {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       rig.ResetPhysics();
       result->Success(flutter::EncodableValue(true));
       return;
@@ -978,7 +1011,7 @@ struct LangRigFlutterBridge::Impl {
       const std::string view_str = GetMapString(args, "viewJson", "{}");
       json j = json::parse(view_str, nullptr, false);
       if (j.is_object()) {
-        std::lock_guard<std::mutex> lock(engine_mutex);
+        std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
         view_cfg.zoom = j.value("zoom", view_cfg.zoom);
         view_cfg.panX = j.value("panX", view_cfg.panX);
         view_cfg.panY = j.value("panY", view_cfg.panY);
@@ -997,6 +1030,12 @@ struct LangRigFlutterBridge::Impl {
           target_fps.store(SanitizeTargetFps(j["targetFps"].get<int>()),
                            std::memory_order_relaxed);
         }
+        if (j.contains("maxTextureSize") && j["maxTextureSize"].is_number()) {
+          const int rawMax = j["maxTextureSize"].get<int>();
+          view_cfg.maxTextureSize = rawMax <= 0
+                                        ? 0u
+                                        : static_cast<uint32_t>(std::clamp(rawMax, 256, 16384));
+        }
         rig.SetViewConfig(view_cfg);
       }
       result->Success(flutter::EncodableValue(true));
@@ -1006,7 +1045,7 @@ struct LangRigFlutterBridge::Impl {
     if (method == "setObsConfig") {
       const std::string cfg_str = GetMapString(args, "configJson", "{}");
       json j = json::parse(cfg_str, nullptr, false);
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       if (j.is_object()) {
         if (j.contains("spoutEnabled") && j["spoutEnabled"].is_boolean()) {
           obs_cfg.spoutEnabled = j["spoutEnabled"].get<bool>();
@@ -1055,7 +1094,7 @@ struct LangRigFlutterBridge::Impl {
     if (method == "setSpoutEnabled") {
       const bool enabled = GetMapBool(args, "enabled", false);
       const std::string sender_name = GetMapString(args, "senderName");
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       obs_cfg.spoutEnabled = enabled;
       if (!sender_name.empty()) obs_cfg.spoutSenderName = sender_name;
       ApplyObsStateLocked();
@@ -1065,7 +1104,7 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "openObsWindow") {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       obs_cfg.cleanWindowOpen = true;
       ApplyObsStateLocked();
       result->Success(flutter::EncodableValue(
@@ -1074,7 +1113,7 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "closeObsWindow") {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       obs_cfg.cleanWindowOpen = false;
       ApplyObsStateLocked();
       result->Success(flutter::EncodableValue(
@@ -1083,7 +1122,7 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "captureObsFramePng") {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       const uint32_t w = static_cast<uint32_t>(
           std::clamp(GetMapInt(args, "width", static_cast<int>(obs_cfg.width)),
                      64, 2560));
@@ -1108,7 +1147,7 @@ struct LangRigFlutterBridge::Impl {
       const std::string ip = GetMapString(args, "ip");
       const uint16_t port = static_cast<uint16_t>(
           std::clamp(GetMapInt(args, "port", 21412), 1, 65535));
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       std::string err;
       const bool ok = vts.Connect(ip, port, &err);
       json res = {{"ok", ok}, {"error", err}, {"vts", vts.GetStatusJson()}};
@@ -1117,7 +1156,7 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "vtsDisconnect") {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       vts.Disconnect();
       rig.SetVtsParameters({}, false);
       json res = {{"ok", true}, {"vts", vts.GetStatusJson()}};
@@ -1126,7 +1165,7 @@ struct LangRigFlutterBridge::Impl {
     }
 
     if (method == "vtsCalibrate") {
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       vts.Calibrate();
       result->Success(flutter::EncodableValue(true));
       return;
@@ -1142,7 +1181,7 @@ struct LangRigFlutterBridge::Impl {
         cfg.headSensitivity = j.value("headSensitivity", 1.15f);
         cfg.eyeSensitivity = j.value("eyeSensitivity", 1.15f);
         cfg.mouthSensitivity = j.value("mouthSensitivity", 1.15f);
-        std::lock_guard<std::mutex> lock(engine_mutex);
+        std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
         vts.SetConfig(cfg);
       }
       result->Success(flutter::EncodableValue(true));
@@ -1174,7 +1213,7 @@ struct LangRigFlutterBridge::Impl {
       json pose = json::parse(params_str, nullptr, false);
       if (!pose.is_object()) pose = json::object();
 
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       langrig::ViewConfig ov = view_cfg;
       ov.zoom = static_cast<float>(GetMapDouble(args, "zoom", view_cfg.zoom));
       ov.panX = static_cast<float>(GetMapDouble(args, "panX", view_cfg.panX));
@@ -1205,7 +1244,7 @@ struct LangRigFlutterBridge::Impl {
             json{{"ok", false}, {"error", "MISSING_PATHS"}}.dump()));
         return;
       }
-      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       std::string err;
       const bool ok =
           rig.RenderSheetToPng(fs::u8path(spec_str), fs::u8path(out_str), &err);
@@ -1221,7 +1260,7 @@ struct LangRigFlutterBridge::Impl {
     if (shutting_down.exchange(true)) return;
     StopRenderThread();
 
-    std::lock_guard<std::mutex> lock(engine_mutex);
+    std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
     obs_window.Close();
     spout_sender.Stop();
     vts.Disconnect();

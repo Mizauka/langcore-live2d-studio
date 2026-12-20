@@ -140,6 +140,31 @@ class SettingsPanel extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 16),
+
+                VlSectionHeader(
+                  title: ctrl.tr('贴图分辨率上限 (省显存)', 'Max Texture Resolution (VRAM)'),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final sz in kMaxTextureSizePresets)
+                      VlTag(
+                        clickable: true,
+                        active: ctrl.view.maxTextureSize == sz,
+                        tone: sz == 0 ? VlTone.primary : VlTone.secondary,
+                        size: VlTagSize.sm,
+                        onTap: () => unawaited(ctrl.setMaxTextureSize(sz)),
+                        child: Text(
+                          sz == 0
+                              ? ctrl.tr('原图', 'Native')
+                              : '${sz}px',
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
                 const VlDivider(),
                 const SizedBox(height: 12),
 
@@ -187,6 +212,25 @@ class SettingsPanel extends StatelessWidget {
                             color: t.textMuted,
                             fontSize: scale.fontXs,
                             fontFamily: 'Consolas',
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
+                      if (ctrl.engineStatus.vramEstimateMB > 0) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          ctrl.engineStatus.croppedPartCount > 0
+                              ? ctrl.tr(
+                                  '估算贴图显存：${ctrl.engineStatus.vramEstimateMB.toStringAsFixed(1)} MB · 已自动裁切 ${ctrl.engineStatus.croppedPartCount} 层（省 ${ctrl.engineStatus.savedVramCropMB.toStringAsFixed(1)} MB）',
+                                  'Est. Texture VRAM: ${ctrl.engineStatus.vramEstimateMB.toStringAsFixed(1)} MB · Auto-cropped ${ctrl.engineStatus.croppedPartCount} layers (-${ctrl.engineStatus.savedVramCropMB.toStringAsFixed(1)} MB)',
+                                )
+                              : ctrl.tr(
+                                  '估算贴图显存：${ctrl.engineStatus.vramEstimateMB.toStringAsFixed(1)} MB',
+                                  'Est. Texture VRAM: ${ctrl.engineStatus.vramEstimateMB.toStringAsFixed(1)} MB',
+                                ),
+                          style: TextStyle(
+                            color: t.textSecondary,
+                            fontSize: scale.fontXs,
                             height: 1.4,
                           ),
                         ),

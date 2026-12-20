@@ -1,16 +1,23 @@
 #include "psd_reader.hpp"
 
 #include <windows.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iomanip>
+#include <mutex>
 #include <nlohmann/json.hpp>
+#include <numeric>
 #include <sstream>
+#include <thread>
 
 #include "d3d11_texture_loader.hpp"
 
@@ -20,8 +27,126 @@ namespace {
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
+using Microsoft::WRL::ComPtr;
 
-constexpr int kPsdCacheFormatVersion = 2;
+constexpr int kPsdCacheFormatVersion = 3;
+constexpr uint64_t kMaxParallelUnpackInFlightBytes = 768ull * 1024ull * 1024ull;
+
+// ---------------------------------------------------------------------------
+// RAII Win32 Read-Only Memory-Mapped File (zero contiguous heap copy for PSD/PSB)
+// ---------------------------------------------------------------------------
+
+class MappedReadOnlyFile {
+ public:
+  MappedReadOnlyFile() = default;
+  ~MappedReadOnlyFile() { Close(); }
+
+  MappedReadOnlyFile(const MappedReadOnlyFile&) = delete;
+  MappedReadOnlyFile& operator=(const MappedReadOnlyFile&) = delete;
+
+  bool Open(const fs::path& path, std::string* outError) {
+    Close();
+    hFile_ = ::CreateFileW(
+        path.wstring().c_str(),
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
+        nullptr);
+    if (hFile_ == INVALID_HANDLE_VALUE) {
+      if (outError) *outError = "PSD_OPEN_FAILED";
+      return false;
+    }
+
+    LARGE_INTEGER liSize = {};
+    if (!::GetFileSizeEx(hFile_, &liSize) || liSize.QuadPart < 26) {
+      Close();
+      if (outError) *outError = "PSD_FILE_STAT_FAILED";
+      return false;
+    }
+    size_ = static_cast<size_t>(liSize.QuadPart);
+
+    hMap_ = ::CreateFileMappingW(hFile_, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    if (!hMap_) {
+      Close();
+      if (outError) *outError = "PSD_MMAP_CREATE_FAILED";
+      return false;
+    }
+
+    void* ptr = ::MapViewOfFile(hMap_, FILE_MAP_READ, 0, 0, 0);
+    if (!ptr) {
+      Close();
+      if (outError) *outError = "PSD_MMAP_VIEW_FAILED";
+      return false;
+    }
+    data_ = static_cast<const uint8_t*>(ptr);
+    return true;
+  }
+
+  void Close() {
+    if (data_) {
+      ::UnmapViewOfFile(data_);
+      data_ = nullptr;
+    }
+    if (hMap_) {
+      ::CloseHandle(hMap_);
+      hMap_ = nullptr;
+    }
+    if (hFile_ != INVALID_HANDLE_VALUE) {
+      ::CloseHandle(hFile_);
+      hFile_ = INVALID_HANDLE_VALUE;
+    }
+    size_ = 0;
+  }
+
+  const uint8_t* data() const { return data_; }
+  size_t size() const { return size_; }
+
+ private:
+  HANDLE hFile_ = INVALID_HANDLE_VALUE;
+  HANDLE hMap_ = nullptr;
+  const uint8_t* data_ = nullptr;
+  size_t size_ = 0;
+};
+
+// ---------------------------------------------------------------------------
+// Bounded In-Flight Memory Budget Gate for Parallel Layer Extraction
+// ---------------------------------------------------------------------------
+
+class MemoryBudgetGate {
+ public:
+  explicit MemoryBudgetGate(uint64_t limitBytes) : limit_(limitBytes) {}
+
+  void Acquire(uint64_t bytes) {
+    std::unique_lock<std::mutex> lock(mu_);
+    cv_.wait(lock, [&]() {
+      return inFlight_ == 0 || (inFlight_ + bytes <= limit_);
+    });
+    inFlight_ += bytes;
+  }
+
+  void Release(uint64_t bytes) {
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      inFlight_ = (inFlight_ >= bytes) ? (inFlight_ - bytes) : 0;
+    }
+    cv_.notify_all();
+  }
+
+ private:
+  uint64_t limit_ = 0;
+  uint64_t inFlight_ = 0;
+  std::mutex mu_;
+  std::condition_variable cv_;
+};
+
+struct ScopedMemoryBudget {
+  MemoryBudgetGate& gate;
+  uint64_t bytes;
+  ScopedMemoryBudget(MemoryBudgetGate& g, uint64_t b) : gate(g), bytes(b) { gate.Acquire(bytes); }
+  ~ScopedMemoryBudget() { gate.Release(bytes); }
+};
 
 // ---------------------------------------------------------------------------
 // Big-Endian Binary Reader Helpers
@@ -210,8 +335,8 @@ bool InflateZlib(const uint8_t* src, size_t srcLen, size_t expectedOut, std::vec
       0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2,
       2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
   static constexpr uint16_t kDistBase[30] = {
-      1,    2,    3,    4,    5,    7,    9,    13,    17,    25,
-      33,   49,   65,   97,   129,  193,  257,  385,   513,   769,
+      1,    2,    3,    4,    5,    7,    9,    13,   17,   25,
+      33,   49,   65,   97,   129,  193,  257,  385,  513,  769,
       1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
   static constexpr uint8_t kDistExtra[30] = {
       0, 0, 0, 0, 1, 1, 2, 2,  3,  3,  4,  4,  5,  5,  6,
@@ -446,130 +571,131 @@ bool IsLongPsbBlockKey(const char key[4]) {
 }
 
 bool ParsePsdLayerIndex(
-    const std::vector<uint8_t>& buf,
+    const uint8_t* buf,
+    size_t bufSize,
     uint16_t& outDepth,
     bool& outIsPsb,
     std::vector<ParsedPsdLayer>& outLayers,
     std::string* outError) {
   outLayers.clear();
-  if (buf.size() < 26 || std::memcmp(buf.data(), "8BPS", 4) != 0) {
+  if (!buf || bufSize < 26 || std::memcmp(buf, "8BPS", 4) != 0) {
     if (outError) *outError = "PSD_INVALID_SIGNATURE";
     return false;
   }
-  const uint16_t version = ReadU16BE(buf.data() + 4);
+  const uint16_t version = ReadU16BE(buf + 4);
   if (version != 1 && version != 2) {
     if (outError) *outError = "PSD_UNSUPPORTED_VERSION";
     return false;
   }
   outIsPsb = (version == 2);
-  outDepth = ReadU16BE(buf.data() + 22);
-  const uint16_t colorMode = ReadU16BE(buf.data() + 24);
+  outDepth = ReadU16BE(buf + 22);
+  const uint16_t colorMode = ReadU16BE(buf + 24);
   if (colorMode != 3 || (outDepth != 8 && outDepth != 16)) {
     if (outError) *outError = "PSD_UNSUPPORTED_COLOR_OR_DEPTH";
     return false;
   }
 
   size_t off = 26;
-  if (off + 4 > buf.size()) return false;
-  const uint32_t colorLen = ReadU32BE(buf.data() + off);
+  if (off + 4 > bufSize) return false;
+  const uint32_t colorLen = ReadU32BE(buf + off);
   off += 4 + colorLen;
 
-  if (off + 4 > buf.size()) return false;
-  const uint32_t resLen = ReadU32BE(buf.data() + off);
+  if (off + 4 > bufSize) return false;
+  const uint32_t resLen = ReadU32BE(buf + off);
   off += 4 + resLen;
 
   const size_t lenBytes = outIsPsb ? 8 : 4;
-  if (off + lenBytes > buf.size()) return false;
-  const uint64_t lmLen = outIsPsb ? ReadU64BE(buf.data() + off) : ReadU32BE(buf.data() + off);
+  if (off + lenBytes > bufSize) return false;
+  const uint64_t lmLen = outIsPsb ? ReadU64BE(buf + off) : ReadU32BE(buf + off);
   off += lenBytes;
   if (lmLen == 0) return true;
 
-  if (off + lenBytes > buf.size()) return false;
-  const uint64_t layerInfoLen = outIsPsb ? ReadU64BE(buf.data() + off) : ReadU32BE(buf.data() + off);
+  if (off + lenBytes > bufSize) return false;
+  const uint64_t layerInfoLen = outIsPsb ? ReadU64BE(buf + off) : ReadU32BE(buf + off);
   off += lenBytes;
   if (layerInfoLen == 0) return true;
 
-  if (off + 2 > buf.size()) return false;
-  const int16_t rawCount = ReadI16BE(buf.data() + off);
+  if (off + 2 > bufSize) return false;
+  const int16_t rawCount = ReadI16BE(buf + off);
   off += 2;
   const int layerCount = std::abs(static_cast<int>(rawCount));
 
   outLayers.reserve(static_cast<size_t>(layerCount));
   for (int i = 0; i < layerCount; ++i) {
-    if (off + 18 > buf.size()) {
+    if (off + 18 > bufSize) {
       if (outError) *outError = "PSD_TRUNCATED_LAYER_RECORD";
       return false;
     }
     ParsedPsdLayer layer;
-    layer.top = ReadI32BE(buf.data() + off);
-    layer.left = ReadI32BE(buf.data() + off + 4);
-    layer.bottom = ReadI32BE(buf.data() + off + 8);
-    layer.right = ReadI32BE(buf.data() + off + 12);
+    layer.top = ReadI32BE(buf + off);
+    layer.left = ReadI32BE(buf + off + 4);
+    layer.bottom = ReadI32BE(buf + off + 8);
+    layer.right = ReadI32BE(buf + off + 12);
     layer.width = layer.right > layer.left ? static_cast<uint32_t>(layer.right - layer.left) : 0;
     layer.height = layer.bottom > layer.top ? static_cast<uint32_t>(layer.bottom - layer.top) : 0;
-    const uint16_t numChannels = ReadU16BE(buf.data() + off + 16);
+    const uint16_t numChannels = ReadU16BE(buf + off + 16);
     off += 18;
 
     const size_t chEntryBytes = outIsPsb ? 10 : 6;
-    if (off + static_cast<size_t>(numChannels) * chEntryBytes + 16 > buf.size()) {
+    if (off + static_cast<size_t>(numChannels) * chEntryBytes + 16 > bufSize) {
       if (outError) *outError = "PSD_TRUNCATED_CHANNEL_LIST";
       return false;
     }
     layer.channels.reserve(numChannels);
     for (uint16_t c = 0; c < numChannels; ++c) {
       ParsedPsdChannel ch;
-      ch.id = ReadI16BE(buf.data() + off);
-      ch.dataLen = outIsPsb ? ReadU64BE(buf.data() + off + 2) : ReadU32BE(buf.data() + off + 2);
+      ch.id = ReadI16BE(buf + off);
+      ch.dataLen = outIsPsb ? ReadU64BE(buf + off + 2) : ReadU32BE(buf + off + 2);
       off += chEntryBytes;
       layer.channels.push_back(ch);
     }
 
     // Blend sig(4) + key(4) + opacity(1) + clip(1) + flags(1) + filler(1) = 12 bytes
     off += 12;
-    const uint32_t extraLen = ReadU32BE(buf.data() + off);
+    const uint32_t extraLen = ReadU32BE(buf + off);
     off += 4;
     const size_t extraEnd = off + extraLen;
-    if (extraEnd > buf.size()) {
+    if (extraEnd > bufSize) {
       if (outError) *outError = "PSD_TRUNCATED_EXTRA_DATA";
       return false;
     }
 
     // Mask + Blending ranges
     if (off + 4 > extraEnd) return false;
-    off += 4 + ReadU32BE(buf.data() + off);
+    off += 4 + ReadU32BE(buf + off);
     if (off + 4 > extraEnd) return false;
-    off += 4 + ReadU32BE(buf.data() + off);
+    off += 4 + ReadU32BE(buf + off);
 
     // Pascal name padded to 4-byte multiple
     if (off >= extraEnd) return false;
     const uint8_t nameLen = buf[off];
     std::string pascalName;
     if (off + 1 + nameLen <= extraEnd) {
-      pascalName.assign(reinterpret_cast<const char*>(buf.data() + off + 1), nameLen);
+      pascalName.assign(reinterpret_cast<const char*>(buf + off + 1), nameLen);
     }
     off += (1u + nameLen + 3u) & ~3u;
 
     std::string unicodeName;
     while (off + 12 <= extraEnd) {
-      const char* sig = reinterpret_cast<const char*>(buf.data() + off);
+      const char* sig = reinterpret_cast<const char*>(buf + off);
       if (std::memcmp(sig, "8BIM", 4) != 0 && std::memcmp(sig, "8B64", 4) != 0) break;
-      const char* key = reinterpret_cast<const char*>(buf.data() + off + 4);
+      const char* key = reinterpret_cast<const char*>(buf + off + 4);
       off += 8;
       const bool longBlock = outIsPsb && IsLongPsbBlockKey(key);
       const size_t blkLenSize = longBlock ? 8 : 4;
       if (off + blkLenSize > extraEnd) break;
-      const uint64_t blkLen = longBlock ? ReadU64BE(buf.data() + off) : ReadU32BE(buf.data() + off);
+      const uint64_t blkLen = longBlock ? ReadU64BE(buf + off) : ReadU32BE(buf + off);
       off += blkLenSize;
       const size_t blkStart = off;
       if (blkStart + blkLen > extraEnd) break;
 
       if (std::memcmp(key, "luni", 4) == 0 && blkLen >= 4) {
-        const uint32_t charCount = ReadU32BE(buf.data() + blkStart);
+        const uint32_t charCount = ReadU32BE(buf + blkStart);
         if (4 + static_cast<size_t>(charCount) * 2 <= blkLen) {
-          unicodeName = Utf16BEToUtf8(buf.data() + blkStart + 4, charCount);
+          unicodeName = Utf16BEToUtf8(buf + blkStart + 4, charCount);
         }
       } else if ((std::memcmp(key, "lsct", 4) == 0 || std::memcmp(key, "lsdk", 4) == 0) && blkLen >= 4) {
-        const uint32_t sectionType = ReadU32BE(buf.data() + blkStart);
+        const uint32_t sectionType = ReadU32BE(buf + blkStart);
         if (sectionType == 1 || sectionType == 2 || sectionType == 3) {
           layer.isGroupDivider = true;
         }
@@ -577,7 +703,7 @@ bool ParsePsdLayerIndex(
 
       off = blkStart + static_cast<size_t>(blkLen);
       if (off + 4 <= extraEnd && (blkLen & 1) != 0) {
-        const char* peek = reinterpret_cast<const char*>(buf.data() + off);
+        const char* peek = reinterpret_cast<const char*>(buf + off);
         if (std::memcmp(peek, "8BIM", 4) != 0 && std::memcmp(peek, "8B64", 4) != 0) {
           off += 1;
         }
@@ -593,7 +719,7 @@ bool ParsePsdLayerIndex(
   for (auto& layer : outLayers) {
     layer.channelDataOffset = off;
     for (const auto& ch : layer.channels) {
-      if (off + ch.dataLen > buf.size()) {
+      if (off + ch.dataLen > bufSize) {
         if (outError) *outError = "PSD_TRUNCATED_CHANNEL_DATA:" + layer.name;
         return false;
       }
@@ -601,6 +727,67 @@ bool ParsePsdLayerIndex(
     }
   }
   return true;
+}
+
+bool ComputeTightAlphaBounds(
+    const std::vector<uint8_t>& planeA,
+    uint32_t width,
+    uint32_t height,
+    uint32_t& outMinX,
+    uint32_t& outMinY,
+    uint32_t& outMaxX,
+    uint32_t& outMaxY) {
+  if (width == 0 || height == 0 || planeA.size() < static_cast<size_t>(width) * height) {
+    return false;
+  }
+  uint32_t minX = width;
+  uint32_t minY = height;
+  uint32_t maxX = 0;
+  uint32_t maxY = 0;
+  bool any = false;
+
+  const uint8_t* ptr = planeA.data();
+  for (uint32_t y = 0; y < height; ++y) {
+    const uint8_t* row = ptr + static_cast<size_t>(y) * width;
+    // Fast word-skip to detect empty transparent rows without scanning every byte
+    uint32_t x = 0;
+    while (x + 8 <= width) {
+      uint64_t word = 0;
+      std::memcpy(&word, row + x, 8);
+      if (word != 0) break;
+      x += 8;
+    }
+    while (x < width && row[x] == 0) ++x;
+    if (x >= width) continue;
+
+    // Found non-zero pixel in this row
+    if (!any) minY = y;
+    any = true;
+    maxY = y;
+    if (x < minX) minX = x;
+
+    // Scan from right edge inward
+    uint32_t rx = width;
+    while (rx >= 8 && rx > maxX + 1) {
+      uint64_t word = 0;
+      std::memcpy(&word, row + rx - 8, 8);
+      if (word != 0) break;
+      rx -= 8;
+    }
+    while (rx > x && row[rx - 1] == 0) --rx;
+    if (rx > 0 && rx - 1 > maxX) maxX = rx - 1;
+  }
+
+  if (!any) return false;
+  outMinX = minX;
+  outMinY = minY;
+  outMaxX = maxX;
+  outMaxY = maxY;
+  return true;
+}
+
+bool RectsEqual(const PsdLayerRect& a, const PsdLayerRect& b) {
+  return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
 }
 
 }  // namespace
@@ -665,51 +852,64 @@ bool EnsurePsdPartsCached(
         meta.value("formatVersion", 0) == kPsdCacheFormatVersion &&
         meta.value("psdSize", static_cast<uint64_t>(0)) == psdSize &&
         meta.value("psdMtimeTicks", static_cast<int64_t>(-1)) == mtimeTicks &&
-        meta.contains("layerBounds") && meta["layerBounds"].is_object()) {
+        meta.contains("layerBounds") && meta["layerBounds"].is_object() &&
+        meta.contains("textureRects") && meta["textureRects"].is_object()) {
       const auto& lb = meta["layerBounds"];
+      const auto& tr = meta["textureRects"];
       bool allPresent = true;
+      uint32_t croppedCount = 0;
       for (const auto& req : requests) {
         const fs::path pngPath = partsDir / fs::u8path(req.partId + ".png");
-        if (!fs::is_regular_file(pngPath, ec) || !lb.contains(req.partId)) {
+        if (!fs::is_regular_file(pngPath, ec) || !lb.contains(req.partId) || !tr.contains(req.partId)) {
           allPresent = false;
           break;
         }
-        outResult.partPngPaths[req.partId] = pngPath;
         const auto& b = lb[req.partId];
-        outResult.resolvedBounds[req.partId] = PsdLayerRect{
+        const PsdLayerRect resolved{
             b.value("x", req.manifestBounds.x),
             b.value("y", req.manifestBounds.y),
             b.value("w", req.manifestBounds.w),
             b.value("h", req.manifestBounds.h),
         };
+        const auto& t = tr[req.partId];
+        const PsdLayerRect texRect{
+            t.value("x", resolved.x),
+            t.value("y", resolved.y),
+            t.value("w", resolved.w),
+            t.value("h", resolved.h),
+        };
+        // If a part requires uncropped AlphaMap (allowAlphaCrop == false) but cache had a crop, rebuild.
+        if (!req.allowAlphaCrop && !RectsEqual(texRect, resolved)) {
+          allPresent = false;
+          break;
+        }
+        outResult.partPngPaths[req.partId] = pngPath;
+        outResult.resolvedBounds[req.partId] = resolved;
+        outResult.textureRects[req.partId] = texRect;
+        if (!RectsEqual(texRect, resolved)) croppedCount++;
       }
       if (allPresent) {
         outResult.cacheHit = true;
         outResult.extractedCount = static_cast<uint32_t>(requests.size());
+        outResult.croppedCount = croppedCount;
         return true;
       }
       outResult.partPngPaths.clear();
       outResult.resolvedBounds.clear();
+      outResult.textureRects.clear();
     }
   }
 
-  // 2. Cache miss or PSD updated: read & unpack required layers into App Cache
-  std::ifstream ifs(psdPath, std::ios::binary);
-  if (!ifs) {
-    if (outError) *outError = "PSD_OPEN_FAILED";
-    return false;
-  }
-  std::vector<uint8_t> psdBuf(static_cast<size_t>(psdSize));
-  ifs.read(reinterpret_cast<char*>(psdBuf.data()), static_cast<std::streamsize>(psdSize));
-  if (!ifs || static_cast<uint64_t>(ifs.gcount()) != psdSize) {
-    if (outError) *outError = "PSD_READ_INCOMPLETE";
+  // 2. Cache miss or PSD updated: memory-map PSD (zero heap copy) & parse layer index
+  MappedReadOnlyFile mappedPsd;
+  if (!mappedPsd.Open(psdPath, outError)) {
     return false;
   }
 
   uint16_t depth = 8;
   bool isPsb = false;
   std::vector<ParsedPsdLayer> layers;
-  if (!ParsePsdLayerIndex(psdBuf, depth, isPsb, layers, outError)) {
+  if (!ParsePsdLayerIndex(mappedPsd.data(), mappedPsd.size(), depth, isPsb, layers, outError)) {
     return false;
   }
 
@@ -721,16 +921,10 @@ bool EnsurePsdPartsCached(
     layerByName[layers[i].name] = i;
   }
 
-  fs::create_directories(partsDir, ec);
-  if (ec) {
-    if (outError) *outError = "CACHE_DIR_CREATE_FAILED";
-    return false;
-  }
-
-  json layerBoundsJson = json::object();
-  uint32_t extracted = 0;
-
-  for (const auto& req : requests) {
+  // Pre-validate all requested layers before spawning workers
+  std::vector<size_t> reqLayerIdx(requests.size(), 0);
+  for (size_t i = 0; i < requests.size(); ++i) {
+    const auto& req = requests[i];
     const std::string lookupName = !req.layerName.empty() ? req.layerName : req.partId;
     auto it = layerByName.find(lookupName);
     if (it == layerByName.end() && lookupName != req.partId) {
@@ -740,116 +934,272 @@ bool EnsurePsdPartsCached(
       if (outError) *outError = "PSD_LAYER_NOT_FOUND:" + lookupName;
       return false;
     }
-
-    const auto& layer = layers[it->second];
-    std::vector<uint8_t> planeR, planeG, planeB, planeA;
-    bool hasR = false, hasG = false, hasB = false, hasA = false;
-
-    size_t chOff = layer.channelDataOffset;
-    for (const auto& ch : layer.channels) {
-      if (ch.id == 0 || ch.id == 1 || ch.id == 2 || ch.id == -1) {
-        std::vector<uint8_t> decoded;
-        if (!DecodePsdChannelPlane(
-                psdBuf.data() + chOff,
-                static_cast<size_t>(ch.dataLen),
-                layer.width,
-                layer.height,
-                depth,
-                isPsb,
-                decoded)) {
-          if (outError) *outError = "PSD_DECODE_CHANNEL_FAILED:" + lookupName;
-          return false;
-        }
-        if (ch.id == 0) { planeR = std::move(decoded); hasR = true; }
-        else if (ch.id == 1) { planeG = std::move(decoded); hasG = true; }
-        else if (ch.id == 2) { planeB = std::move(decoded); hasB = true; }
-        else if (ch.id == -1) { planeA = std::move(decoded); hasA = true; }
-      }
-      chOff += static_cast<size_t>(ch.dataLen);
-    }
-
-    // Compute union rect with manifestBounds so Photoshop transparent-border trimming
-    // NEVER stretches UVs/head9Axis, while painting outside old bounds expands cleanly!
-    const PsdLayerRect mb = req.manifestBounds;
-    const bool hasManifestRect = (mb.w > 0 && mb.h > 0);
-    int32_t ux0 = layer.left;
-    int32_t uy0 = layer.top;
-    int32_t ux1 = layer.right;
-    int32_t uy1 = layer.bottom;
-    if (hasManifestRect) {
-      if (layer.width == 0 || layer.height == 0) {
-        ux0 = mb.x;
-        uy0 = mb.y;
-        ux1 = mb.x + mb.w;
-        uy1 = mb.y + mb.h;
-      } else {
-        ux0 = std::min(mb.x, layer.left);
-        uy0 = std::min(mb.y, layer.top);
-        ux1 = std::max(mb.x + mb.w, layer.right);
-        uy1 = std::max(mb.y + mb.h, layer.bottom);
-      }
-    }
-    const uint32_t outW = static_cast<uint32_t>(std::max<int32_t>(1, ux1 - ux0));
-    const uint32_t outH = static_cast<uint32_t>(std::max<int32_t>(1, uy1 - uy0));
-
-    std::vector<uint8_t> rgba(static_cast<size_t>(outW) * outH * 4, 0);
-    if (layer.width > 0 && layer.height > 0) {
-      const int32_t dstOffX = layer.left - ux0;
-      const int32_t dstOffY = layer.top - uy0;
-      for (uint32_t ly = 0; ly < layer.height; ++ly) {
-        const size_t dstRow = (static_cast<size_t>(dstOffY + static_cast<int32_t>(ly)) * outW +
-                               static_cast<size_t>(dstOffX)) * 4;
-        const size_t srcRow = static_cast<size_t>(ly) * layer.width;
-        for (uint32_t lx = 0; lx < layer.width; ++lx) {
-          const size_t si = srcRow + lx;
-          const size_t di = dstRow + static_cast<size_t>(lx) * 4;
-          rgba[di + 0] = hasR ? planeR[si] : 0;
-          rgba[di + 1] = hasG ? planeG[si] : 0;
-          rgba[di + 2] = hasB ? planeB[si] : 0;
-          rgba[di + 3] = hasA ? planeA[si] : 255;
-        }
-      }
-    }
-
-    const fs::path pngPath = partsDir / fs::u8path(req.partId + ".png");
-    if (!SavePixelBufferToPngWic(
-            rgba.data(), outW, outH, outW * 4, false, false, pngPath)) {
-      if (outError) *outError = "CACHE_PNG_WRITE_FAILED:" + req.partId;
-      return false;
-    }
-
-    const PsdLayerRect resolved{ux0, uy0, static_cast<int32_t>(outW), static_cast<int32_t>(outH)};
-    outResult.partPngPaths[req.partId] = pngPath;
-    outResult.resolvedBounds[req.partId] = resolved;
-    layerBoundsJson[req.partId] = {
-        {"x", resolved.x},
-        {"y", resolved.y},
-        {"w", resolved.w},
-        {"h", resolved.h},
-    };
-    extracted++;
+    reqLayerIdx[i] = it->second;
   }
 
+  fs::create_directories(partsDir, ec);
+  if (ec) {
+    if (outError) *outError = "CACHE_DIR_CREATE_FAILED";
+    return false;
+  }
+
+  // 3. Longest-Processing-Time-First (LPT) parallel layer decode & zero-copy WIC PNG write
+  struct WorkOutput {
+    fs::path pngPath;
+    PsdLayerRect resolvedBounds;
+    PsdLayerRect textureRect;
+    bool cropped = false;
+    bool ok = false;
+  };
+  std::vector<WorkOutput> outputs(requests.size());
+
+  std::vector<size_t> workOrder(requests.size());
+  std::iota(workOrder.begin(), workOrder.end(), 0);
+  std::sort(workOrder.begin(), workOrder.end(), [&](size_t a, size_t b) {
+    const auto& la = layers[reqLayerIdx[a]];
+    const auto& lb = layers[reqLayerIdx[b]];
+    return static_cast<uint64_t>(la.width) * la.height > static_cast<uint64_t>(lb.width) * lb.height;
+  });
+
+  const unsigned int hw = std::thread::hardware_concurrency();
+  const size_t maxThreads = std::clamp<size_t>(hw == 0 ? 4u : hw, 2u, 8u);
+  const size_t workerCount = std::min<size_t>(requests.size(), maxThreads);
+
+  MemoryBudgetGate budgetGate(kMaxParallelUnpackInFlightBytes);
+  std::atomic<size_t> nextWork{0};
+  std::atomic<bool> failed{false};
+  std::mutex errMutex;
+  std::string firstError;
+
+  auto setError = [&](std::string msg) {
+    if (!failed.exchange(true)) {
+      std::lock_guard<std::mutex> lock(errMutex);
+      firstError = std::move(msg);
+    }
+  };
+
+  auto workerFn = [&]() {
+    const HRESULT coHr = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool needUninit = SUCCEEDED(coHr);
+    struct CoGuard {
+      bool active = false;
+      ~CoGuard() {
+        if (active) ::CoUninitialize();
+      }
+    } coGuard{needUninit};
+
+    ComPtr<IWICImagingFactory> wicFactory;
+    if (FAILED(::CoCreateInstance(
+            CLSID_WICImagingFactory,
+            nullptr,
+            CLSCTX_INPROC_SERVER,
+            IID_PPV_ARGS(&wicFactory))) || !wicFactory) {
+      setError("WIC_FACTORY_INIT_FAILED");
+      return;
+    }
+
+    const uint8_t* psdPtr = mappedPsd.data();
+
+    while (!failed.load(std::memory_order_acquire)) {
+      const size_t wSlot = nextWork.fetch_add(1, std::memory_order_relaxed);
+      if (wSlot >= workOrder.size()) break;
+
+      const size_t reqIdx = workOrder[wSlot];
+      const auto& req = requests[reqIdx];
+      const auto& layer = layers[reqLayerIdx[reqIdx]];
+      const std::string lookupName = !req.layerName.empty() ? req.layerName : req.partId;
+
+      // Estimate working RAM: 4 channel planes + 1 BGRA output (~8 bytes/px, min 4 MB)
+      const uint64_t layerPixels = static_cast<uint64_t>(layer.width) * layer.height;
+      const uint64_t estWorkBytes = std::max<uint64_t>(4ull * 1024ull * 1024ull, layerPixels * 8ull);
+      ScopedMemoryBudget budgetScope(budgetGate, estWorkBytes);
+
+      std::vector<uint8_t> planeR, planeG, planeB, planeA;
+      bool hasR = false, hasG = false, hasB = false, hasA = false;
+
+      size_t chOff = layer.channelDataOffset;
+      for (const auto& ch : layer.channels) {
+        if (ch.id == 0 || ch.id == 1 || ch.id == 2 || ch.id == -1) {
+          std::vector<uint8_t> decoded;
+          if (!DecodePsdChannelPlane(
+                  psdPtr + chOff,
+                  static_cast<size_t>(ch.dataLen),
+                  layer.width,
+                  layer.height,
+                  depth,
+                  isPsb,
+                  decoded)) {
+            setError("PSD_DECODE_CHANNEL_FAILED:" + lookupName);
+            return;
+          }
+          if (ch.id == 0) { planeR = std::move(decoded); hasR = true; }
+          else if (ch.id == 1) { planeG = std::move(decoded); hasG = true; }
+          else if (ch.id == 2) { planeB = std::move(decoded); hasB = true; }
+          else if (ch.id == -1) { planeA = std::move(decoded); hasA = true; }
+        }
+        chOff += static_cast<size_t>(ch.dataLen);
+      }
+
+      // Logical union rect with manifestBounds so Photoshop transparent-border trimming
+      // NEVER shifts UVs/head9Axis, while painting outside old bounds expands cleanly.
+      const PsdLayerRect mb = req.manifestBounds;
+      const bool hasManifestRect = (mb.w > 0 && mb.h > 0);
+      int32_t ux0 = layer.left;
+      int32_t uy0 = layer.top;
+      int32_t ux1 = layer.right;
+      int32_t uy1 = layer.bottom;
+      if (hasManifestRect) {
+        if (layer.width == 0 || layer.height == 0) {
+          ux0 = mb.x;
+          uy0 = mb.y;
+          ux1 = mb.x + mb.w;
+          uy1 = mb.y + mb.h;
+        } else {
+          ux0 = std::min(mb.x, layer.left);
+          uy0 = std::min(mb.y, layer.top);
+          ux1 = std::max(mb.x + mb.w, layer.right);
+          uy1 = std::max(mb.y + mb.h, layer.bottom);
+        }
+      }
+      const int32_t outW = std::max<int32_t>(1, ux1 - ux0);
+      const int32_t outH = std::max<int32_t>(1, uy1 - uy0);
+      const PsdLayerRect resolved{ux0, uy0, outW, outH};
+
+      // Optional Tight Alpha Crop (zero visual drift: textureRects is tracked independently of resolvedBounds)
+      PsdLayerRect texRect = resolved;
+      bool didCrop = false;
+      const uint64_t logicalPixels = static_cast<uint64_t>(outW) * static_cast<uint64_t>(outH);
+      if (req.allowAlphaCrop && hasA && logicalPixels >= 128ull * 128ull) {
+        uint32_t minLx = 0, minLy = 0, maxLx = 0, maxLy = 0;
+        if (ComputeTightAlphaBounds(planeA, layer.width, layer.height, minLx, minLy, maxLx, maxLy)) {
+          constexpr int32_t kCropPadPx = 2;
+          const int32_t cx0 = std::max(ux0, layer.left + static_cast<int32_t>(minLx) - kCropPadPx);
+          const int32_t cy0 = std::max(uy0, layer.top + static_cast<int32_t>(minLy) - kCropPadPx);
+          const int32_t cx1 = std::min(ux1, layer.left + static_cast<int32_t>(maxLx) + 1 + kCropPadPx);
+          const int32_t cy1 = std::min(uy1, layer.top + static_cast<int32_t>(maxLy) + 1 + kCropPadPx);
+          const int32_t cw = std::max<int32_t>(1, cx1 - cx0);
+          const int32_t ch = std::max<int32_t>(1, cy1 - cy0);
+          const uint64_t croppedPixels = static_cast<uint64_t>(cw) * static_cast<uint64_t>(ch);
+          // Only crop when it saves at least 20% pixels/VRAM (leaves tightly authored rigs untouched)
+          if (croppedPixels * 100ull <= logicalPixels * 80ull) {
+            texRect = PsdLayerRect{cx0, cy0, cw, ch};
+            didCrop = true;
+          }
+        } else {
+          // Completely empty transparent layer -> tiny 4x4 placeholder inside logical bounds
+          texRect = PsdLayerRect{ux0, uy0, std::min<int32_t>(4, outW), std::min<int32_t>(4, outH)};
+          didCrop = !RectsEqual(texRect, resolved);
+        }
+      }
+
+      // Assemble straight-alpha BGRA directly for zero-copy WIC PNG write!
+      const uint32_t tw = static_cast<uint32_t>(texRect.w);
+      const uint32_t th = static_cast<uint32_t>(texRect.h);
+      std::vector<uint8_t> bgra(static_cast<size_t>(tw) * th * 4, 0);
+      if (layer.width > 0 && layer.height > 0) {
+        const int32_t ix0 = std::max(layer.left, texRect.x);
+        const int32_t iy0 = std::max(layer.top, texRect.y);
+        const int32_t ix1 = std::min(layer.right, texRect.x + texRect.w);
+        const int32_t iy1 = std::min(layer.bottom, texRect.y + texRect.h);
+        if (ix1 > ix0 && iy1 > iy0) {
+          const int32_t copyW = ix1 - ix0;
+          const int32_t srcStartX = ix0 - layer.left;
+          const int32_t dstStartX = ix0 - texRect.x;
+          for (int32_t cy = iy0; cy < iy1; ++cy) {
+            const size_t srcRow = static_cast<size_t>(cy - layer.top) * layer.width + static_cast<size_t>(srcStartX);
+            const size_t dstRow = (static_cast<size_t>(cy - texRect.y) * tw + static_cast<size_t>(dstStartX)) * 4;
+            uint8_t* dst = bgra.data() + dstRow;
+            for (int32_t dx = 0; dx < copyW; ++dx) {
+              const size_t si = srcRow + static_cast<size_t>(dx);
+              const size_t di = static_cast<size_t>(dx) * 4;
+              dst[di + 0] = hasB ? planeB[si] : 0;
+              dst[di + 1] = hasG ? planeG[si] : 0;
+              dst[di + 2] = hasR ? planeR[si] : 0;
+              dst[di + 3] = hasA ? planeA[si] : 255;
+            }
+          }
+        }
+      }
+
+      // Free channel planes BEFORE PNG compression to minimize peak per-worker memory!
+      planeR.clear(); planeR.shrink_to_fit();
+      planeG.clear(); planeG.shrink_to_fit();
+      planeB.clear(); planeB.shrink_to_fit();
+      planeA.clear(); planeA.shrink_to_fit();
+
+      const fs::path pngPath = partsDir / fs::u8path(req.partId + ".png");
+      if (!SavePixelBufferToPngWicWithFactory(
+              wicFactory.Get(), bgra.data(), tw, th, tw * 4, /*isBgra=*/true, /*unpremultiply=*/false, pngPath)) {
+        setError("CACHE_PNG_WRITE_FAILED:" + req.partId);
+        return;
+      }
+
+      outputs[reqIdx] = WorkOutput{pngPath, resolved, texRect, didCrop, true};
+    }
+  };
+
+  if (workerCount <= 1) {
+    workerFn();
+  } else {
+    std::vector<std::thread> threads;
+    threads.reserve(workerCount);
+    for (size_t t = 0; t < workerCount; ++t) {
+      threads.emplace_back(workerFn);
+    }
+    for (auto& th : threads) {
+      if (th.joinable()) th.join();
+    }
+  }
+
+  if (failed.load(std::memory_order_acquire)) {
+    if (outError) *outError = firstError.empty() ? "PSD_UNPACK_FAILED" : firstError;
+    return false;
+  }
+
+  json layerBoundsJson = json::object();
+  json textureRectsJson = json::object();
+  uint32_t extracted = 0;
+  uint32_t croppedCount = 0;
+
+  for (size_t i = 0; i < requests.size(); ++i) {
+    if (!outputs[i].ok) {
+      if (outError) *outError = "PSD_LAYER_INCOMPLETE:" + requests[i].partId;
+      return false;
+    }
+    const auto& id = requests[i].partId;
+    const auto& rb = outputs[i].resolvedBounds;
+    const auto& tr = outputs[i].textureRect;
+    outResult.partPngPaths[id] = outputs[i].pngPath;
+    outResult.resolvedBounds[id] = rb;
+    outResult.textureRects[id] = tr;
+    layerBoundsJson[id] = {{"x", rb.x}, {"y", rb.y}, {"w", rb.w}, {"h", rb.h}};
+    textureRectsJson[id] = {{"x", tr.x}, {"y", tr.y}, {"w", tr.w}, {"h", tr.h}};
+    extracted++;
+    if (outputs[i].cropped) croppedCount++;
+  }
+
+  // Write cache_meta.json atomically at the end so partial unpacks never produce false hits
   const auto psdU8 = psdPath.u8string();
-  json meta = {
+  json metaOut = {
       {"formatVersion", kPsdCacheFormatVersion},
       {"modelId", modelId},
-      {"psdPath", std::string(psdU8.begin(), psdU8.end())},
+      {"sourcePsd", std::string(psdU8.begin(), psdU8.end())},
       {"psdSize", psdSize},
       {"psdMtimeTicks", mtimeTicks},
       {"extractedCount", extracted},
+      {"croppedCount", croppedCount},
       {"layerBounds", layerBoundsJson},
+      {"textureRects", textureRectsJson},
   };
   {
-    std::ofstream mfs(metaPath, std::ios::binary | std::ios::trunc);
-    if (mfs) {
-      const std::string dump = meta.dump(2) + "\n";
-      mfs.write(dump.data(), static_cast<std::streamsize>(dump.size()));
-    }
+    std::ofstream ofs(metaPath, std::ios::binary | std::ios::trunc);
+    const std::string dump = metaOut.dump(2) + "\n";
+    ofs.write(dump.data(), static_cast<std::streamsize>(dump.size()));
   }
 
   outResult.cacheHit = false;
   outResult.extractedCount = extracted;
+  outResult.croppedCount = croppedCount;
   return true;
 }
 

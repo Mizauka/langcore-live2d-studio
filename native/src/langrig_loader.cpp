@@ -746,7 +746,8 @@ bool LangRigEngine::RenderPoseToRgba(
 
   ViewConfig v = viewOverride ? *viewOverride : viewCfg_;
   v.renderPaused = false;
-  RenderInternal(poseParams, v, rtv.Get(), width, height, 0.0f);
+  // Transient offscreen export: do NOT pollute persistent auxTargets_ cache with one-shot 4K targets!
+  RenderInternal(poseParams, v, rtv.Get(), width, height, 0.0f, /*cacheAuxTargets=*/false);
 
   context_->CopyResource(stagingTex.Get(), rtTex.Get());
   D3D11_MAPPED_SUBRESOURCE mapped = {};
@@ -761,6 +762,10 @@ bool LangRigEngine::RenderPoseToRgba(
         static_cast<size_t>(width) * 4);
   }
   context_->Unmap(stagingTex.Get(), 0);
+  stagingTex.Reset();
+  rtv.Reset();
+  rtTex.Reset();
+  FlushAndSyncGpu(false);
   return true;
 }
 

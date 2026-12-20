@@ -1,12 +1,15 @@
 #include "langrig_engine.hpp"
 
 #include <d3dcompiler.h>
+#include <wincodec.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <thread>
 
 #include "psd_reader.hpp"
 
@@ -362,6 +365,7 @@ void LangRigEngine::Shutdown() {
   dsStencilTestEq_.Reset();
   dsStencilWrite_.Reset();
   dsDisabled_.Reset();
+  gpuSyncQuery_.Reset();
   blendNoColor_.Reset();
   blendWire_.Reset();
   blendMultiply_.Reset();
@@ -373,6 +377,10 @@ void LangRigEngine::Shutdown() {
   inputLayout_.Reset();
   ps_.Reset();
   vs_.Reset();
+  if (context_) {
+    context_->ClearState();
+    context_->Flush();
+  }
   modelLoaded_ = false;
   device_ = nullptr;
   context_ = nullptr;
@@ -480,6 +488,60 @@ bool LangRigEngine::InitD3DResources() {
   dsd.BackFace = dsd.FrontFace;
   if (FAILED(device_->CreateDepthStencilState(&dsd, &dsStencilTestEq_))) return false;
 
+  D3D11_QUERY_DESC qd = {};
+  qd.Query = D3D11_QUERY_EVENT;
+  qd.MiscFlags = 0;
+  device_->CreateQuery(&qd, &gpuSyncQuery_);
+
+  return true;
+}
+
+void LangRigEngine::FlushAndSyncGpu(bool waitEvent) {
+  if (!context_) return;
+  if (waitEvent && gpuSyncQuery_) {
+    context_->End(gpuSyncQuery_.Get());
+    context_->Flush();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
+    while (context_->GetData(gpuSyncQuery_.Get(), nullptr, 0, 0) == S_FALSE) {
+      if (std::chrono::steady_clock::now() >= deadline) break;
+      ::Sleep(0);
+    }
+  } else {
+    context_->Flush();
+  }
+}
+
+bool LangRigEngine::CreateAuxRenderTargets(uint32_t width, uint32_t height, AuxRenderTargets& outSlot) {
+  outSlot = {};
+  if (!device_ || width == 0 || height == 0) return false;
+
+  D3D11_TEXTURE2D_DESC dsDesc = {};
+  dsDesc.Width = width;
+  dsDesc.Height = height;
+  dsDesc.MipLevels = 1;
+  dsDesc.ArraySize = 1;
+  dsDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+  dsDesc.SampleDesc.Count = 1;
+  dsDesc.Usage = D3D11_USAGE_DEFAULT;
+  dsDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+  if (FAILED(device_->CreateTexture2D(&dsDesc, nullptr, &outSlot.dsvTex))) return false;
+  if (FAILED(device_->CreateDepthStencilView(outSlot.dsvTex.Get(), nullptr, &outSlot.dsv))) return false;
+
+  D3D11_TEXTURE2D_DESC cDesc = {};
+  cDesc.Width = width;
+  cDesc.Height = height;
+  cDesc.MipLevels = 1;
+  cDesc.ArraySize = 1;
+  cDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  cDesc.SampleDesc.Count = 1;
+  cDesc.Usage = D3D11_USAGE_DEFAULT;
+  cDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+  if (FAILED(device_->CreateTexture2D(&cDesc, nullptr, &outSlot.clipTex))) return false;
+  if (FAILED(device_->CreateRenderTargetView(outSlot.clipTex.Get(), nullptr, &outSlot.clipRtv))) return false;
+  if (FAILED(device_->CreateShaderResourceView(outSlot.clipTex.Get(), nullptr, &outSlot.clipSrv))) return false;
+
+  outSlot.w = width;
+  outSlot.h = height;
   return true;
 }
 
@@ -508,35 +570,8 @@ bool LangRigEngine::EnsureRenderTargets(uint32_t width, uint32_t height) {
   nextAuxEvictSlot_ = (slotIdx + 1) % auxTargets_.size();
 
   auto& slot = auxTargets_[slotIdx];
-  slot = {};
+  if (!CreateAuxRenderTargets(width, height, slot)) return false;
 
-  D3D11_TEXTURE2D_DESC dsDesc = {};
-  dsDesc.Width = width;
-  dsDesc.Height = height;
-  dsDesc.MipLevels = 1;
-  dsDesc.ArraySize = 1;
-  dsDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
-  dsDesc.SampleDesc.Count = 1;
-  dsDesc.Usage = D3D11_USAGE_DEFAULT;
-  dsDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
-  if (FAILED(device_->CreateTexture2D(&dsDesc, nullptr, &slot.dsvTex))) return false;
-  if (FAILED(device_->CreateDepthStencilView(slot.dsvTex.Get(), nullptr, &slot.dsv))) return false;
-
-  D3D11_TEXTURE2D_DESC cDesc = {};
-  cDesc.Width = width;
-  cDesc.Height = height;
-  cDesc.MipLevels = 1;
-  cDesc.ArraySize = 1;
-  cDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-  cDesc.SampleDesc.Count = 1;
-  cDesc.Usage = D3D11_USAGE_DEFAULT;
-  cDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-  if (FAILED(device_->CreateTexture2D(&cDesc, nullptr, &slot.clipTex))) return false;
-  if (FAILED(device_->CreateRenderTargetView(slot.clipTex.Get(), nullptr, &slot.clipRtv))) return false;
-  if (FAILED(device_->CreateShaderResourceView(slot.clipTex.Get(), nullptr, &slot.clipSrv))) return false;
-
-  slot.w = width;
-  slot.h = height;
   activeAuxSlot_ = slotIdx;
   dsv_ = slot.dsv.Get();
   clipRtv_ = slot.clipRtv.Get();
@@ -545,6 +580,7 @@ bool LangRigEngine::EnsureRenderTargets(uint32_t width, uint32_t height) {
 }
 
 void LangRigEngine::ReleaseParts() {
+  const bool hadParts = !parts_.empty();
   parts_.clear();
   partIndexById_.clear();
   allBangsIndices_.clear();
@@ -568,6 +604,18 @@ void LangRigEngine::ReleaseParts() {
   lidEdgesR_ = {};
   mouthEdges_ = {};
   hasNoseRest_ = false;
+  vramEstimateBytes_ = 0;
+  croppedPartCount_ = 0;
+  savedVramCropBytes_ = 0;
+  if (context_) {
+    // Unbind pipeline SRVs/buffers and retire in-flight GPU work so WDDM reclaims old model VRAM
+    // BEFORE allocating new textures (eliminates 2x VRAM spikes during model switch/reload).
+    context_->ClearState();
+    vsCbValid_ = false;
+    if (hadParts) {
+      FlushAndSyncGpu(true);
+    }
+  }
 }
 
 bool LangRigEngine::LoadModelFromFile(const std::filesystem::path& l2rigPath, std::string* outError) {
@@ -610,6 +658,16 @@ bool LangRigEngine::LoadModelInternal(
     return a.zIndex < b.zIndex;
   });
 
+  auto computeNeedAlpha = [&](const PartMeta& pm, const ClassifiedPart& classified) -> bool {
+    const int faceMesh = (classified.role == PartRole::FACE_BASE && nextManifest.faceTurn.has_value()) ? 28 : 0;
+    const bool lineMesh = nextManifest.render.mouthLine &&
+                          (classified.role == PartRole::MOUTH_CAVITY || classified.role == PartRole::MOUTH_POUT);
+    return (faceMesh > 0) ||
+           (nextManifest.render.lashBend && classified.role == PartRole::EYE_SCLERA) ||
+           (nextManifest.render.mouthBend && (pm.id == "mouth_cavity" || pm.id == "mouth_closed")) ||
+           (lineMesh && (pm.id == "mouth_cavity" || classified.role == PartRole::MOUTH_POUT));
+  };
+
   // If the rig uses the standard editable sourcePsd format, unpack/verify layers into the App Parts Cache
   qitide::PsdCacheResult psdCache;
   bool usePsdCache = false;
@@ -619,6 +677,7 @@ bool LangRigEngine::LoadModelInternal(
     std::vector<qitide::PsdPartRequest> reqs;
     reqs.reserve(sorted.size());
     for (const auto& pm : sorted) {
+      const auto classified = ClassifyPartRole(pm);
       qitide::PsdPartRequest r;
       r.partId = pm.id;
       r.layerName = pm.layer.empty() ? pm.id : pm.layer;
@@ -628,6 +687,8 @@ bool LangRigEngine::LoadModelInternal(
           static_cast<int32_t>(std::lround(pm.bounds.w)),
           static_cast<int32_t>(std::lround(pm.bounds.h)),
       };
+      // Disable alpha-crop on parts whose AlphaMap is sampled over full meta.bounds (face/sclera/mouth)
+      r.allowAlphaCrop = !computeNeedAlpha(pm, classified);
       reqs.push_back(std::move(r));
     }
     if (!qitide::EnsurePsdPartsCached(
@@ -696,199 +757,349 @@ bool LangRigEngine::LoadModelInternal(
     }
   };
 
-  parts_.reserve(sorted.size());
+  // Precompute texture paths, crop rects, alpha-map flags, and estimated decoded sizes
+  struct PartLoadPlan {
+    ClassifiedPart classified;
+    std::filesystem::path texPath;
+    PartRect texRect;
+    bool needAlpha = false;
+    bool isCropped = false;
+    uint64_t estRgbaBytes = 0;
+  };
+  std::vector<PartLoadPlan> plans(sorted.size());
+  const uint32_t maxTexEdge = viewCfg_.maxTextureSize;
   for (size_t idx = 0; idx < sorted.size(); ++idx) {
     const auto& meta = sorted[idx];
-    const auto classified = ClassifyPartRole(meta);
-
-    LoadedPart lp;
-    lp.meta = meta;
-    lp.baseOrderIndex = idx;
-    lp.role = classified.role;
-    lp.sideSign = classified.sideSign;
-    lp.isExactId = classified.isExactId;
-    lp.isBowHead = StartsWithStr(meta.id, "bow_head_");
-    lp.isNeckSubPart = meta.id.find("neck") != std::string::npos;
-    lp.isChestDarkHair = (classified.role == PartRole::HAIR_SIDE && meta.id.find("_dark_") != std::string::npos);
-    lp.isIrisGlow = meta.id.find("iris_glow") != std::string::npos;
-    lp.isTailGlow = classified.role == PartRole::TAIL && meta.id.find("glow") != std::string::npos;
-    lp.isGlowOverlay = meta.glowOverlay;
-    lp.glowPhase = meta.glowPhase;
-    lp.isSkirtPanel = StartsWithStr(meta.id, "skirt_panel_");
-    lp.isSkirtRibbon = StartsWithStr(meta.id, "skirt_ribbon_");
-    lp.isBackLayer = EndsWithStr(meta.id, "_back");
-    lp.hashPhase = classified.isExactId ? 0.0f : HashIdToPhase(meta.id);
-    lp.rootX = meta.pivotX;
-    lp.rootY = meta.pivotY;
-    lp.bustMode = classifyBust(classified.role, meta);
-    lp.bustAnchorX = meta.bounds.x + meta.bounds.w * 0.5f;
-    lp.bustAnchorY = meta.bounds.y + meta.bounds.h * 0.75f;
-    lp.liveOpacity = meta.opacity;
-
-    const int faceMesh = (classified.role == PartRole::FACE_BASE && manifest_.faceTurn.has_value()) ? 28 : 0;
+    auto& pl = plans[idx];
+    pl.classified = ClassifyPartRole(meta);
+    const int faceMesh = (pl.classified.role == PartRole::FACE_BASE && manifest_.faceTurn.has_value()) ? 28 : 0;
     const bool lineMesh = manifest_.render.mouthLine &&
-                          (classified.role == PartRole::MOUTH_CAVITY || classified.role == PartRole::MOUTH_POUT);
-    const bool bendMouthPart =
-        manifest_.render.mouthBend && manifest_.kinematics.mouth.continuousBend &&
-        (classified.role == PartRole::MOUTH_CLOSED ||
-         classified.role == PartRole::MOUTH_CAVITY ||
-         classified.role == PartRole::MOUTH_TONGUE);
-    const bool needAlpha =
+                          (pl.classified.role == PartRole::MOUTH_CAVITY || pl.classified.role == PartRole::MOUTH_POUT);
+    pl.needAlpha =
         (faceMesh > 0) ||
-        (manifest_.render.lashBend && classified.role == PartRole::EYE_SCLERA) ||
+        (manifest_.render.lashBend && pl.classified.role == PartRole::EYE_SCLERA) ||
         (manifest_.render.mouthBend && (meta.id == "mouth_cavity" || meta.id == "mouth_closed")) ||
-        (lineMesh && (meta.id == "mouth_cavity" || classified.role == PartRole::MOUTH_POUT));
-
-    const auto texPath = usePsdCache
-                             ? psdCache.partPngPaths[meta.id]
-                             : (baseDir / std::filesystem::u8path(meta.src));
-    std::vector<uint8_t> alphaBuf;
-    if (!qitide::LoadPremultipliedTextureD3D11(
-            device_, context_, texPath, lp.texture, needAlpha ? &alphaBuf : nullptr)) {
-      if (outError) *outError = "TEXTURE_LOAD_FAILED:" + (meta.src.empty() ? meta.id : meta.src);
-      ReleaseParts();
-      return false;
-    }
-    if (needAlpha && !alphaBuf.empty()) {
-      lp.alpha.w = static_cast<int>(lp.texture.width);
-      lp.alpha.h = static_cast<int>(lp.texture.height);
-      lp.alpha.data = std::move(alphaBuf);
-    }
-
-    const int bendCols = bendMouthPart ? std::min(32, std::max(16, static_cast<int>(std::round(meta.bounds.w)))) : 0;
-    const int bendRows =
-        (bendMouthPart && classified.role == PartRole::MOUTH_CAVITY)
-            ? std::min(18, std::max(12, static_cast<int>(std::round(meta.bounds.h * 0.75f))))
-            : 0;
-    const int baseCols = std::max({2, meta.meshCols, faceMesh, lineMesh ? static_cast<int>(std::round(meta.bounds.w)) : 0, bendCols});
-    const int baseRows = std::max({2, meta.meshRows, faceMesh, lineMesh ? static_cast<int>(std::round(meta.bounds.h)) : 0, bendRows});
-
-    std::vector<float> uBreaks;
-    std::vector<float> vBreaks;
-    if (lp.bustMode == BustMode::SOFT && manifest_.bust.has_value()) {
-      const auto& bc = *manifest_.bust;
-      const float fine = std::max(4.0f, std::min(bc.radiusX, bc.radiusY) / 5.0f);
-      auto ub = BuildAxisBreaks(meta.bounds.x, meta.bounds.w, baseCols,
-                                std::min(bc.leftX, bc.rightX) - bc.radiusX,
-                                std::max(bc.leftX, bc.rightX) + bc.radiusX, fine);
-      auto vb = BuildAxisBreaks(meta.bounds.y, meta.bounds.h, baseRows,
-                                std::min(bc.leftY, bc.rightY) - bc.radiusY,
-                                std::max(bc.leftY, bc.rightY) + bc.radiusY, fine);
-      const size_t extra = meta.grip.has_value() ? 2 : 0;
-      if ((ub.size() + extra) * (vb.size() + extra) <= 65535) {
-        uBreaks = std::move(ub);
-        vBreaks = std::move(vb);
+        (lineMesh && (meta.id == "mouth_cavity" || pl.classified.role == PartRole::MOUTH_POUT));
+    pl.texPath = usePsdCache
+                     ? psdCache.partPngPaths[meta.id]
+                     : (baseDir / std::filesystem::u8path(meta.src));
+    pl.texRect = meta.bounds;
+    if (usePsdCache) {
+      auto tit = psdCache.textureRects.find(meta.id);
+      if (tit != psdCache.textureRects.end() && tit->second.w > 0 && tit->second.h > 0) {
+        pl.texRect.x = static_cast<float>(tit->second.x);
+        pl.texRect.y = static_cast<float>(tit->second.y);
+        pl.texRect.w = static_cast<float>(tit->second.w);
+        pl.texRect.h = static_cast<float>(tit->second.h);
+        pl.isCropped = (pl.texRect.w * pl.texRect.h < meta.bounds.w * meta.bounds.h - 1.0f);
       }
     }
-    if (manifest_.render.collarTop.has_value() && classified.role == PartRole::BODY_INNER) {
-      const float cy = *manifest_.render.collarTop * manifest_.canvasHeight;
-      if (vBreaks.empty()) {
-        vBreaks.resize(static_cast<size_t>(baseRows + 1));
-        for (int i = 0; i <= baseRows; ++i) vBreaks[static_cast<size_t>(i)] = static_cast<float>(i) / static_cast<float>(baseRows);
+    uint64_t ew = static_cast<uint64_t>(std::max(1.0f, pl.texRect.w));
+    uint64_t eh = static_cast<uint64_t>(std::max(1.0f, pl.texRect.h));
+    if (maxTexEdge > 0 && (ew > maxTexEdge || eh > maxTexEdge)) {
+      const double sc = std::min(static_cast<double>(maxTexEdge) / static_cast<double>(ew),
+                                 static_cast<double>(maxTexEdge) / static_cast<double>(eh));
+      ew = std::max<uint64_t>(1, static_cast<uint64_t>(std::lround(ew * sc)));
+      eh = std::max<uint64_t>(1, static_cast<uint64_t>(std::lround(eh * sc)));
+    }
+    pl.estRgbaBytes = ew * eh * 4ull;
+  }
+
+  // Pipelined bounded-RAM parallel WIC decode + periodic D3D11 Flush loop:
+  // Keeps CPU decode RAM and unflushed D3D11 UpdateSubresource staging strictly <= ~256 MB per chunk
+  // (allowing 4x 4096x4096 textures to decode concurrently while preventing multi-GB staging spikes).
+  constexpr uint64_t kMaxUploadBatchBytes = 256ull * 1024ull * 1024ull;
+  constexpr size_t kMaxUploadBatchParts = 16;
+  const unsigned int hwThreads = std::thread::hardware_concurrency();
+  const size_t maxDecodeWorkers = std::clamp<size_t>(hwThreads == 0 ? 4u : hwThreads, 2u, 8u);
+
+  ComPtr<IWICImagingFactory> mainThreadWicFactory;
+  ::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&mainThreadWicFactory));
+
+  parts_.reserve(sorted.size());
+  size_t batchStart = 0;
+  while (batchStart < sorted.size()) {
+    size_t batchEnd = batchStart;
+    uint64_t batchBytes = 0;
+    while (batchEnd < sorted.size() && (batchEnd - batchStart) < kMaxUploadBatchParts) {
+      const uint64_t nextBytes = plans[batchEnd].estRgbaBytes;
+      if (batchEnd > batchStart && batchBytes + nextBytes > kMaxUploadBatchBytes) {
+        break;
       }
-      vBreaks = RefineAxisBreaks(vBreaks, meta.bounds.y, meta.bounds.h, cy - 48.0f, cy + 8.0f, 3.0f);
+      batchBytes += nextBytes;
+      batchEnd++;
     }
-    if (manifest_.render.mouthBend && meta.id == "mouth_cavity" && lp.alpha.valid() && meta.bounds.h > 0.0f) {
-      const auto edges = ComputeMouthEdgesFromAlpha(lp.alpha, meta.bounds, nullptr, nullptr);
-      if (edges.valid) {
-        const float seamV = (edges.seamY - meta.bounds.y) / meta.bounds.h;
-        vBreaks = InsertAxisBreak(vBreaks.empty() ? nullptr : &vBreaks, baseRows, seamV);
+
+    const size_t batchCount = batchEnd - batchStart;
+    std::vector<qitide::DecodedPremulImage> decodedBatch(batchCount);
+    std::vector<uint8_t> decodedOk(batchCount, 0);
+
+    if (batchCount == 1) {
+      const auto& pl = plans[batchStart];
+      decodedOk[0] = qitide::DecodePremultipliedImageWic(
+                         mainThreadWicFactory.Get(), pl.texPath, maxTexEdge, pl.needAlpha, decodedBatch[0])
+                         ? 1
+                         : 0;
+    } else {
+      const size_t workers = std::min(batchCount, maxDecodeWorkers);
+      std::atomic<size_t> nextLocal{0};
+      auto decodeWorker = [&]() {
+        const HRESULT coHr = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        const bool needUninit = SUCCEEDED(coHr);
+        struct CoGuard {
+          bool active = false;
+          ~CoGuard() {
+            if (active) ::CoUninitialize();
+          }
+        } coGuard{needUninit};
+
+        ComPtr<IWICImagingFactory> wicFactory;
+        ::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wicFactory));
+
+        while (true) {
+          const size_t li = nextLocal.fetch_add(1, std::memory_order_relaxed);
+          if (li >= batchCount) break;
+          const auto& pl = plans[batchStart + li];
+          decodedOk[li] = qitide::DecodePremultipliedImageWic(
+                              wicFactory.Get(), pl.texPath, maxTexEdge, pl.needAlpha, decodedBatch[li])
+                              ? 1
+                              : 0;
+        }
+      };
+
+      std::vector<std::thread> threads;
+      threads.reserve(workers);
+      for (size_t w = 0; w < workers; ++w) {
+        threads.emplace_back(decodeWorker);
+      }
+      for (auto& th : threads) {
+        if (th.joinable()) th.join();
       }
     }
-    if (meta.grip.has_value()) {
-      uBreaks = GripAxisBreaks(uBreaks.empty() ? nullptr : &uBreaks, baseCols,
-                               meta.bounds.x, meta.bounds.w, meta.pivotX, meta.grip->atX);
-      vBreaks = GripAxisBreaks(vBreaks.empty() ? nullptr : &vBreaks, baseRows,
-                               meta.bounds.y, meta.bounds.h, meta.pivotY, meta.grip->atY);
-    }
 
-    lp.cols = uBreaks.empty() ? baseCols : static_cast<int>(uBreaks.size()) - 1;
-    lp.rows = vBreaks.empty() ? baseRows : static_cast<int>(vBreaks.size()) - 1;
-    lp.uBreaks = std::move(uBreaks);
-    lp.vBreaks = std::move(vBreaks);
+    for (size_t li = 0; li < batchCount; ++li) {
+      const size_t idx = batchStart + li;
+      const auto& meta = sorted[idx];
+      const auto& pl = plans[idx];
+      const auto& classified = pl.classified;
+      auto& img = decodedBatch[li];
 
-    const size_t vertCount = static_cast<size_t>(lp.cols + 1) * static_cast<size_t>(lp.rows + 1);
-    lp.basePositions.resize(vertCount * 2);
-    lp.deformedPositions.resize(vertCount * 2);
-    lp.uvs.resize(vertCount * 2);
-    std::vector<MeshVertex> initVerts(vertCount);
-
-    size_t vi = 0;
-    size_t vIdx = 0;
-    for (int r = 0; r <= lp.rows; ++r) {
-      const float v = lp.vBreaks.empty() ? static_cast<float>(r) / static_cast<float>(lp.rows)
-                                         : lp.vBreaks[static_cast<size_t>(r)];
-      const float py = meta.bounds.y + v * meta.bounds.h;
-      for (int c = 0; c <= lp.cols; ++c) {
-        const float u = lp.uBreaks.empty() ? static_cast<float>(c) / static_cast<float>(lp.cols)
-                                           : lp.uBreaks[static_cast<size_t>(c)];
-        const float px = meta.bounds.x + u * meta.bounds.w;
-        lp.basePositions[vi] = px;
-        lp.basePositions[vi + 1] = py;
-        lp.deformedPositions[vi] = px;
-        lp.deformedPositions[vi + 1] = py;
-        lp.uvs[vi] = u;
-        lp.uvs[vi + 1] = v;
-        initVerts[vIdx++] = {px, py, u, v};
-        vi += 2;
+      if (!decodedOk[li]) {
+        if (outError) *outError = "TEXTURE_LOAD_FAILED:" + (meta.src.empty() ? meta.id : meta.src);
+        ReleaseParts();
+        return false;
       }
-    }
 
-    std::vector<uint32_t> indices(static_cast<size_t>(lp.rows * lp.cols * 6));
-    std::vector<uint32_t> wireIndices(static_cast<size_t>(lp.rows * lp.cols * 10));
-    size_t ii = 0, wi = 0;
-    for (int r = 0; r < lp.rows; ++r) {
-      for (int c = 0; c < lp.cols; ++c) {
-        const uint32_t tl = static_cast<uint32_t>(r * (lp.cols + 1) + c);
-        const uint32_t tr = tl + 1;
-        const uint32_t bl = tl + static_cast<uint32_t>(lp.cols + 1);
-        const uint32_t br = bl + 1;
-        indices[ii++] = tl;
-        indices[ii++] = bl;
-        indices[ii++] = tr;
-        indices[ii++] = tr;
-        indices[ii++] = bl;
-        indices[ii++] = br;
-        wireIndices[wi++] = tl; wireIndices[wi++] = tr;
-        wireIndices[wi++] = tr; wireIndices[wi++] = br;
-        wireIndices[wi++] = br; wireIndices[wi++] = bl;
-        wireIndices[wi++] = bl; wireIndices[wi++] = tl;
-        wireIndices[wi++] = tr; wireIndices[wi++] = bl;
+      LoadedPart lp;
+      lp.meta = meta;
+      lp.baseOrderIndex = idx;
+      lp.role = classified.role;
+      lp.sideSign = classified.sideSign;
+      lp.isExactId = classified.isExactId;
+      lp.isBowHead = StartsWithStr(meta.id, "bow_head_");
+      lp.isNeckSubPart = meta.id.find("neck") != std::string::npos;
+      lp.isChestDarkHair = (classified.role == PartRole::HAIR_SIDE && meta.id.find("_dark_") != std::string::npos);
+      lp.isIrisGlow = meta.id.find("iris_glow") != std::string::npos;
+      lp.isTailGlow = classified.role == PartRole::TAIL && meta.id.find("glow") != std::string::npos;
+      lp.isGlowOverlay = meta.glowOverlay;
+      lp.glowPhase = meta.glowPhase;
+      lp.isSkirtPanel = StartsWithStr(meta.id, "skirt_panel_");
+      lp.isSkirtRibbon = StartsWithStr(meta.id, "skirt_ribbon_");
+      lp.isBackLayer = EndsWithStr(meta.id, "_back");
+      lp.hashPhase = classified.isExactId ? 0.0f : HashIdToPhase(meta.id);
+      lp.rootX = meta.pivotX;
+      lp.rootY = meta.pivotY;
+      lp.bustMode = classifyBust(classified.role, meta);
+      lp.bustAnchorX = meta.bounds.x + meta.bounds.w * 0.5f;
+      lp.bustAnchorY = meta.bounds.y + meta.bounds.h * 0.75f;
+      lp.liveOpacity = meta.opacity;
+
+      if (!qitide::UploadPremultipliedTextureD3D11(device_, context_, img, lp.texture)) {
+        if (outError) *outError = "TEXTURE_UPLOAD_FAILED:" + (meta.src.empty() ? meta.id : meta.src);
+        ReleaseParts();
+        return false;
       }
-    }
-    lp.indexCount = static_cast<UINT>(indices.size());
-    lp.wireIndexCount = static_cast<UINT>(wireIndices.size());
 
-    D3D11_BUFFER_DESC vbd = {};
-    vbd.ByteWidth = static_cast<UINT>(initVerts.size() * sizeof(MeshVertex));
-    vbd.Usage = D3D11_USAGE_DYNAMIC;
-    vbd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-    vbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-    D3D11_SUBRESOURCE_DATA initV = {initVerts.data(), 0, 0};
-    if (FAILED(device_->CreateBuffer(&vbd, &initV, &lp.vertexBuffer))) {
-      ReleaseParts();
-      return false;
+      // Immediately free decoded CPU RGBA payload right after D3D11 submission
+      img.pixels.clear();
+      img.pixels.shrink_to_fit();
+
+      const uint64_t actualTexVram =
+          (static_cast<uint64_t>(lp.texture.width) * lp.texture.height * 4ull * 4ull) / 3ull;
+      vramEstimateBytes_ += actualTexVram;
+      if (pl.isCropped) {
+        croppedPartCount_++;
+        const uint64_t uncroppedVram =
+            (static_cast<uint64_t>(std::max(1.0f, meta.bounds.w)) *
+             static_cast<uint64_t>(std::max(1.0f, meta.bounds.h)) * 4ull * 4ull) / 3ull;
+        if (uncroppedVram > actualTexVram) {
+          savedVramCropBytes_ += (uncroppedVram - actualTexVram);
+        }
+      }
+
+      if (pl.needAlpha && !img.alphaMap.empty()) {
+        lp.alpha.w = static_cast<int>(lp.texture.width);
+        lp.alpha.h = static_cast<int>(lp.texture.height);
+        lp.alpha.data = std::move(img.alphaMap);
+      }
+
+      const int faceMesh = (classified.role == PartRole::FACE_BASE && manifest_.faceTurn.has_value()) ? 28 : 0;
+      const bool lineMesh = manifest_.render.mouthLine &&
+                            (classified.role == PartRole::MOUTH_CAVITY || classified.role == PartRole::MOUTH_POUT);
+      const bool bendMouthPart =
+          manifest_.render.mouthBend && manifest_.kinematics.mouth.continuousBend &&
+          (classified.role == PartRole::MOUTH_CLOSED ||
+           classified.role == PartRole::MOUTH_CAVITY ||
+           classified.role == PartRole::MOUTH_TONGUE);
+
+      const PartRect& texRect = pl.texRect;
+      const int bendCols = bendMouthPart ? std::min(32, std::max(16, static_cast<int>(std::round(texRect.w)))) : 0;
+      const int bendRows =
+          (bendMouthPart && classified.role == PartRole::MOUTH_CAVITY)
+              ? std::min(18, std::max(12, static_cast<int>(std::round(texRect.h * 0.75f))))
+              : 0;
+      const int baseCols = std::max({2, meta.meshCols, faceMesh, lineMesh ? static_cast<int>(std::round(texRect.w)) : 0, bendCols});
+      const int baseRows = std::max({2, meta.meshRows, faceMesh, lineMesh ? static_cast<int>(std::round(texRect.h)) : 0, bendRows});
+
+      std::vector<float> uBreaks;
+      std::vector<float> vBreaks;
+      if (lp.bustMode == BustMode::SOFT && manifest_.bust.has_value()) {
+        const auto& bc = *manifest_.bust;
+        const float fine = std::max(4.0f, std::min(bc.radiusX, bc.radiusY) / 5.0f);
+        auto ub = BuildAxisBreaks(texRect.x, texRect.w, baseCols,
+                                  std::min(bc.leftX, bc.rightX) - bc.radiusX,
+                                  std::max(bc.leftX, bc.rightX) + bc.radiusX, fine);
+        auto vb = BuildAxisBreaks(texRect.y, texRect.h, baseRows,
+                                  std::min(bc.leftY, bc.rightY) - bc.radiusY,
+                                  std::max(bc.leftY, bc.rightY) + bc.radiusY, fine);
+        const size_t extra = meta.grip.has_value() ? 2 : 0;
+        if ((ub.size() + extra) * (vb.size() + extra) <= 65535) {
+          uBreaks = std::move(ub);
+          vBreaks = std::move(vb);
+        }
+      }
+      if (manifest_.render.collarTop.has_value() && classified.role == PartRole::BODY_INNER) {
+        const float cy = *manifest_.render.collarTop * manifest_.canvasHeight;
+        if (vBreaks.empty()) {
+          vBreaks.resize(static_cast<size_t>(baseRows + 1));
+          for (int i = 0; i <= baseRows; ++i) vBreaks[static_cast<size_t>(i)] = static_cast<float>(i) / static_cast<float>(baseRows);
+        }
+        vBreaks = RefineAxisBreaks(vBreaks, texRect.y, texRect.h, cy - 48.0f, cy + 8.0f, 3.0f);
+      }
+      if (manifest_.render.mouthBend && meta.id == "mouth_cavity" && lp.alpha.valid() && meta.bounds.h > 0.0f) {
+        const auto edges = ComputeMouthEdgesFromAlpha(lp.alpha, meta.bounds, nullptr, nullptr);
+        if (edges.valid) {
+          const float seamV = (edges.seamY - texRect.y) / std::max(1e-5f, texRect.h);
+          vBreaks = InsertAxisBreak(vBreaks.empty() ? nullptr : &vBreaks, baseRows, seamV);
+        }
+      }
+      if (meta.grip.has_value()) {
+        uBreaks = GripAxisBreaks(uBreaks.empty() ? nullptr : &uBreaks, baseCols,
+                                 texRect.x, texRect.w, meta.pivotX, meta.grip->atX);
+        vBreaks = GripAxisBreaks(vBreaks.empty() ? nullptr : &vBreaks, baseRows,
+                                 texRect.y, texRect.h, meta.pivotY, meta.grip->atY);
+      }
+
+      lp.cols = uBreaks.empty() ? baseCols : static_cast<int>(uBreaks.size()) - 1;
+      lp.rows = vBreaks.empty() ? baseRows : static_cast<int>(vBreaks.size()) - 1;
+      lp.uBreaks = std::move(uBreaks);
+      lp.vBreaks = std::move(vBreaks);
+
+      const size_t vertCount = static_cast<size_t>(lp.cols + 1) * static_cast<size_t>(lp.rows + 1);
+      lp.basePositions.resize(vertCount * 2);
+      lp.deformedPositions.resize(vertCount * 2);
+      lp.uvs.resize(vertCount * 2);
+      lp.texUvs.resize(vertCount * 2);
+      std::vector<MeshVertex> initVerts(vertCount);
+
+      const float invMetaW = meta.bounds.w > 1e-5f ? (1.0f / meta.bounds.w) : 0.0f;
+      const float invMetaH = meta.bounds.h > 1e-5f ? (1.0f / meta.bounds.h) : 0.0f;
+
+      size_t vi = 0;
+      size_t vIdx = 0;
+      for (int r = 0; r <= lp.rows; ++r) {
+        const float tv = lp.vBreaks.empty() ? static_cast<float>(r) / static_cast<float>(lp.rows)
+                                            : lp.vBreaks[static_cast<size_t>(r)];
+        const float py = texRect.y + tv * texRect.h;
+        const float deformV = pl.isCropped ? Clamp01((py - meta.bounds.y) * invMetaH) : tv;
+        for (int c = 0; c <= lp.cols; ++c) {
+          const float tu = lp.uBreaks.empty() ? static_cast<float>(c) / static_cast<float>(lp.cols)
+                                              : lp.uBreaks[static_cast<size_t>(c)];
+          const float px = texRect.x + tu * texRect.w;
+          const float deformU = pl.isCropped ? Clamp01((px - meta.bounds.x) * invMetaW) : tu;
+          lp.basePositions[vi] = px;
+          lp.basePositions[vi + 1] = py;
+          lp.deformedPositions[vi] = px;
+          lp.deformedPositions[vi + 1] = py;
+          lp.uvs[vi] = deformU;
+          lp.uvs[vi + 1] = deformV;
+          lp.texUvs[vi] = tu;
+          lp.texUvs[vi + 1] = tv;
+          initVerts[vIdx++] = {px, py, tu, tv};
+          vi += 2;
+        }
+      }
+
+      std::vector<uint32_t> indices(static_cast<size_t>(lp.rows * lp.cols * 6));
+      std::vector<uint32_t> wireIndices(static_cast<size_t>(lp.rows * lp.cols * 10));
+      size_t ii = 0, wi = 0;
+      for (int r = 0; r < lp.rows; ++r) {
+        for (int c = 0; c < lp.cols; ++c) {
+          const uint32_t tl = static_cast<uint32_t>(r * (lp.cols + 1) + c);
+          const uint32_t tr = tl + 1;
+          const uint32_t bl = tl + static_cast<uint32_t>(lp.cols + 1);
+          const uint32_t br = bl + 1;
+          indices[ii++] = tl;
+          indices[ii++] = bl;
+          indices[ii++] = tr;
+          indices[ii++] = tr;
+          indices[ii++] = bl;
+          indices[ii++] = br;
+          wireIndices[wi++] = tl; wireIndices[wi++] = tr;
+          wireIndices[wi++] = tr; wireIndices[wi++] = br;
+          wireIndices[wi++] = br; wireIndices[wi++] = bl;
+          wireIndices[wi++] = bl; wireIndices[wi++] = tl;
+          wireIndices[wi++] = tr; wireIndices[wi++] = bl;
+        }
+      }
+      lp.indexCount = static_cast<UINT>(indices.size());
+      lp.wireIndexCount = static_cast<UINT>(wireIndices.size());
+
+      D3D11_BUFFER_DESC vbd = {};
+      vbd.ByteWidth = static_cast<UINT>(initVerts.size() * sizeof(MeshVertex));
+      vbd.Usage = D3D11_USAGE_DYNAMIC;
+      vbd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+      vbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+      D3D11_SUBRESOURCE_DATA initV = {initVerts.data(), 0, 0};
+      if (FAILED(device_->CreateBuffer(&vbd, &initV, &lp.vertexBuffer))) {
+        ReleaseParts();
+        return false;
+      }
+
+      D3D11_BUFFER_DESC ibd = {};
+      ibd.ByteWidth = static_cast<UINT>(indices.size() * sizeof(uint32_t));
+      ibd.Usage = D3D11_USAGE_IMMUTABLE;
+      ibd.BindFlags = D3D11_BIND_INDEX_BUFFER;
+      D3D11_SUBRESOURCE_DATA initI = {indices.data(), 0, 0};
+      if (FAILED(device_->CreateBuffer(&ibd, &initI, &lp.indexBuffer))) {
+        ReleaseParts();
+        return false;
+      }
+
+      ibd.ByteWidth = static_cast<UINT>(wireIndices.size() * sizeof(uint32_t));
+      initI.pSysMem = wireIndices.data();
+      if (FAILED(device_->CreateBuffer(&ibd, &initI, &lp.wireIndexBuffer))) {
+        ReleaseParts();
+        return false;
+      }
+
+      partIndexById_[meta.id] = parts_.size();
+      parts_.push_back(std::move(lp));
     }
 
-    D3D11_BUFFER_DESC ibd = {};
-    ibd.ByteWidth = static_cast<UINT>(indices.size() * sizeof(uint32_t));
-    ibd.Usage = D3D11_USAGE_IMMUTABLE;
-    ibd.BindFlags = D3D11_BIND_INDEX_BUFFER;
-    D3D11_SUBRESOURCE_DATA initI = {indices.data(), 0, 0};
-    if (FAILED(device_->CreateBuffer(&ibd, &initI, &lp.indexBuffer))) {
-      ReleaseParts();
-      return false;
-    }
-
-    ibd.ByteWidth = static_cast<UINT>(wireIndices.size() * sizeof(uint32_t));
-    initI.pSysMem = wireIndices.data();
-    if (FAILED(device_->CreateBuffer(&ibd, &initI, &lp.wireIndexBuffer))) {
-      ReleaseParts();
-      return false;
-    }
-
-    partIndexById_[meta.id] = parts_.size();
-    parts_.push_back(std::move(lp));
+    // Drain D3D11 upload staging queue per chunk (<= 64 MB) so PrivateMemory/WS never balloon!
+    FlushAndSyncGpu(true);
+    batchStart = batchEnd;
   }
 
   physicsCfg_ = manifest_.physics.defaults;
@@ -1361,7 +1572,14 @@ void LangRigEngine::ResetPhysics() {
 }
 
 void LangRigEngine::SetViewConfig(const ViewConfig& viewCfg) {
+  const uint32_t prevMaxTex = viewCfg_.maxTextureSize;
   viewCfg_ = viewCfg;
+  if (viewCfg_.maxTextureSize > 0) {
+    viewCfg_.maxTextureSize = std::clamp<uint32_t>(viewCfg_.maxTextureSize, 256u, 16384u);
+  }
+  if (viewCfg_.maxTextureSize != prevMaxTex && modelLoaded_ && !currentModelPath_.empty()) {
+    ReloadCurrentModel(nullptr);
+  }
 }
 
 nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
@@ -1373,6 +1591,8 @@ nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
   const std::string psdStr(psdU8.begin(), psdU8.end());
   const auto cacheU8 = currentPartsCacheDir_.u8string();
   const std::string cacheStr(cacheU8.begin(), cacheU8.end());
+  const double vramEstMB = std::round((static_cast<double>(vramEstimateBytes_) / (1024.0 * 1024.0)) * 10.0) / 10.0;
+  const double savedCropMB = std::round((static_cast<double>(savedVramCropBytes_) / (1024.0 * 1024.0)) * 10.0) / 10.0;
   return {
       {"renderer", "LangRig Native (C++20 / Direct3D 11)"},
       {"engine", "LangRig v1"},
@@ -1395,6 +1615,10 @@ nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
       {"partCount", static_cast<int>(parts_.size())},
       {"drawableCount", static_cast<int>(parts_.size())},
       {"textureCount", static_cast<int>(parts_.size())},
+      {"maxTextureSize", viewCfg_.maxTextureSize},
+      {"vramEstimateMB", vramEstMB},
+      {"croppedPartCount", croppedPartCount_},
+      {"savedVramCropMB", savedCropMB},
       {"expressions", exprs},
       {"fps", std::round(currentFps * 10.0f) / 10.0f},
   };
@@ -2939,12 +3163,13 @@ void LangRigEngine::DrawPartMesh(
     if (SUCCEEDED(context_->Map(part.vertexBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
       auto* dst = static_cast<MeshVertex*>(mapped.pData);
       const size_t nVerts = part.deformedPositions.size() / 2;
+      const auto& drawUvs = (part.texUvs.size() == part.deformedPositions.size()) ? part.texUvs : part.uvs;
       for (size_t i = 0; i < nVerts; ++i) {
         dst[i] = {
             part.deformedPositions[i * 2],
             part.deformedPositions[i * 2 + 1],
-            part.uvs[i * 2],
-            part.uvs[i * 2 + 1],
+            drawUvs[i * 2],
+            drawUvs[i * 2 + 1],
         };
       }
       context_->Unmap(part.vertexBuffer.Get(), 0);
@@ -3117,9 +3342,58 @@ void LangRigEngine::RenderDeformed(
     const ViewConfig& view,
     ID3D11RenderTargetView* targetRtv,
     uint32_t width,
-    uint32_t height) {
+    uint32_t height,
+    bool cacheAuxTargets) {
   if (!device_ || !context_ || !targetRtv || width == 0 || height == 0) return;
-  if (!EnsureRenderTargets(width, height)) return;
+
+  AuxRenderTargets transientAux;
+  ID3D11DepthStencilView* prevDsv = dsv_;
+  ID3D11RenderTargetView* prevClipRtv = clipRtv_;
+  ID3D11ShaderResourceView* prevClipSrv = clipSrv_;
+  bool usedTransientAux = false;
+
+  if (cacheAuxTargets) {
+    if (!EnsureRenderTargets(width, height)) return;
+  } else {
+    bool foundCached = false;
+    for (const auto& slot : auxTargets_) {
+      if (slot.w == width && slot.h == height && slot.dsv && slot.clipRtv && slot.clipSrv) {
+        dsv_ = slot.dsv.Get();
+        clipRtv_ = slot.clipRtv.Get();
+        clipSrv_ = slot.clipSrv.Get();
+        foundCached = true;
+        break;
+      }
+    }
+    if (!foundCached) {
+      if (!CreateAuxRenderTargets(width, height, transientAux)) return;
+      dsv_ = transientAux.dsv.Get();
+      clipRtv_ = transientAux.clipRtv.Get();
+      clipSrv_ = transientAux.clipSrv.Get();
+      usedTransientAux = true;
+    }
+  }
+
+  struct TransientAuxGuard {
+    LangRigEngine* eng = nullptr;
+    ID3D11DepthStencilView* prevDsv = nullptr;
+    ID3D11RenderTargetView* prevClipRtv = nullptr;
+    ID3D11ShaderResourceView* prevClipSrv = nullptr;
+    bool active = false;
+    ~TransientAuxGuard() {
+      if (!active || !eng) return;
+      if (eng->context_) {
+        ID3D11RenderTargetView* nullRtv = nullptr;
+        eng->context_->OMSetRenderTargets(1, &nullRtv, nullptr);
+        ID3D11ShaderResourceView* nullSrvs[2] = {nullptr, nullptr};
+        eng->context_->PSSetShaderResources(0, 2, nullSrvs);
+      }
+      eng->dsv_ = prevDsv;
+      eng->clipRtv_ = prevClipRtv;
+      eng->clipSrv_ = prevClipSrv;
+    }
+  } auxGuard{this, prevDsv, prevClipRtv, prevClipSrv, !cacheAuxTargets};
+  (void)usedTransientAux;
 
   const float clearColor[4] = {
       view.transparentBg ? 0.0f : view.bgR,
@@ -3315,10 +3589,11 @@ void LangRigEngine::RenderInternal(
     ID3D11RenderTargetView* targetRtv,
     uint32_t width,
     uint32_t height,
-    float timeSec) {
+    float timeSec,
+    bool cacheAuxTargets) {
   const bool active9Axis = view.head9AxisEnabled && manifest_.head9Axis.present;
   UpdateFrameDeformation(params, timeSec, active9Axis);
-  RenderDeformed(view, targetRtv, width, height);
+  RenderDeformed(view, targetRtv, width, height, cacheAuxTargets);
 }
 
 void LangRigEngine::RenderCleanFeed(

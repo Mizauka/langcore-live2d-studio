@@ -19,6 +19,7 @@ class StudioPrefs {
     this.vtsEyeSensitivity = 1.15,
     this.vtsMouthSensitivity = 1.15,
     this.targetFps = 60,
+    this.maxTextureSize = 0,
   });
 
   final String vtsIp;
@@ -30,6 +31,7 @@ class StudioPrefs {
   final double vtsEyeSensitivity;
   final double vtsMouthSensitivity;
   final int targetFps;
+  final int maxTextureSize;
 
   factory StudioPrefs.fromJson(Map<String, dynamic> j) {
     final rawRecent = j['vtsRecentIps'];
@@ -50,6 +52,7 @@ class StudioPrefs {
     }
     final rawPort = (j['vtsPort'] as num?)?.toInt() ?? 21412;
     final rawFps = (j['targetFps'] as num?)?.toInt() ?? 60;
+    final rawMaxTex = (j['maxTextureSize'] as num?)?.toInt() ?? 0;
     return StudioPrefs(
       vtsIp: ip,
       vtsPort: rawPort.clamp(1, 65535),
@@ -60,6 +63,7 @@ class StudioPrefs {
       vtsEyeSensitivity: ((j['vtsEyeSensitivity'] as num?)?.toDouble() ?? 1.15).clamp(0.25, 2.5),
       vtsMouthSensitivity: ((j['vtsMouthSensitivity'] as num?)?.toDouble() ?? 1.15).clamp(0.25, 2.5),
       targetFps: rawFps <= 0 ? 0 : rawFps.clamp(15, 360),
+      maxTextureSize: rawMaxTex <= 0 ? 0 : rawMaxTex.clamp(256, 16384),
     );
   }
 
@@ -73,6 +77,7 @@ class StudioPrefs {
     'vtsEyeSensitivity': vtsEyeSensitivity,
     'vtsMouthSensitivity': vtsMouthSensitivity,
     'targetFps': targetFps,
+    'maxTextureSize': maxTextureSize,
   };
 }
 

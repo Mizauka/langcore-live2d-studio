@@ -137,6 +137,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       ..eyeSensitivity = p.vtsEyeSensitivity
       ..mouthSensitivity = p.vtsMouthSensitivity;
     view.targetFps = p.targetFps;
+    view.maxTextureSize = p.maxTextureSize;
   }
 
   StudioPrefs _snapshotPrefs() => StudioPrefs(
@@ -149,6 +150,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
         vtsEyeSensitivity: vtsConfig.eyeSensitivity,
         vtsMouthSensitivity: vtsConfig.mouthSensitivity,
         targetFps: view.targetFps,
+        maxTextureSize: view.maxTextureSize,
       );
 
   Future<void> _savePrefsNow() async {
@@ -348,6 +350,24 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     notifyListeners();
     await bridge.setTargetFps(clean);
     await _savePrefsNow();
+  }
+
+  Future<void> setMaxTextureSize(int maxSize) async {
+    final clean = maxSize <= 0 ? 0 : maxSize.clamp(256, 16384);
+    if (view.maxTextureSize == clean) return;
+    view.maxTextureSize = clean;
+    notifyListeners();
+    await syncViewToEngine();
+    final status = await bridge.getStatus();
+    _applyStatusMap(status);
+    await _savePrefsNow();
+    toast.show(
+      clean == 0
+          ? tr('贴图分辨率上限：原图（无缩放）', 'Max Texture Size: Native (Full)')
+          : tr('贴图分辨率上限已设为 ${clean}px', 'Max Texture Size set to ${clean}px'),
+      tone: VlToastTone.info,
+    );
+    notifyListeners();
   }
 
   Future<void> toggleSpout(bool enabled) async {
@@ -841,6 +861,10 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       final f = fpsRaw.toInt();
       view.targetFps = f <= 0 ? 0 : f.clamp(15, 360);
     }
+    if (patch['maxTextureSize'] is num) {
+      final m = (patch['maxTextureSize'] as num).toInt();
+      view.maxTextureSize = m <= 0 ? 0 : m.clamp(256, 16384);
+    }
     final bgStr = (patch['backdrop'] ?? patch['backgroundStyle'])?.toString();
     if (bgStr != null) {
       for (final m in BackdropMode.values) {
@@ -864,6 +888,10 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       theme.setPalette(patch['palette'] as String);
     }
     await syncViewToEngine();
+    if (patch.containsKey('maxTextureSize')) {
+      final status = await bridge.getStatus();
+      _applyStatusMap(status);
+    }
     notifyListeners();
   }
 

@@ -125,6 +125,10 @@ class EngineStatus {
     this.fps = 60.0,
     this.targetFps = 60,
     this.renderMs = 0.0,
+    this.maxTextureSize = 0,
+    this.vramEstimateMB = 0.0,
+    this.croppedPartCount = 0,
+    this.savedVramCropMB = 0.0,
     this.hotReloadCount = 0,
     this.message = '',
   });
@@ -145,6 +149,10 @@ class EngineStatus {
   final double fps;
   final int targetFps;
   final double renderMs;
+  final int maxTextureSize;
+  final double vramEstimateMB;
+  final int croppedPartCount;
+  final double savedVramCropMB;
   final int hotReloadCount;
   final String message;
 
@@ -184,6 +192,10 @@ class EngineStatus {
       fps: (j['fps'] as num?)?.toDouble() ?? 60.0,
       targetFps: targetFpsOverride ?? (j['targetFps'] as num?)?.toInt() ?? 60,
       renderMs: renderMsOverride ?? (j['renderMs'] as num?)?.toDouble() ?? 0.0,
+      maxTextureSize: (j['maxTextureSize'] as num?)?.toInt() ?? 0,
+      vramEstimateMB: (j['vramEstimateMB'] as num?)?.toDouble() ?? 0.0,
+      croppedPartCount: (j['croppedPartCount'] as num?)?.toInt() ?? 0,
+      savedVramCropMB: (j['savedVramCropMB'] as num?)?.toDouble() ?? 0.0,
       hotReloadCount: (j['hotReloadCount'] as num?)?.toInt() ?? 0,
       message: (j['message'] ?? '').toString(),
     );
@@ -206,6 +218,10 @@ class EngineStatus {
     'fps': double.parse(fps.toStringAsFixed(1)),
     'targetFps': targetFps,
     'renderMs': double.parse(renderMs.toStringAsFixed(2)),
+    'maxTextureSize': maxTextureSize,
+    'vramEstimateMB': double.parse(vramEstimateMB.toStringAsFixed(1)),
+    'croppedPartCount': croppedPartCount,
+    'savedVramCropMB': double.parse(savedVramCropMB.toStringAsFixed(1)),
     'hotReloadCount': hotReloadCount,
     'message': message,
   };
@@ -377,6 +393,7 @@ class PhysicsSettings {
 }
 
 const List<int> kTargetFpsPresets = [30, 60, 90, 120, 144, 240, 0];
+const List<int> kMaxTextureSizePresets = [0, 4096, 2048, 1024];
 
 class ViewSettings {
   ViewSettings({
@@ -389,6 +406,7 @@ class ViewSettings {
     this.gazeFollowCursor = true,
     this.renderPaused = false,
     this.targetFps = 60,
+    this.maxTextureSize = 0,
   });
 
   double zoom;
@@ -400,6 +418,7 @@ class ViewSettings {
   bool gazeFollowCursor;
   bool renderPaused;
   int targetFps;
+  int maxTextureSize;
 
   Map<String, dynamic> toEngineJson({required String valanceBgHex}) {
     final bool transparent =
@@ -421,6 +440,7 @@ class ViewSettings {
       'head9AxisEnabled': head9AxisEnabled,
       'renderPaused': renderPaused,
       'targetFps': targetFps,
+      'maxTextureSize': maxTextureSize,
     };
   }
 
@@ -434,6 +454,7 @@ class ViewSettings {
     'gazeFollowCursor': gazeFollowCursor,
     'renderPaused': renderPaused,
     'targetFps': targetFps,
+    'maxTextureSize': maxTextureSize,
   };
 }
 
