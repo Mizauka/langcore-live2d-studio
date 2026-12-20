@@ -1,0 +1,481 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://langcore.dev/schemas/l2rig.v1.schema.json",
+  "title": "LangRig v1 Character Rig Specification (*.l2rig.json)",
+  "description": "Open, agent-native, human-configurable 2.5D Live2D rig format with lossless bidirectional WebGL2 <-> Native Direct3D 11 conversion. Zero proprietary SDKs or binary blobs.",
+  "type": "object",
+  "required": ["format", "version", "meta", "canvas", "anchors", "parts"],
+  "additionalProperties": true,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema URI for IDE autocompletion and validation."
+    },
+    "format": {
+      "const": "langcore-rig",
+      "description": "Format identifier. Must be 'langcore-rig'."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+\\.[0-9]+$",
+      "default": "1.0.0",
+      "description": "Semantic version of the LangRig specification (1.x.y)."
+    },
+    "meta": {
+      "type": "object",
+      "description": "Character metadata, authorship, localization, and WebGL pack descriptor.",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "Stable character pack identifier (e.g. 'qitide')." },
+        "name": { "type": "string", "minLength": 1, "description": "Display model name." },
+        "rigVersion": { "type": "string", "description": "Authoring revision string for this character rig." },
+        "accent": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "Theme accent hex color." },
+        "order": { "type": "integer", "default": 0 },
+        "license": { "type": "string" },
+        "creator": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "url": { "type": "string" }
+          }
+        },
+        "avatar": {
+          "type": "object",
+          "properties": {
+            "candidates": { "type": "array", "items": { "type": "string" } },
+            "badgeStyle": { "type": "string" }
+          }
+        },
+        "i18n": {
+          "type": "object",
+          "description": "Localized display strings keyed by locale (zh-CN, zh-TW, en, ja, ko).",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "studioTitle": { "type": "string" },
+              "tagline": { "type": "string" },
+              "featureHint": { "type": "string" },
+              "keywords": { "type": "string" }
+            }
+          }
+        },
+        "webglOrigin": {
+          "type": "object",
+          "description": "Preserved metadata for 100% lossless round-trip back to WebGL pack.json + rig.json.",
+          "properties": {
+            "packSchema": { "type": "integer" },
+            "rigSchema": { "type": "integer" },
+            "assetBase": { "type": "string" },
+            "rigFile": { "type": "string" },
+            "partSrcPrefix": { "type": "string" }
+          }
+        }
+      }
+    },
+    "canvas": {
+      "type": "object",
+      "required": ["width", "height"],
+      "properties": {
+        "width": { "type": "number", "exclusiveMinimum": 0 },
+        "height": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "anchors": {
+      "type": "object",
+      "description": "Canonical anatomical pivots and soft-body regions in rig canvas pixels.",
+      "required": ["headPivot", "neckPivot", "eyeLCenter", "eyeRCenter", "mouthCenter"],
+      "properties": {
+        "headPivot": { "$ref": "#/$defs/vec2" },
+        "neckPivot": { "$ref": "#/$defs/vec2" },
+        "eyeLCenter": { "$ref": "#/$defs/vec2" },
+        "eyeRCenter": { "$ref": "#/$defs/vec2" },
+        "mouthCenter": { "$ref": "#/$defs/vec2" },
+        "bust": {
+          "type": ["object", "null"],
+          "properties": {
+            "left": { "$ref": "#/$defs/vec2" },
+            "right": { "$ref": "#/$defs/vec2" },
+            "radius": { "$ref": "#/$defs/vec2" },
+            "amount": { "type": "number", "minimum": 0, "maximum": 2 }
+          },
+          "required": ["left", "right", "radius", "amount"]
+        },
+        "faceTurn": {
+          "type": ["object", "null"],
+          "properties": {
+            "chinHeight": { "type": "number", "minimum": 0.4, "maximum": 2.0 },
+            "neckJoin": { "$ref": "#/$defs/vec2" }
+          }
+        },
+        "expressionAxes": {
+          "type": ["object", "null"],
+          "properties": {
+            "closedMouth": { "type": "number" },
+            "openMouth": { "type": "number" }
+          }
+        }
+      }
+    },
+    "render": {
+      "type": "object",
+      "description": "Renderer feature switches matching WebGL CharacterRenderConfig.",
+      "properties": {
+        "bangsShadow": {
+          "type": "object",
+          "properties": {
+            "alpha": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.16 },
+            "offsetY": { "type": "number", "minimum": -40, "maximum": 60, "default": 7 }
+          }
+        },
+        "collarTop": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Normalized Y coordinate [0..1] of the collar top edge pinning the neck base."
+        },
+        "lashBend": {
+          "type": "boolean",
+          "default": true,
+          "description": "Bends upper/lower eyelashes dynamically along sclera alpha contours during blinks."
+        },
+        "mouthBend": {
+          "type": "boolean",
+          "default": true,
+          "description": "Continuous single-mouth deformation (no opacity ghosting between closed/open lips)."
+        },
+        "mouthLine": {
+          "type": "boolean",
+          "default": false,
+          "description": "Preserves rest-pose outline stroke thickness on open/pout mouth meshes."
+        },
+        "eyeGaze": {
+          "type": "object",
+          "properties": {
+            "irisX": { "type": "number" },
+            "irisUpY": { "type": "number" },
+            "irisDownY": { "type": "number" },
+            "pupilX": { "type": "number" },
+            "pupilUpY": { "type": "number" },
+            "pupilDownY": { "type": "number" },
+            "highlightMainX": { "type": "number" },
+            "highlightMainY": { "type": "number" },
+            "highlightSubX": { "type": "number" },
+            "highlightSubY": { "type": "number" }
+          }
+        }
+      }
+    },
+    "kinematics": {
+      "type": "object",
+      "description": "Human- and agent-editable deformation tuning knobs (hot-reloaded live in C++ D3D11).",
+      "properties": {
+        "neck": {
+          "type": "object",
+          "description": "Controls neck stiffness, head-tilt coupling, and upright posture.",
+          "properties": {
+            "rollFollow": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.6,
+              "default": 0.08,
+              "description": "Fraction of ParamAngleZ head tilt absorbed by the neck shaft (lower = straighter neck)."
+            },
+            "overTabRoll": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.6,
+              "default": 0.12,
+              "description": "Extra bend on the upper hidden neck tab tucked behind the jawline."
+            },
+            "followX": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.15,
+              "default": 0.025,
+              "description": "Horizontal neck shift per interocular span on full yaw."
+            },
+            "uprightOnBodyRoll": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 1.0,
+              "description": "Counter-rotation fraction keeping the neck/head upright when body leans sideways."
+            },
+            "pitchLengthScale": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.3,
+              "default": 0.08,
+              "description": "Neck stretch factor when looking up/down."
+            },
+            "collarPinned": {
+              "type": "boolean",
+              "default": true,
+              "description": "Pin the neck base at render.collarTop so the collar edge stays locked to the torso."
+            }
+          }
+        },
+        "head": {
+          "type": "object",
+          "properties": {
+            "skull3D": { "type": "boolean", "default": true },
+            "turnRad": { "type": "number", "minimum": 0.2, "maximum": 1.2, "default": 0.66 },
+            "turnSqueeze": { "type": "number", "minimum": 0.4, "maximum": 1.0, "default": 0.717 },
+            "rollScale": { "type": "number", "minimum": 0.2, "maximum": 1.2, "default": 0.65 },
+            "chinLockStrength": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.68 },
+            "chinLockStartV": { "type": "number", "minimum": 0.2, "maximum": 0.9, "default": 0.58 },
+            "noseProfileShadow": { "type": "boolean", "default": true },
+            "faceTurnPlaneShade": { "type": "boolean", "default": true }
+          }
+        },
+        "hair": {
+          "type": "object",
+          "description": "Controls gravity relaxation on long back/side hair when tilting the head.",
+          "properties": {
+            "backGravityRelax": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0.80,
+              "description": "Fraction of head roll canceled by gravity on long back hair below the neck (higher = hangs straighter down)."
+            },
+            "sideGravityRelax": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0.58,
+              "description": "Fraction of head roll canceled by gravity on long side hair below the neck."
+            },
+            "chestDarkConstantWidth": {
+              "type": "boolean",
+              "default": true,
+              "description": "Preserve horizontal width of dark chest-resting hair locks during head turns."
+            }
+          }
+        },
+        "mouth": {
+          "type": "object",
+          "properties": {
+            "mode": { "enum": ["continuous-bend", "classic"], "default": "continuous-bend" },
+            "noTeeth": { "type": "boolean", "default": true },
+            "tongueOutMinOpen": { "type": "number", "minimum": 0, "maximum": 0.8, "default": 0.30 }
+          }
+        },
+        "eyes": {
+          "type": "object",
+          "properties": {
+            "lashBend": { "type": "boolean", "default": true },
+            "overBangsLashAlpha": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.28 },
+            "overBangsBrowAlpha": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.68 }
+          }
+        }
+      }
+    },
+    "physics": {
+      "type": "object",
+      "description": "Declarative coupled spring-pendulum chains and default studio physics sliders.",
+      "properties": {
+        "defaults": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "hairStiffness": { "type": "number", "default": 1.0 },
+            "hairDamping": { "type": "number", "default": 0.72 },
+            "eyeJellyIntensity": { "type": "number", "default": 1.0 },
+            "clothIntensity": { "type": "number", "default": 1.15 },
+            "earBounce": { "type": "number", "default": 1.1 },
+            "bustIntensity": { "type": "number", "default": 1.0 },
+            "bustSoftness": { "type": "number", "default": 1.0 },
+            "breathEnabled": { "type": "boolean", "default": true },
+            "breathSpeed": { "type": "number", "default": 1.0 },
+            "breathAmp": { "type": "number", "default": 1.0 },
+            "autoBlink": { "type": "boolean", "default": true },
+            "blinkInterval": { "type": "number", "default": 3.4 },
+            "ledPulse": { "type": "boolean", "default": true }
+          }
+        },
+        "softLimits": {
+          "type": "object",
+          "properties": {
+            "outKnee": { "type": "number", "default": 0.70 },
+            "outLimit": { "type": "number", "default": 1.25 },
+            "brakeStart": { "type": "number", "default": 0.52 },
+            "brakeEnd": { "type": "number", "default": 1.18 },
+            "springKnee": { "type": "number", "default": 0.84 }
+          }
+        },
+        "chains": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "nodes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["length", "reaction", "damping", "stiffness", "scale"],
+                  "properties": {
+                    "length": { "type": "number", "exclusiveMinimum": 0 },
+                    "reaction": { "type": "number" },
+                    "damping": { "type": "number", "minimum": 0 },
+                    "stiffness": { "type": "number", "minimum": 0 },
+                    "scale": { "type": "number", "exclusiveMinimum": 0 }
+                  }
+                }
+              },
+              "asymmetry": {
+                "type": "object",
+                "properties": {
+                  "outwardSign": { "enum": [-1, 1] },
+                  "inwardKnee": { "type": "number" },
+                  "inwardSpan": { "type": "number" },
+                  "approachStart": { "type": "number" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "parameters": {
+      "type": "array",
+      "description": "Declarative parameter schema (name, range, default, group).",
+      "items": {
+        "type": "object",
+        "required": ["id", "min", "max", "defaultValue"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "labelZh": { "type": "string" },
+          "group": { "enum": ["head", "eyes", "brows", "mouth", "body", "physics"] },
+          "min": { "type": "number" },
+          "max": { "type": "number" },
+          "defaultValue": { "type": "number" },
+          "step": { "type": "number" },
+          "unit": { "type": "string" },
+          "readOnlyPhysics": { "type": "boolean" }
+        }
+      }
+    },
+    "expressions": {
+      "type": "array",
+      "description": "Declarative expression presets (parameter patches + optional part visibility).",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "params"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "nameZh": { "type": "string" },
+          "accent": { "type": "string" },
+          "description": { "type": "string" },
+          "params": {
+            "type": "object",
+            "additionalProperties": { "type": "number" }
+          },
+          "partVisibility": {
+            "type": "object",
+            "additionalProperties": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "tracking": {
+      "type": "object",
+      "description": "Face tracking defaults (VTS iOS ARKit 52 / Webcam).",
+      "properties": {
+        "mirror": { "type": "boolean", "default": true },
+        "smoothing": { "type": "number", "minimum": 0, "maximum": 0.95, "default": 0.35 },
+        "headSensitivity": { "type": "number", "minimum": 0.25, "maximum": 2.5, "default": 1.15 },
+        "eyeSensitivity": { "type": "number", "minimum": 0.25, "maximum": 2.5, "default": 1.15 },
+        "mouthSensitivity": { "type": "number", "minimum": 0.25, "maximum": 2.5, "default": 1.15 }
+      }
+    },
+    "sourcePsd": {
+      "type": ["string", "null"],
+      "description": "Relative path to the standard human-editable layered Photoshop PSD/PSB source file (e.g. 'qitide.psd'). Runtime engines automatically unpack layers into the persistent application parts cache and hot-reload on PSD save."
+    },
+    "head9AxisRef": {
+      "type": ["string", "null"],
+      "description": "Relative path to external 9-axis head Bezier delta grid JSON (e.g. 'head9axis.json') so the main .l2rig.json stays clean and human-readable."
+    },
+    "head9Axis": {
+      "type": ["object", "null"],
+      "description": "Optional inline 9-axis head 4x4 Bezier delta grids (alternative to head9AxisRef).",
+      "properties": {
+        "version": { "const": 1 },
+        "parallaxScale": { "type": "number", "minimum": 0, "maximum": 1 },
+        "groups": { "type": "object" },
+        "parts": { "type": "object" }
+      }
+    },
+    "parts": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Ordered list of drawable artwork parts.",
+      "items": {
+        "type": "object",
+        "required": ["id", "group", "zIndex", "pivot", "bounds", "meshCols", "meshRows", "visible", "opacity"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string" },
+          "nameZh": { "type": "string" },
+          "group": { "enum": ["hair", "head", "face", "accessory", "body"] },
+          "role": { "type": "string", "description": "Optional explicit semantic PartRole name (inferred from id/group when omitted)." },
+          "layer": { "type": "string", "minLength": 1, "description": "Layer name inside sourcePsd (defaults to part id when omitted)." },
+          "src": { "type": "string", "minLength": 1, "description": "Optional legacy relative path to standalone PNG texture (used only when sourcePsd is absent)." },
+          "zIndex": { "type": "number" },
+          "pivot": { "$ref": "#/$defs/vec2" },
+          "bounds": { "$ref": "#/$defs/rect" },
+          "meshCols": { "type": "integer", "minimum": 1, "maximum": 128 },
+          "meshRows": { "type": "integer", "minimum": 1, "maximum": 128 },
+          "visible": { "type": "boolean" },
+          "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+          "clipBy": { "type": "string" },
+          "grip": {
+            "type": "object",
+            "required": ["part", "at"],
+            "properties": {
+              "part": { "type": "string" },
+              "at": { "$ref": "#/$defs/vec2" }
+            }
+          },
+          "angleOpacity": { "type": "object" },
+          "zShiftByAngleX": {
+            "type": "object",
+            "required": ["neg", "pos", "threshold"],
+            "properties": {
+              "neg": { "type": "number" },
+              "pos": { "type": "number" },
+              "threshold": { "type": "number", "minimum": 0, "maximum": 30 }
+            }
+          },
+          "physicsScale": { "type": "number", "minimum": 0, "maximum": 2 },
+          "attach": { "enum": ["head", "head_float", "shoulder_L", "shoulder_R", "hand_L", "hand_R"] },
+          "overBangs": { "type": "boolean" },
+          "glowOverlay": { "type": "boolean" },
+          "glowPhase": { "type": "number" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "vec2": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "type": "number" }
+    },
+    "rect": {
+      "type": "object",
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "w": { "type": "number", "exclusiveMinimum": 0 },
+        "h": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    }
+  }
+}

@@ -1,0 +1,144 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:qitide_studio/main.dart';
+import 'package:qitide_studio/services/studio_prefs_store.dart';
+import 'package:qitide_studio/state/studio_controller.dart';
+
+void main() {
+  testWidgets(
+      'QiTideStudioApp renders Valance workbench, navigates all tabs cleanly, and exits Pure OBS Mode via Esc & F11',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final ctrl = StudioController(
+      autoStartControlServer: false,
+      prefsStore: StudioPrefsStore.memoryOnly(),
+    );
+    addTearDown(ctrl.dispose);
+
+    await tester.pumpWidget(QiTideStudioApp(controller: ctrl));
+    await tester.pumpAndSettle();
+
+    // Titlebar & Statusbar brand
+    expect(find.text('QITIDE'), findsOneWidget);
+    expect(find.text('LANGRIG STUDIO'), findsOneWidget);
+    expect(find.text('LANGRIG v1'), findsOneWidget);
+
+    // Default left panel: Expressions & Independent Ears/Tail
+    expect(find.text('表情与耳尾控制'), findsOneWidget);
+    expect(find.text('独立兽耳控制'), findsOneWidget);
+    expect(find.text('独立尾巴控制'), findsOneWidget);
+
+    // Switch across every left activity section programmatically & verify no overflow
+    for (final section in [
+      'params',
+      'parts',
+      'kinematics',
+      'tracking',
+      'obs',
+      'mcp',
+      'settings',
+      'expressions',
+    ]) {
+      ctrl.selectLeftSection(section);
+      if (!ctrl.leftVisible) ctrl.toggleLeftPanel();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    // Enter Pure OBS Mode via the actual UI button (unmounting VlWorkbenchShell & focused button!)
+    // and verify global HardwareKeyboard Esc and F11 both exit cleanly!
+    ctrl.selectLeftSection('obs');
+    if (!ctrl.leftVisible) ctrl.toggleLeftPanel();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('进入主窗口纯净模式 (F11)'));
+    await tester.pumpAndSettle();
+    expect(ctrl.obs.pureObsMode, isTrue);
+    expect(find.text('QITIDE'), findsNothing);
+
+    // Exit Pure OBS Mode with Escape
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(ctrl.obs.pureObsMode, isFalse);
+    expect(find.text('QITIDE'), findsOneWidget);
+
+    // Toggle Pure OBS Mode ON then OFF with F11
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.f11);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.f11);
+    await tester.pumpAndSettle();
+    expect(ctrl.obs.pureObsMode, isTrue);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.f11);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.f11);
+    await tester.pumpAndSettle();
+    expect(ctrl.obs.pureObsMode, isFalse);
+
+    // Switch right inspector tabs
+    for (final tab in ['view', 'logs', 'physics']) {
+      ctrl.selectRightTab(tab);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('VTS iOS IP address, port, recent IPs, and target FPS persist across restarts',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final tmpDir = Directory.systemTemp.createTempSync('qitide_prefs_test_');
+    addTearDown(() {
+      if (tmpDir.existsSync()) {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+    final prefsFile = File('${tmpDir.path}${Platform.pathSeparator}studio_prefs.json');
+
+    // Session 1: save VTS IP + port + FPS
+    await tester.runAsync(() async {
+      final ctrl1 = StudioController(
+        autoStartControlServer: false,
+        prefsStore: StudioPrefsStore(fileOverride: prefsFile),
+      );
+      await ctrl1.initialize();
+      await ctrl1.setTargetFps(120);
+      await ctrl1.connectVts('192.168.31.188', 21415);
+      ctrl1.dispose();
+    });
+
+    expect(prefsFile.existsSync(), isTrue);
+
+    // Session 2: fresh controller restores saved VTS IP, port, recent list, and FPS automatically
+    final ctrl2 = StudioController(
+      autoStartControlServer: false,
+      prefsStore: StudioPrefsStore(fileOverride: prefsFile),
+    );
+    addTearDown(ctrl2.dispose);
+    await tester.runAsync(() => ctrl2.initialize());
+
+    expect(ctrl2.vtsIpDraft, '192.168.31.188');
+    expect(ctrl2.vtsPortDraft, 21415);
+    expect(ctrl2.vtsRecentIps, contains('192.168.31.188'));
+    expect(ctrl2.view.targetFps, 120);
+
+    // Verify TrackingPanel displays the remembered IP & recent chip immediately
+    ctrl2.selectLeftSection('tracking');
+    if (!ctrl2.leftVisible) ctrl2.toggleLeftPanel();
+    await tester.pumpWidget(QiTideStudioApp(controller: ctrl2));
+    await tester.pumpAndSettle();
+    expect(find.text('192.168.31.188'), findsWidgets);
+    expect(find.text('已自动记忆'), findsOneWidget);
+  });
+}

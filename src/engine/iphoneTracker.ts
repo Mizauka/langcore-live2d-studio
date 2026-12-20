@@ -10,6 +10,7 @@ import { OneEuroFilter, softClamp } from './bezierWarp.ts';
 import { mapVBridgerFineMouthAndNose } from './vbridgerMouth.ts';
 import { coupleMouthOpenWithTongueOut, mapIphoneTongueOut } from './tongueOut.ts';
 import { computeArkitMouthCheekParams } from './arkitMouthCheek.ts';
+import { nativeCubismBridge } from '../native/nativeCubismBridge.ts';
 
 export interface IPhoneEyeVector {
   x: number;
@@ -440,6 +441,13 @@ export class IPhoneVtsTracker {
    * Returns null silently on static-only hosts (e.g. Cloudflare Workers).
    */
   public async probeBridge(): Promise<IPhoneBridgeStatus | null> {
+    if (nativeCubismBridge.isAvailable()) {
+      nativeCubismBridge.init();
+      nativeCubismBridge.queryStatus();
+      this.bridgeAvailable = true;
+      this.status = nativeCubismBridge.getLatestVtsStatus();
+      return this.status;
+    }
     if (typeof window === 'undefined' || typeof fetch === 'undefined') return null;
     const seq = this.requestSeq;
     try {
@@ -479,6 +487,55 @@ export class IPhoneVtsTracker {
   public subscribe(callbacks: IPhoneStreamCallbacks): void {
     this.unsubscribe();
     this.streamCallbacks = callbacks;
+    if (nativeCubismBridge.isAvailable()) {
+      this.bridgeAvailable = true;
+      nativeCubismBridge.subscribeVts({
+        onStatus: (parsed) => {
+          this.bridgeAvailable = true;
+          if (
+            this.pendingDisconnects > 0 &&
+            this.latestDisconnectSeq === this.requestSeq &&
+            parsed.connected
+          ) {
+            return;
+          }
+          this.status = parsed;
+          if (!parsed.connected) {
+            this.resetLiveState();
+          }
+          callbacks.onStatus?.(parsed);
+        },
+        onTracking: (pkt) => {
+          if (!this.status.connected) return;
+          this.latestPacket = pkt;
+          this.lastPacketMs = performance.now();
+          if (!this.status.receiving) {
+            this.status = { ...this.status, receiving: true };
+          }
+          if (pkt.hotkey >= 1 && pkt.hotkey <= 8) {
+            const now = performance.now();
+            if (pkt.hotkey !== this.lastHotkey || now - this.lastHotkeyMs > 450) {
+              this.lastHotkey = pkt.hotkey;
+              this.lastHotkeyMs = now;
+              callbacks.onHotkey?.(pkt.hotkey);
+            }
+          } else if (pkt.hotkey === -1) {
+            this.lastHotkey = -1;
+          }
+        },
+        onHotkey: (hk) => {
+          if (hk >= 1 && hk <= 8) {
+            const now = performance.now();
+            if (hk !== this.lastHotkey || now - this.lastHotkeyMs > 450) {
+              this.lastHotkey = hk;
+              this.lastHotkeyMs = now;
+              callbacks.onHotkey?.(hk);
+            }
+          }
+        },
+      });
+      return;
+    }
     if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
 
     const es = new EventSource('/api/iphone/stream');
@@ -578,6 +635,9 @@ export class IPhoneVtsTracker {
 
   public unsubscribe(): void {
     this.streamCallbacks = null;
+    if (nativeCubismBridge.isAvailable()) {
+      nativeCubismBridge.subscribeVts(null);
+    }
     if (this.es) {
       this.es.close();
       this.es = null;
@@ -587,6 +647,19 @@ export class IPhoneVtsTracker {
 
   public async connectPhone(ip: string, port = 21412): Promise<IPhoneBridgeStatus> {
     const seq = ++this.requestSeq;
+    if (nativeCubismBridge.isAvailable()) {
+      const nextStatus = await nativeCubismBridge.connectVts(ip, port);
+      if (seq !== this.requestSeq) {
+        return this.status;
+      }
+      this.resetLiveState();
+      this.bridgeAvailable = true;
+      this.status = nextStatus;
+      if (this.streamCallbacks) {
+        this.subscribe(this.streamCallbacks);
+      }
+      return nextStatus;
+    }
     const res = await fetch('/api/iphone/connect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -625,6 +698,22 @@ export class IPhoneVtsTracker {
     this.pendingDisconnects++;
     this.resetLiveState();
     this.status = disconnectedStatus;
+    if (nativeCubismBridge.isAvailable()) {
+      try {
+        const st = await nativeCubismBridge.disconnectVts();
+        if (seq === this.requestSeq) {
+          this.status = {
+            ...st,
+            connected: false,
+            receiving: false,
+            pps: 0,
+          };
+        }
+      } finally {
+        this.pendingDisconnects--;
+      }
+      return this.status;
+    }
     try {
       const res = await fetch('/api/iphone/disconnect', { method: 'POST' });
       const contentType = res.headers.get('content-type') || '';
@@ -650,7 +739,7 @@ export class IPhoneVtsTracker {
   }
 
   public async pushControl(patch: Partial<SharedStudioControl>): Promise<void> {
-    if (!this.bridgeAvailable) return;
+    if (!this.bridgeAvailable || nativeCubismBridge.isAvailable()) return;
     try {
       await fetch('/api/iphone/control', {
         method: 'POST',
@@ -663,6 +752,9 @@ export class IPhoneVtsTracker {
   }
 
   public calibrateNeutral(): void {
+    if (nativeCubismBridge.isAvailable()) {
+      nativeCubismBridge.calibrateVts();
+    }
     if (!this.hasPoseSample) return;
     this.calibration = { ...this.lastRawPose };
     // Anchor blink-freeze holds to calibrated neutral (0, 0) so remaining closed frames right after
@@ -686,6 +778,9 @@ export class IPhoneVtsTracker {
   public step(
     config: FaceTrackingConfig
   ): { params: Partial<ParamValues> | null; telemetry: TrackingTelemetry } {
+    if (nativeCubismBridge.isAvailable()) {
+      nativeCubismBridge.sendVtsConfig(config);
+    }
     const now = performance.now();
     const fresh =
       this.status.connected &&

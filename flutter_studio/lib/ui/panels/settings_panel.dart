@@ -1,0 +1,242 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:valance_ui/valance_ui.dart';
+
+import '../../models/studio_models.dart';
+import '../../state/studio_controller.dart';
+
+class SettingsPanel extends StatelessWidget {
+  const SettingsPanel({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = StudioScope.of(context);
+    final theme = ctrl.theme;
+    final t = context.vl;
+    final scale = context.vlScale;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        VlPanelHeader(
+          title: ctrl.tr('外观与偏好设置', 'Appearance & Settings'),
+          badge: 'Valance UI',
+        ),
+        const VlDivider(),
+        Expanded(
+          child: VlScrollArea(
+            padding: EdgeInsets.all(scale.panePad),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                VlSectionHeader(title: ctrl.tr('界面语言', 'Language')),
+                const SizedBox(height: 8),
+                VlSegmentedControl<VlLocalePreference>(
+                  size: VlSegmentSize.sm,
+                  fullWidth: true,
+                  value: ctrl.locale.preference,
+                  options: [
+                    VlSegmentOption(
+                      value: VlLocalePreference.system,
+                      label: ctrl.tr('系统', 'Auto'),
+                    ),
+                    const VlSegmentOption(
+                      value: VlLocalePreference.zhCN,
+                      label: '简体中文',
+                    ),
+                    const VlSegmentOption(
+                      value: VlLocalePreference.en,
+                      label: 'English',
+                    ),
+                  ],
+                  onChanged: (_) {},
+                  onSelectWithOrigin: (next, origin) {
+                    theme.runRipple(origin, () => ctrl.locale.setLocale(next));
+                  },
+                ),
+                const SizedBox(height: 16),
+
+                VlSectionHeader(title: ctrl.tr('外观模式', 'Theme Mode')),
+                const SizedBox(height: 8),
+                VlSegmentedControl<VlThemePreference>(
+                  size: VlSegmentSize.sm,
+                  fullWidth: true,
+                  value: theme.themePreference,
+                  options: [
+                    VlSegmentOption(
+                      value: VlThemePreference.system,
+                      label: ctrl.tr('系统', 'System'),
+                    ),
+                    VlSegmentOption(
+                      value: VlThemePreference.light,
+                      label: ctrl.tr('亮色', 'Light'),
+                    ),
+                    VlSegmentOption(
+                      value: VlThemePreference.dark,
+                      label: ctrl.tr('暗色', 'Dark'),
+                    ),
+                  ],
+                  onChanged: (_) {},
+                  onSelectWithOrigin: (pref, origin) {
+                    theme.setThemePreference(pref, origin: origin);
+                  },
+                ),
+                const SizedBox(height: 16),
+
+                VlSectionHeader(title: ctrl.tr('主题色对调', 'Accent Polarity')),
+                const SizedBox(height: 8),
+                VlSegmentedControl<VlAccentScheme>(
+                  size: VlSegmentSize.sm,
+                  fullWidth: true,
+                  value: theme.accentScheme,
+                  options: [
+                    VlSegmentOption(
+                      value: VlAccentScheme.standard,
+                      label: ctrl.tr('默认', 'Standard'),
+                    ),
+                    VlSegmentOption(
+                      value: VlAccentScheme.swapped,
+                      label: ctrl.tr('对调', 'Swapped'),
+                    ),
+                  ],
+                  onChanged: (_) {},
+                  onSelectWithOrigin: (scheme, origin) {
+                    theme.setAccentScheme(scheme, origin: origin);
+                  },
+                ),
+                const SizedBox(height: 16),
+
+                VlSectionHeader(title: ctrl.tr('配色方案与莫内取色', 'Palettes & Monet')),
+                const SizedBox(height: 8),
+                VlPalettePicker(
+                  themeController: theme,
+                  locale: ctrl.locale.locale,
+                  compact: true,
+                ),
+                const SizedBox(height: 16),
+
+                VlSectionHeader(
+                  title: ctrl.tr('渲染帧率上限 (Target FPS)', 'Render Frame Rate (FPS)'),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final fps in kTargetFpsPresets)
+                      VlTag(
+                        clickable: true,
+                        active: ctrl.view.targetFps == fps,
+                        tone: fps >= 120 || fps == 0
+                            ? VlTone.secondary
+                            : VlTone.primary,
+                        size: VlTagSize.sm,
+                        onTap: () => unawaited(ctrl.setTargetFps(fps)),
+                        child: Text(
+                          fps == 0 ? ctrl.tr('不限', 'Unlimited') : '$fps FPS',
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                const VlDivider(),
+                const SizedBox(height: 12),
+
+                VlCard(
+                  padding: VlCardPadding.sm,
+                  title: ctrl.tr('PSD 源图层与应用缓存', 'Source PSD & App Cache'),
+                  extra: ctrl.engineStatus.sourcePsd.isNotEmpty
+                      ? VlBadge(
+                          size: VlBadgeSize.xs,
+                          tone: ctrl.engineStatus.partsCacheHit
+                              ? VlTone.success
+                              : VlTone.primary,
+                          child: Text(
+                            ctrl.engineStatus.partsCacheHit
+                                ? ctrl.tr('缓存命中', 'CACHED')
+                                : ctrl.tr('PSD 已解包', 'UNPACKED'),
+                          ),
+                        )
+                      : null,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        ctrl.engineStatus.sourcePsd.isNotEmpty
+                            ? ctrl.tr(
+                                '源 PSD：${ctrl.engineStatus.sourcePsd}',
+                                'Source PSD: ${ctrl.engineStatus.sourcePsd}',
+                              )
+                            : ctrl.tr('当前模型使用独立 PNG 部件', 'Using standalone PNG parts'),
+                        style: TextStyle(
+                          color: t.textSecondary,
+                          fontSize: scale.fontXs,
+                          fontFamily: 'Consolas',
+                          height: 1.4,
+                        ),
+                      ),
+                      if (ctrl.engineStatus.partsCacheDir.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          ctrl.tr(
+                            '应用缓存：${ctrl.engineStatus.partsCacheDir}',
+                            'App Cache: ${ctrl.engineStatus.partsCacheDir}',
+                          ),
+                          style: TextStyle(
+                            color: t.textMuted,
+                            fontSize: scale.fontXs,
+                            fontFamily: 'Consolas',
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      VlButton(
+                        size: VlButtonSize.sm,
+                        variant: VlButtonVariant.neutral,
+                        icon: 'refresh',
+                        onPressed: () => unawaited(ctrl.rebuildPartsCache()),
+                        child: Text(
+                          ctrl.tr('重新从 PSD 解包部件缓存', 'Rebuild Parts Cache from PSD'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                VlCard(
+                  padding: VlCardPadding.sm,
+                  surface: VlCardSurface.activity,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'QiTide LangRig Native Studio',
+                        style: TextStyle(
+                          color: t.textPrimary,
+                          fontSize: scale.fontSm,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Flutter + Valance UI 0.5 · C++20 Direct3D 11 · Zero Cubism SDK · Zero WebView2',
+                        style: TextStyle(
+                          color: t.textMuted,
+                          fontSize: scale.fontXs,
+                          height: 1.45,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

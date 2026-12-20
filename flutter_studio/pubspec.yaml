@@ -1,0 +1,24 @@
+name: qitide_studio
+description: "LangRig v1 Native Live2D Desktop Studio powered by Valance UI (Flutter) + C++20 Direct3D 11."
+publish_to: 'none'
+version: 2.0.0+1
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.24.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.11.1
+  valance_ui:
+    path: ../../../ValanceUIFlutter
+  path: ^1.9.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

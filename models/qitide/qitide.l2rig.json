@@ -1,0 +1,3421 @@
+{
+  "$schema": "../../schemas/l2rig.schema.json",
+  "format": "langcore-rig",
+  "version": "1.0.0",
+  "meta": {
+    "id": "qitide",
+    "name": "亓月 QiTide · NB3 Live2D v14",
+    "rigVersion": "14.0.0-nb3-mouth-contrast-smile",
+    "accent": "#18B8A8",
+    "order": 0,
+    "license": "All Rights Reserved",
+    "creator": {
+      "name": "Mizauka",
+      "url": "https://github.com/Mizauka"
+    },
+    "avatar": {
+      "candidates": [
+        "avatar.png"
+      ],
+      "badgeStyle": "portrait"
+    },
+    "i18n": {
+      "zh-CN": {
+        "name": "亓月",
+        "studioTitle": "亓月 QiTide Studio",
+        "tagline": "青白兽耳运动服女仆 · 83 件精拆",
+        "featureHint": "三明治双层挑染长发、兽耳、女仆发箍与毛绒尾巴独立物理",
+        "keywords": "亓月 qitide mizauka 兽耳 运动服女仆 狼耳 狐耳 白青 换角色 switch character"
+      },
+      "zh-TW": {
+        "name": "亓月",
+        "studioTitle": "亓月 QiTide Studio",
+        "tagline": "青白獸耳運動服女僕 · 83 件精拆",
+        "featureHint": "三明治雙層挑染長髮、獸耳、女僕髮箍與毛絨尾巴獨立物理",
+        "keywords": "亓月 qitide mizauka 獸耳 運動服女僕 狼耳 狐耳 白青 換角色 switch character"
+      },
+      "en": {
+        "name": "QiTide",
+        "studioTitle": "QiTide Studio",
+        "tagline": "Teal-White Jersey Maid · 83 Fine Parts",
+        "featureHint": "Dual-layer sandwich hair, fluffy ears, maid headdress, and articulated tail",
+        "keywords": "qitide qiyue mizauka jersey maid wolf ears fox ears teal white switch character"
+      },
+      "ja": {
+        "name": "亓月",
+        "studioTitle": "亓月 QiTide Studio",
+        "tagline": "白青ジャージメイド · 83パーツ精細分割",
+        "featureHint": "二層サンドイッチ髪、獣耳、メイドカチューシャ、もふもふ尻尾の独立物理",
+        "keywords": "亓月 qitide mizauka ジャージメイド 獣耳 尻尾 キャラ切替"
+      },
+      "ko": {
+        "name": "亓月 (QiTide)",
+        "studioTitle": "QiTide Studio",
+        "tagline": "청백 져지 메이드 · 83파츠 정밀 분할",
+        "featureHint": "이중 레이어 헤어, 수인 귀, 메이드 헤어밴드 및 꼬리 독립 물리",
+        "keywords": "qitide mizauka 져지 메이드 수인 귀 꼬리 캐릭터 전환"
+      }
+    },
+    "webglOrigin": {
+      "packSchema": 1,
+      "rigSchema": 2,
+      "assetBase": "./characters/qitide",
+      "rigFile": "rig.json",
+      "partSrcPrefix": "./characters/qitide/"
+    }
+  },
+  "sourcePsd": "qitide.psd",
+  "canvas": {
+    "width": 996,
+    "height": 1328
+  },
+  "anchors": {
+    "headPivot": [
+      498.96,
+      386
+    ],
+    "neckPivot": [
+      498.96,
+      408
+    ],
+    "eyeLCenter": [
+      532.02,
+      322.42
+    ],
+    "eyeRCenter": [
+      465.9,
+      322.38
+    ],
+    "mouthCenter": [
+      498.96,
+      363.5
+    ],
+    "bust": {
+      "left": [
+        528,
+        496
+      ],
+      "right": [
+        470,
+        496
+      ],
+      "radius": [
+        40,
+        38
+      ],
+      "amount": 0.85
+    },
+    "faceTurn": {
+      "chinHeight": 1.022
+    }
+  },
+  "render": {
+    "bangsShadow": {
+      "alpha": 0.16,
+      "offsetY": 7
+    },
+    "collarTop": 0.2967,
+    "lashBend": true,
+    "mouthBend": true,
+    "eyeGaze": {
+      "irisX": 5.8,
+      "irisUpY": 2.2,
+      "irisDownY": 3.2,
+      "pupilX": 5.8,
+      "pupilUpY": 2.2,
+      "pupilDownY": 3.2,
+      "highlightMainX": 6.09,
+      "highlightMainY": 2.72,
+      "highlightSubX": 5.34,
+      "highlightSubY": 2.5
+    }
+  },
+  "kinematics": {
+    "neck": {
+      "rollFollow": 0.08,
+      "overTabRoll": 0.12,
+      "followX": 0.025,
+      "uprightOnBodyRoll": 1,
+      "pitchLengthScale": 0.08,
+      "collarPinned": true
+    },
+    "head": {
+      "skull3D": true,
+      "turnRad": 0.66,
+      "turnSqueeze": 0.717,
+      "rollScale": 0.65,
+      "chinLockStrength": 0.68,
+      "chinLockStartV": 0.58,
+      "noseProfileShadow": true,
+      "faceTurnPlaneShade": true
+    },
+    "hair": {
+      "backGravityRelax": 0.8,
+      "sideGravityRelax": 0.58,
+      "chestDarkConstantWidth": true
+    },
+    "mouth": {
+      "mode": "continuous-bend",
+      "noTeeth": true,
+      "tongueOutMinOpen": 0.3
+    },
+    "eyes": {
+      "lashBend": true,
+      "overBangsLashAlpha": 0.28,
+      "overBangsBrowAlpha": 0.68
+    }
+  },
+  "physics": {
+    "defaults": {
+      "enabled": true,
+      "hairStiffness": 1,
+      "hairDamping": 0.72,
+      "eyeJellyIntensity": 1,
+      "clothIntensity": 1.15,
+      "earBounce": 1.1,
+      "bustIntensity": 1,
+      "bustSoftness": 1,
+      "breathEnabled": true,
+      "breathSpeed": 1,
+      "breathAmp": 1,
+      "autoBlink": true,
+      "blinkInterval": 3.4,
+      "ledPulse": true
+    },
+    "softLimits": {
+      "outKnee": 0.7,
+      "outLimit": 1.25,
+      "brakeStart": 0.52,
+      "brakeEnd": 1.18,
+      "springKnee": 0.84
+    },
+    "chains": {
+      "hairFront": {
+        "nodes": [
+          {
+            "length": 0.8,
+            "reaction": 0.95,
+            "damping": 6.4,
+            "stiffness": 52,
+            "scale": 1
+          }
+        ]
+      },
+      "hairSide": {
+        "nodes": [
+          {
+            "length": 0.95,
+            "reaction": 1,
+            "damping": 5.5,
+            "stiffness": 46,
+            "scale": 0.85
+          },
+          {
+            "length": 1.25,
+            "reaction": 1.15,
+            "damping": 4.4,
+            "stiffness": 36,
+            "scale": 1.15
+          }
+        ]
+      },
+      "hairSideL": {
+        "nodes": [
+          {
+            "length": 0.95,
+            "reaction": 1,
+            "damping": 5.5,
+            "stiffness": 46,
+            "scale": 0.85
+          },
+          {
+            "length": 1.25,
+            "reaction": 1.15,
+            "damping": 4.4,
+            "stiffness": 36,
+            "scale": 1.15
+          }
+        ],
+        "asymmetry": {
+          "outwardSign": 1,
+          "inwardKnee": 0.16,
+          "inwardSpan": 0.14,
+          "approachStart": 0.45
+        }
+      },
+      "hairSideR": {
+        "nodes": [
+          {
+            "length": 0.95,
+            "reaction": 1,
+            "damping": 5.5,
+            "stiffness": 46,
+            "scale": 0.85
+          },
+          {
+            "length": 1.25,
+            "reaction": 1.15,
+            "damping": 4.4,
+            "stiffness": 36,
+            "scale": 1.15
+          }
+        ],
+        "asymmetry": {
+          "outwardSign": -1,
+          "inwardKnee": 0.16,
+          "inwardSpan": 0.14,
+          "approachStart": 0.45
+        }
+      },
+      "hairBack": {
+        "nodes": [
+          {
+            "length": 1.15,
+            "reaction": 0.92,
+            "damping": 5,
+            "stiffness": 38,
+            "scale": 0.85
+          },
+          {
+            "length": 1.45,
+            "reaction": 1.1,
+            "damping": 4,
+            "stiffness": 30,
+            "scale": 1.15
+          }
+        ]
+      },
+      "ahoge": {
+        "nodes": [
+          {
+            "length": 0.65,
+            "reaction": 1.45,
+            "damping": 3.6,
+            "stiffness": 68,
+            "scale": 1.15
+          }
+        ]
+      },
+      "catEar": {
+        "nodes": [
+          {
+            "length": 0.6,
+            "reaction": 1.25,
+            "damping": 5.4,
+            "stiffness": 88,
+            "scale": 1
+          }
+        ]
+      },
+      "eyeJellyX": {
+        "nodes": [
+          {
+            "length": 0.55,
+            "reaction": 1.35,
+            "damping": 4.2,
+            "stiffness": 95,
+            "scale": 1
+          }
+        ]
+      },
+      "eyeJellyY": {
+        "nodes": [
+          {
+            "length": 0.55,
+            "reaction": 1.45,
+            "damping": 4,
+            "stiffness": 98,
+            "scale": 1
+          }
+        ]
+      },
+      "lashWiggle": {
+        "nodes": [
+          {
+            "length": 0.45,
+            "reaction": 1.5,
+            "damping": 5.8,
+            "stiffness": 120,
+            "scale": 1
+          }
+        ]
+      },
+      "skirt": {
+        "nodes": [
+          {
+            "length": 1.45,
+            "reaction": 0.95,
+            "damping": 4.3,
+            "stiffness": 32,
+            "scale": 1.05
+          }
+        ]
+      },
+      "ribbon": {
+        "nodes": [
+          {
+            "length": 1.1,
+            "reaction": 1.15,
+            "damping": 3.8,
+            "stiffness": 34,
+            "scale": 0.85
+          },
+          {
+            "length": 1.4,
+            "reaction": 1.35,
+            "damping": 3.1,
+            "stiffness": 26,
+            "scale": 1.2
+          }
+        ]
+      },
+      "tail": {
+        "nodes": [
+          {
+            "length": 1.05,
+            "reaction": 0.9,
+            "damping": 3.4,
+            "stiffness": 28,
+            "scale": 0.85
+          },
+          {
+            "length": 1.35,
+            "reaction": 1.15,
+            "damping": 2.8,
+            "stiffness": 22,
+            "scale": 1.05
+          },
+          {
+            "length": 1.65,
+            "reaction": 1.35,
+            "damping": 2.3,
+            "stiffness": 17,
+            "scale": 1.2
+          }
+        ]
+      }
+    }
+  },
+  "parameters": [
+    {
+      "id": "ParamAngleX",
+      "label": "Angle X",
+      "labelZh": "左右转 (X)",
+      "group": "head",
+      "min": -30,
+      "max": 30,
+      "defaultValue": 0,
+      "step": 0.5,
+      "unit": "°"
+    },
+    {
+      "id": "ParamAngleY",
+      "label": "Angle Y",
+      "labelZh": "上下抬 (Y)",
+      "group": "head",
+      "min": -30,
+      "max": 30,
+      "defaultValue": 0,
+      "step": 0.5,
+      "unit": "°"
+    },
+    {
+      "id": "ParamAngleZ",
+      "label": "Angle Z",
+      "labelZh": "倾斜 (Z)",
+      "group": "head",
+      "min": -30,
+      "max": 30,
+      "defaultValue": 0,
+      "step": 0.5,
+      "unit": "°"
+    },
+    {
+      "id": "ParamEyeLOpen",
+      "label": "Left Eye Open",
+      "labelZh": "左眼开合",
+      "group": "eyes",
+      "min": 0,
+      "max": 1.25,
+      "defaultValue": 1,
+      "step": 0.01
+    },
+    {
+      "id": "ParamEyeROpen",
+      "label": "Right Eye Open",
+      "labelZh": "右眼开合",
+      "group": "eyes",
+      "min": 0,
+      "max": 1.25,
+      "defaultValue": 1,
+      "step": 0.01
+    },
+    {
+      "id": "ParamEyeLSmile",
+      "label": "Left Eye Smile",
+      "labelZh": "左眼微笑",
+      "group": "eyes",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamEyeRSmile",
+      "label": "Right Eye Smile",
+      "labelZh": "右眼微笑",
+      "group": "eyes",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamEyeBallX",
+      "label": "Gaze X",
+      "labelZh": "视线水平",
+      "group": "eyes",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamEyeBallY",
+      "label": "Gaze Y",
+      "labelZh": "视线垂直",
+      "group": "eyes",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamEyeBallDiffX",
+      "label": "Gaze Vergence X",
+      "labelZh": "视线聚散 (X)",
+      "group": "eyes",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamEyeBallDiffY",
+      "label": "Gaze Offset Y",
+      "labelZh": "视线高低差 (Y)",
+      "group": "eyes",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamEyeStarry",
+      "label": "Starry Eyes",
+      "labelZh": "星星眼",
+      "group": "eyes",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamBrowLY",
+      "label": "Left Brow Y",
+      "labelZh": "左眉高低",
+      "group": "brows",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamBrowRY",
+      "label": "Right Brow Y",
+      "labelZh": "右眉高低",
+      "group": "brows",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamBrowLAngle",
+      "label": "Left Brow Angle",
+      "labelZh": "左眉倾角",
+      "group": "brows",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamBrowRAngle",
+      "label": "Right Brow Angle",
+      "labelZh": "右眉倾角",
+      "group": "brows",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamBrowLForm",
+      "label": "Left Brow Arch",
+      "labelZh": "左眉弯曲",
+      "group": "brows",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamBrowRForm",
+      "label": "Right Brow Arch",
+      "labelZh": "右眉弯曲",
+      "group": "brows",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamMouthOpenY",
+      "label": "Mouth Open",
+      "labelZh": "张口幅度",
+      "group": "mouth",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamMouthForm",
+      "label": "Mouth Form",
+      "labelZh": "嘴角弧度",
+      "group": "mouth",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0.25,
+      "step": 0.01
+    },
+    {
+      "id": "ParamMouthFunnel",
+      "label": "Mouth Funnel",
+      "labelZh": "圆唇 (O)",
+      "group": "mouth",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamMouthPucker",
+      "label": "Mouth Pucker",
+      "labelZh": "嘟嘴 (U)",
+      "group": "mouth",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamMouthX",
+      "label": "Mouth X",
+      "labelZh": "嘴角偏移",
+      "group": "mouth",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamMouthTongueOut",
+      "label": "Tongue Out",
+      "labelZh": "吐舌幅度",
+      "group": "mouth",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamMouthPress",
+      "label": "Mouth Press",
+      "labelZh": "抿唇压紧",
+      "group": "mouth",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamMouthShrug",
+      "label": "Mouth Shrug",
+      "labelZh": "耸唇撇嘴",
+      "group": "mouth",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamMouthUpperUp",
+      "label": "Upper Lip Up",
+      "labelZh": "上唇掀开",
+      "group": "mouth",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamMouthLowerDown",
+      "label": "Lower Lip Down",
+      "labelZh": "下唇下拉",
+      "group": "mouth",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamNoseSneer",
+      "label": "Nose Sneer",
+      "labelZh": "皱鼻",
+      "group": "mouth",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamCheekPuff",
+      "label": "Cheek Puff",
+      "labelZh": "鼓腮",
+      "group": "mouth",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.01
+    },
+    {
+      "id": "ParamCheek",
+      "label": "Cheek Blush",
+      "labelZh": "脸颊红晕",
+      "group": "mouth",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0.22,
+      "step": 0.01
+    },
+    {
+      "id": "ParamBodyAngleX",
+      "label": "Body X",
+      "labelZh": "身体左右转",
+      "group": "body",
+      "min": -15,
+      "max": 15,
+      "defaultValue": 0,
+      "step": 0.5,
+      "unit": "°"
+    },
+    {
+      "id": "ParamBodyAngleY",
+      "label": "Body Y",
+      "labelZh": "身体前后仰",
+      "group": "body",
+      "min": -10,
+      "max": 10,
+      "defaultValue": 0,
+      "step": 0.5,
+      "unit": "°"
+    },
+    {
+      "id": "ParamBodyAngleZ",
+      "label": "Body Z",
+      "labelZh": "身体倾斜",
+      "group": "body",
+      "min": -12,
+      "max": 12,
+      "defaultValue": 0,
+      "step": 0.5,
+      "unit": "°"
+    },
+    {
+      "id": "ParamBodyPosX",
+      "label": "Body Pos X",
+      "labelZh": "身体左右移",
+      "group": "body",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.02
+    },
+    {
+      "id": "ParamBodyPosY",
+      "label": "Body Pos Y",
+      "labelZh": "身体上下移",
+      "group": "body",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.02
+    },
+    {
+      "id": "ParamBodyPosZ",
+      "label": "Body Lean Z",
+      "labelZh": "身体前后探",
+      "group": "body",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.02
+    },
+    {
+      "id": "ParamArmL",
+      "label": "Left Arm",
+      "labelZh": "左臂摆动",
+      "group": "body",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.02
+    },
+    {
+      "id": "ParamArmR",
+      "label": "Right Arm",
+      "labelZh": "右臂摆动",
+      "group": "body",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.02
+    },
+    {
+      "id": "ParamEarL",
+      "label": "Left Ear",
+      "labelZh": "左耳姿态",
+      "group": "body",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.02
+    },
+    {
+      "id": "ParamEarR",
+      "label": "Right Ear",
+      "labelZh": "右耳姿态",
+      "group": "body",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.02
+    },
+    {
+      "id": "ParamTailSide",
+      "label": "Tail Side",
+      "labelZh": "尾巴方向",
+      "group": "body",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.02
+    },
+    {
+      "id": "ParamTailPos",
+      "label": "Tail Position",
+      "labelZh": "尾巴位置",
+      "group": "body",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.02
+    },
+    {
+      "id": "ParamTailHeight",
+      "label": "Tail Height",
+      "labelZh": "尾巴高低",
+      "group": "body",
+      "min": -1,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.02
+    },
+    {
+      "id": "ParamTailWag",
+      "label": "Tail Auto-Wag",
+      "labelZh": "尾巴自主摆动",
+      "group": "body",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0,
+      "step": 0.02
+    },
+    {
+      "id": "ParamBreath",
+      "label": "Breath",
+      "labelZh": "呼吸",
+      "group": "body",
+      "min": 0,
+      "max": 1,
+      "defaultValue": 0.5,
+      "step": 0.01
+    },
+    {
+      "id": "ParamCatEarGlow",
+      "label": "Ear / Accent Glow",
+      "labelZh": "耳饰灯效",
+      "group": "body",
+      "min": 0,
+      "max": 1.5,
+      "defaultValue": 0.9,
+      "step": 0.01
+    },
+    {
+      "id": "ParamHairFront",
+      "label": "Bangs",
+      "labelZh": "前刘海",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamHairSide1",
+      "label": "Side Hair Mid",
+      "labelZh": "侧发中段",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamHairSide2",
+      "label": "Side Hair Tip",
+      "labelZh": "侧发发梢",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamHairSideL1",
+      "label": "Side Hair L Mid",
+      "labelZh": "左侧发中段",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamHairSideL2",
+      "label": "Side Hair L Tip",
+      "labelZh": "左侧发发梢",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamHairSideR1",
+      "label": "Side Hair R Mid",
+      "labelZh": "右侧发中段",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamHairSideR2",
+      "label": "Side Hair R Tip",
+      "labelZh": "右侧发发梢",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamHairBack1",
+      "label": "Back Hair Mid",
+      "labelZh": "后发中段",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamHairBack2",
+      "label": "Back Hair Tip",
+      "labelZh": "后发发尾",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamAhoge",
+      "label": "Ahoge",
+      "labelZh": "呆毛",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamCatEarBounce",
+      "label": "Ear / Fin Bounce",
+      "labelZh": "耳饰弹性",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamEarTwitchL",
+      "label": "Left Ear Twitch",
+      "labelZh": "左耳晃动",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamEarTwitchR",
+      "label": "Right Ear Twitch",
+      "labelZh": "右耳晃动",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamEyeJellyX",
+      "label": "Eye Jelly X",
+      "labelZh": "眼部高光 X",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamEyeJellyY",
+      "label": "Eye Jelly Y",
+      "labelZh": "眼部高光 Y",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamLashWiggle",
+      "label": "Lash Wiggle",
+      "labelZh": "睫毛微颤",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamSkirtSway",
+      "label": "Skirt",
+      "labelZh": "裙摆",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamRibbonSway",
+      "label": "Ribbon",
+      "labelZh": "飘带与挂饰",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamTailSway",
+      "label": "Tail Sway",
+      "labelZh": "尾摆",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamBustX",
+      "label": "Bust Sway",
+      "labelZh": "胸部左右摇",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    },
+    {
+      "id": "ParamBustY",
+      "label": "Bust Bounce",
+      "labelZh": "胸部上下摇",
+      "group": "physics",
+      "min": -1.2,
+      "max": 1.2,
+      "defaultValue": 0,
+      "step": 0.01,
+      "readOnlyPhysics": true
+    }
+  ],
+  "expressions": [
+    {
+      "id": "default",
+      "name": "Neutral",
+      "nameZh": "默认",
+      "accent": "#2E66E5",
+      "description": "标准 Live2D 中性待机表情",
+      "params": {
+        "ParamEyeLOpen": 1,
+        "ParamEyeROpen": 1,
+        "ParamEyeLSmile": 0,
+        "ParamEyeRSmile": 0,
+        "ParamEyeStarry": 0,
+        "ParamBrowLY": 0,
+        "ParamBrowRY": 0,
+        "ParamBrowLAngle": 0,
+        "ParamBrowRAngle": 0,
+        "ParamBrowLForm": 0,
+        "ParamBrowRForm": 0,
+        "ParamMouthOpenY": 0,
+        "ParamMouthForm": 0.25,
+        "ParamMouthFunnel": 0,
+        "ParamMouthPucker": 0,
+        "ParamMouthX": 0,
+        "ParamMouthTongueOut": 0,
+        "ParamMouthPress": 0,
+        "ParamMouthShrug": 0,
+        "ParamMouthUpperUp": 0,
+        "ParamMouthLowerDown": 0,
+        "ParamNoseSneer": 0,
+        "ParamCheekPuff": 0,
+        "ParamCheek": 0.22,
+        "ParamCatEarGlow": 0.9
+      }
+    },
+    {
+      "id": "happy",
+      "name": "Happy",
+      "nameZh": "开心",
+      "accent": "#3BA0F2",
+      "description": "元气开口笑 · 设定集 HAPPY",
+      "params": {
+        "ParamEyeLOpen": 0.94,
+        "ParamEyeROpen": 0.94,
+        "ParamEyeLSmile": 0.72,
+        "ParamEyeRSmile": 0.72,
+        "ParamEyeStarry": 0.35,
+        "ParamBrowLY": 0.45,
+        "ParamBrowRY": 0.45,
+        "ParamBrowLAngle": 0.22,
+        "ParamBrowRAngle": 0.22,
+        "ParamBrowLForm": 0.35,
+        "ParamBrowRForm": 0.35,
+        "ParamMouthOpenY": 0.86,
+        "ParamMouthForm": 1,
+        "ParamMouthFunnel": 0.1,
+        "ParamMouthPucker": 0,
+        "ParamMouthX": 0,
+        "ParamMouthTongueOut": 0,
+        "ParamMouthPress": 0,
+        "ParamMouthShrug": 0,
+        "ParamMouthUpperUp": 0,
+        "ParamMouthLowerDown": 0,
+        "ParamNoseSneer": 0,
+        "ParamCheekPuff": 0,
+        "ParamCheek": 0.85,
+        "ParamCatEarGlow": 1.38
+      }
+    },
+    {
+      "id": "focused",
+      "name": "Focused",
+      "nameZh": "专注",
+      "accent": "#1D2C59",
+      "description": "冷静思索 · 设定集 FOCUSED",
+      "params": {
+        "ParamEyeLOpen": 0.82,
+        "ParamEyeROpen": 0.82,
+        "ParamEyeLSmile": 0,
+        "ParamEyeRSmile": 0,
+        "ParamEyeStarry": 0,
+        "ParamBrowLY": -0.35,
+        "ParamBrowRY": -0.35,
+        "ParamBrowLAngle": -0.45,
+        "ParamBrowRAngle": -0.45,
+        "ParamBrowLForm": -0.35,
+        "ParamBrowRForm": -0.35,
+        "ParamMouthOpenY": 0,
+        "ParamMouthForm": -0.38,
+        "ParamMouthFunnel": 0,
+        "ParamMouthPucker": 0.18,
+        "ParamMouthX": 0,
+        "ParamMouthTongueOut": 0,
+        "ParamMouthPress": 0,
+        "ParamMouthShrug": 0,
+        "ParamMouthUpperUp": 0,
+        "ParamMouthLowerDown": 0,
+        "ParamNoseSneer": 0,
+        "ParamCheekPuff": 0,
+        "ParamCheek": 0.1,
+        "ParamCatEarGlow": 1.05
+      }
+    },
+    {
+      "id": "amused",
+      "name": "Amused",
+      "nameZh": "俏皮眨眼",
+      "accent": "#6EF24C",
+      "description": "单眼 Wink + 歪嘴俏皮笑 · AMUSED",
+      "params": {
+        "ParamEyeLOpen": 0,
+        "ParamEyeROpen": 1.02,
+        "ParamEyeLSmile": 1,
+        "ParamEyeRSmile": 0.4,
+        "ParamEyeStarry": 0.25,
+        "ParamBrowLY": 0.22,
+        "ParamBrowRY": 0.45,
+        "ParamBrowLAngle": 0.32,
+        "ParamBrowRAngle": 0.15,
+        "ParamBrowLForm": 0.25,
+        "ParamBrowRForm": 0.35,
+        "ParamMouthOpenY": 0.52,
+        "ParamMouthForm": 0.92,
+        "ParamMouthFunnel": 0,
+        "ParamMouthPucker": 0,
+        "ParamMouthX": 0.45,
+        "ParamMouthTongueOut": 0,
+        "ParamMouthPress": 0,
+        "ParamMouthShrug": 0,
+        "ParamMouthUpperUp": 0,
+        "ParamMouthLowerDown": 0,
+        "ParamNoseSneer": 0,
+        "ParamCheekPuff": 0,
+        "ParamCheek": 0.72,
+        "ParamCatEarGlow": 1.28
+      }
+    },
+    {
+      "id": "sleepy",
+      "name": "Sleepy",
+      "nameZh": "困倦",
+      "accent": "#7E93BE",
+      "description": "轻闭双眼微张嘴 · SLEEPY",
+      "params": {
+        "ParamEyeLOpen": 0,
+        "ParamEyeROpen": 0,
+        "ParamEyeLSmile": 0.12,
+        "ParamEyeRSmile": 0.12,
+        "ParamEyeStarry": 0,
+        "ParamBrowLY": -0.28,
+        "ParamBrowRY": -0.28,
+        "ParamBrowLAngle": 0.45,
+        "ParamBrowRAngle": 0.45,
+        "ParamBrowLForm": -0.15,
+        "ParamBrowRForm": -0.15,
+        "ParamMouthOpenY": 0.24,
+        "ParamMouthForm": -0.22,
+        "ParamMouthFunnel": 0.55,
+        "ParamMouthPucker": 0.35,
+        "ParamMouthX": 0,
+        "ParamMouthTongueOut": 0,
+        "ParamMouthPress": 0,
+        "ParamMouthShrug": 0,
+        "ParamMouthUpperUp": 0,
+        "ParamMouthLowerDown": 0,
+        "ParamNoseSneer": 0,
+        "ParamCheekPuff": 0,
+        "ParamCheek": 0.52,
+        "ParamCatEarGlow": 0.32
+      }
+    },
+    {
+      "id": "shy",
+      "name": "Pout / Shy",
+      "nameZh": "鼓腮害羞",
+      "accent": "#F472B6",
+      "description": "脸颊鼓起 + 泛红害羞嘟嘴",
+      "params": {
+        "ParamEyeLOpen": 0.92,
+        "ParamEyeROpen": 0.92,
+        "ParamEyeLSmile": 0.25,
+        "ParamEyeRSmile": 0.25,
+        "ParamEyeStarry": 0,
+        "ParamBrowLY": 0.2,
+        "ParamBrowRY": 0.2,
+        "ParamBrowLAngle": 0.55,
+        "ParamBrowRAngle": 0.55,
+        "ParamBrowLForm": 0.4,
+        "ParamBrowRForm": 0.4,
+        "ParamMouthOpenY": 0.18,
+        "ParamMouthForm": -0.5,
+        "ParamMouthFunnel": 0.4,
+        "ParamMouthPucker": 0.95,
+        "ParamMouthX": -0.25,
+        "ParamMouthTongueOut": 0,
+        "ParamMouthPress": 0,
+        "ParamMouthShrug": 0,
+        "ParamMouthUpperUp": 0,
+        "ParamMouthLowerDown": 0,
+        "ParamNoseSneer": 0,
+        "ParamCheekPuff": 0.92,
+        "ParamCheek": 1,
+        "ParamCatEarGlow": 0.72
+      }
+    },
+    {
+      "id": "surprised",
+      "name": "Starry / Wow",
+      "nameZh": "星芒惊喜",
+      "accent": "#5FD3F3",
+      "description": "星芒亮眼 + 圆唇 O 型 + 耳饰高亮",
+      "params": {
+        "ParamEyeLOpen": 1.22,
+        "ParamEyeROpen": 1.22,
+        "ParamEyeLSmile": 0.15,
+        "ParamEyeRSmile": 0.15,
+        "ParamEyeStarry": 1,
+        "ParamBrowLY": 0.9,
+        "ParamBrowRY": 0.9,
+        "ParamBrowLAngle": 0.35,
+        "ParamBrowRAngle": 0.35,
+        "ParamBrowLForm": 0.65,
+        "ParamBrowRForm": 0.65,
+        "ParamMouthOpenY": 0.82,
+        "ParamMouthForm": -0.25,
+        "ParamMouthFunnel": 0.92,
+        "ParamMouthPucker": 0.45,
+        "ParamMouthX": 0,
+        "ParamMouthTongueOut": 0,
+        "ParamMouthPress": 0,
+        "ParamMouthShrug": 0,
+        "ParamMouthUpperUp": 0,
+        "ParamMouthLowerDown": 0,
+        "ParamNoseSneer": 0,
+        "ParamCheekPuff": 0,
+        "ParamCheek": 0.58,
+        "ParamCatEarGlow": 1.5
+      }
+    },
+    {
+      "id": "smug",
+      "name": "Smug",
+      "nameZh": "得意坏笑",
+      "accent": "#A78BFA",
+      "description": "半眯眼 + 歪嘴自信笑",
+      "params": {
+        "ParamEyeLOpen": 0.72,
+        "ParamEyeROpen": 0.66,
+        "ParamEyeLSmile": 0.45,
+        "ParamEyeRSmile": 0.45,
+        "ParamEyeStarry": 0,
+        "ParamBrowLY": 0.32,
+        "ParamBrowRY": -0.22,
+        "ParamBrowLAngle": -0.35,
+        "ParamBrowRAngle": -0.15,
+        "ParamBrowLForm": 0.25,
+        "ParamBrowRForm": -0.25,
+        "ParamMouthOpenY": 0,
+        "ParamMouthForm": 0.85,
+        "ParamMouthFunnel": 0,
+        "ParamMouthPucker": 0,
+        "ParamMouthX": 0.72,
+        "ParamMouthTongueOut": 0,
+        "ParamMouthPress": 0,
+        "ParamMouthShrug": 0,
+        "ParamMouthUpperUp": 0,
+        "ParamMouthLowerDown": 0,
+        "ParamNoseSneer": 0,
+        "ParamCheekPuff": 0,
+        "ParamCheek": 0.32,
+        "ParamCatEarGlow": 1.2
+      }
+    }
+  ],
+  "tracking": {
+    "mirror": true,
+    "smoothing": 0.35,
+    "headSensitivity": 1.15,
+    "eyeSensitivity": 1.15,
+    "mouthSensitivity": 1.15
+  },
+  "head9AxisRef": "head9axis.json",
+  "parts": [
+    {
+      "id": "hair_back_outer_R",
+      "name": "Bottom Outer Rear Hair Backing R (g00)",
+      "nameZh": "最底层外层白青后发兜底（右）",
+      "group": "hair",
+      "role": "HAIR_BACK_STRAND",
+      "layer": "hair_back_outer_R",
+      "zIndex": 0,
+      "pivot": [
+        477,
+        294
+      ],
+      "bounds": {
+        "x": 399,
+        "y": 272,
+        "w": 99,
+        "h": 142
+      },
+      "meshCols": 10,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 1,
+      "physicsScale": 0.35
+    },
+    {
+      "id": "hair_back_outer_L",
+      "name": "Bottom Outer Rear Hair Backing L (g00)",
+      "nameZh": "最底层外层白青后发兜底（左）",
+      "group": "hair",
+      "role": "HAIR_BACK_STRAND",
+      "layer": "hair_back_outer_L",
+      "zIndex": 1,
+      "pivot": [
+        519,
+        294
+      ],
+      "bounds": {
+        "x": 499,
+        "y": 272,
+        "w": 99,
+        "h": 142
+      },
+      "meshCols": 10,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 1,
+      "physicsScale": 0.35
+    },
+    {
+      "id": "back_hair",
+      "name": "Inner Dark Back Hair Core (g01)",
+      "nameZh": "内层深色长后发主体（顶部收敛）",
+      "group": "hair",
+      "role": "BACK_HAIR_WARP",
+      "layer": "back_hair",
+      "zIndex": 2,
+      "pivot": [
+        498.96,
+        301
+      ],
+      "bounds": {
+        "x": 270,
+        "y": 239,
+        "w": 457,
+        "h": 567
+      },
+      "meshCols": 16,
+      "meshRows": 16,
+      "visible": true,
+      "opacity": 1,
+      "physicsScale": 0.55
+    },
+    {
+      "id": "hair_back_strand_R_mid",
+      "name": "Inner Dark Back Hair Mid Strand R (g02)",
+      "nameZh": "内层深色后发中股飘发（右）",
+      "group": "hair",
+      "role": "HAIR_BACK_STRAND",
+      "layer": "hair_back_strand_R_mid",
+      "zIndex": 3,
+      "pivot": [
+        455,
+        345
+      ],
+      "bounds": {
+        "x": 286,
+        "y": 325,
+        "w": 184,
+        "h": 363
+      },
+      "meshCols": 8,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1,
+      "physicsScale": 0.6
+    },
+    {
+      "id": "hair_back_strand_L_mid",
+      "name": "Inner Dark Back Hair Mid Strand L (g02)",
+      "nameZh": "内层深色后发中股飘发（左）",
+      "group": "hair",
+      "role": "HAIR_BACK_STRAND",
+      "layer": "hair_back_strand_L_mid",
+      "zIndex": 4,
+      "pivot": [
+        541,
+        345
+      ],
+      "bounds": {
+        "x": 527,
+        "y": 325,
+        "w": 184,
+        "h": 363
+      },
+      "meshCols": 8,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1,
+      "physicsScale": 0.6
+    },
+    {
+      "id": "hair_back_strand_R_outer",
+      "name": "Inner Dark Back Hair Outer Wisps R (g03+g04)",
+      "nameZh": "内层深色后发外股飘丝（右）",
+      "group": "hair",
+      "role": "HAIR_BACK_STRAND",
+      "layer": "hair_back_strand_R_outer",
+      "zIndex": 5,
+      "pivot": [
+        451,
+        294
+      ],
+      "bounds": {
+        "x": 265,
+        "y": 272,
+        "w": 199,
+        "h": 378
+      },
+      "meshCols": 8,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1,
+      "physicsScale": 0.62
+    },
+    {
+      "id": "hair_back_strand_L_outer",
+      "name": "Inner Dark Back Hair Outer Wisps L (g03+g04)",
+      "nameZh": "内层深色后发外股飘丝（左）",
+      "group": "hair",
+      "role": "HAIR_BACK_STRAND",
+      "layer": "hair_back_strand_L_outer",
+      "zIndex": 6,
+      "pivot": [
+        545,
+        294
+      ],
+      "bounds": {
+        "x": 532,
+        "y": 272,
+        "w": 200,
+        "h": 378
+      },
+      "meshCols": 8,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1,
+      "physicsScale": 0.62
+    },
+    {
+      "id": "tail",
+      "name": "Fluffy White-Teal Tail (g07)",
+      "nameZh": "白青毛绒尾巴（独立摆动）",
+      "group": "accessory",
+      "role": "TAIL",
+      "layer": "tail",
+      "zIndex": 7,
+      "pivot": [
+        559,
+        788
+      ],
+      "bounds": {
+        "x": 539,
+        "y": 760,
+        "w": 244,
+        "h": 222
+      },
+      "meshCols": 10,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "arm_R",
+      "name": "Right Jersey Sleeve & Hand",
+      "nameZh": "右运动服长袖与手部",
+      "group": "body",
+      "role": "ARM_LIMB",
+      "layer": "arm_R",
+      "zIndex": 8,
+      "pivot": [
+        442,
+        445
+      ],
+      "bounds": {
+        "x": 267,
+        "y": 407,
+        "w": 198,
+        "h": 384
+      },
+      "meshCols": 10,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "arm_L",
+      "name": "Left Jersey Sleeve & Hand",
+      "nameZh": "左运动服长袖与手部",
+      "group": "body",
+      "role": "ARM_LIMB",
+      "layer": "arm_L",
+      "zIndex": 9,
+      "pivot": [
+        557,
+        445
+      ],
+      "bounds": {
+        "x": 535,
+        "y": 407,
+        "w": 195,
+        "h": 384
+      },
+      "meshCols": 10,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "collar_back",
+      "name": "Back Standing Collar Lining (g05)",
+      "nameZh": "后立领内衬",
+      "group": "body",
+      "role": "CHEST_ACCESSORY",
+      "layer": "collar_back",
+      "zIndex": 10,
+      "pivot": [
+        498.96,
+        408
+      ],
+      "bounds": {
+        "x": 460,
+        "y": 382,
+        "w": 79,
+        "h": 22
+      },
+      "meshCols": 8,
+      "meshRows": 4,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "body_inner",
+      "name": "Neck, Legs, Loose Socks & Shoes (g06+g08)",
+      "nameZh": "脖颈躯干与腿部鞋袜",
+      "group": "body",
+      "role": "BODY_INNER",
+      "layer": "body_inner",
+      "zIndex": 11,
+      "pivot": [
+        498.96,
+        408
+      ],
+      "bounds": {
+        "x": 390,
+        "y": 344,
+        "w": 214,
+        "h": 890
+      },
+      "meshCols": 16,
+      "meshRows": 36,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "neck_shadow",
+      "name": "Dynamic Chin Cast Shadow",
+      "nameZh": "动态下颌颈影（蒙版裁剪）",
+      "group": "body",
+      "role": "NECK_SHADOW",
+      "layer": "neck_shadow",
+      "zIndex": 12,
+      "pivot": [
+        498.96,
+        384
+      ],
+      "bounds": {
+        "x": 454,
+        "y": 353,
+        "w": 91,
+        "h": 47
+      },
+      "meshCols": 24,
+      "meshRows": 16,
+      "visible": true,
+      "opacity": 1,
+      "clipBy": "body_inner"
+    },
+    {
+      "id": "jacket_torso",
+      "name": "Jersey Maid Dress Base (g09)",
+      "nameZh": "运动服女仆连衣裙主体",
+      "group": "body",
+      "role": "JACKET_TORSO",
+      "layer": "jacket_torso",
+      "zIndex": 13,
+      "pivot": [
+        498.96,
+        416
+      ],
+      "bounds": {
+        "x": 373,
+        "y": 382,
+        "w": 251,
+        "h": 436
+      },
+      "meshCols": 14,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "bodice_chest",
+      "name": "Standalone Soft Sporty Bust (Soft Physics)",
+      "nameZh": "独立胸部图层（运动服柔光软体）",
+      "group": "body",
+      "role": "CHEST_ACCESSORY",
+      "layer": "bodice_chest",
+      "zIndex": 14,
+      "pivot": [
+        498.96,
+        496
+      ],
+      "bounds": {
+        "x": 417,
+        "y": 434,
+        "w": 163,
+        "h": 129
+      },
+      "meshCols": 16,
+      "meshRows": 16,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "shoulder_lace_R",
+      "name": "Right Ruffled Apron Strap (Bust-Synced)",
+      "nameZh": "右白色荷叶边背带（胸部联动）",
+      "group": "body",
+      "role": "CHEST_ACCESSORY",
+      "layer": "shoulder_lace_R",
+      "zIndex": 15,
+      "pivot": [
+        436,
+        414.56
+      ],
+      "bounds": {
+        "x": 403,
+        "y": 398,
+        "w": 67,
+        "h": 186
+      },
+      "meshCols": 8,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "shoulder_lace_L",
+      "name": "Left Ruffled Apron Strap (Bust-Synced)",
+      "nameZh": "左白色荷叶边背带（胸部联动）",
+      "group": "body",
+      "role": "CHEST_ACCESSORY",
+      "layer": "shoulder_lace_L",
+      "zIndex": 16,
+      "pivot": [
+        562.5,
+        413.64
+      ],
+      "bounds": {
+        "x": 528,
+        "y": 397,
+        "w": 70,
+        "h": 187
+      },
+      "meshCols": 8,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "collar_zipper",
+      "name": "Teal Standing Collar Zipper Pull",
+      "nameZh": "领口青色拉链头（独立配饰）",
+      "group": "accessory",
+      "role": "CHEST_ACCESSORY",
+      "layer": "collar_zipper",
+      "zIndex": 17,
+      "pivot": [
+        499.5,
+        412
+      ],
+      "bounds": {
+        "x": 492,
+        "y": 407,
+        "w": 15,
+        "h": 28
+      },
+      "meshCols": 4,
+      "meshRows": 6,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "badge_chest",
+      "name": "Chest Ribbon & ID Badge",
+      "nameZh": "胸口青色蝴蝶结与“I”字胸牌（独立配饰）",
+      "group": "accessory",
+      "role": "CHEST_ACCESSORY",
+      "layer": "badge_chest",
+      "zIndex": 18,
+      "pivot": [
+        528.5,
+        476
+      ],
+      "bounds": {
+        "x": 511,
+        "y": 467,
+        "w": 35,
+        "h": 48
+      },
+      "meshCols": 6,
+      "meshRows": 8,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "skirt_pleated",
+      "name": "White Ruffled Maid Apron (g09)",
+      "nameZh": "白色荷叶边围裙",
+      "group": "body",
+      "role": "SKIRT_PLEATED",
+      "layer": "skirt_pleated",
+      "zIndex": 19,
+      "pivot": [
+        499.5,
+        584
+      ],
+      "bounds": {
+        "x": 381,
+        "y": 570,
+        "w": 238,
+        "h": 204
+      },
+      "meshCols": 16,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "skirt_ribbon_tassel",
+      "name": "Apron Silver Ring & Teal Tassel Tag",
+      "nameZh": "围裙青色流苏吊牌（独立摆动配饰）",
+      "group": "accessory",
+      "role": "CLOTH_SWAY",
+      "layer": "skirt_ribbon_tassel",
+      "zIndex": 20,
+      "pivot": [
+        558.5,
+        599
+      ],
+      "bounds": {
+        "x": 548,
+        "y": 592,
+        "w": 27,
+        "h": 116
+      },
+      "meshCols": 4,
+      "meshRows": 12,
+      "visible": true,
+      "opacity": 1,
+      "physicsScale": 1
+    },
+    {
+      "id": "hair_side_R_back",
+      "name": "Mid-Rear White Side Hair Backing R (g10)",
+      "nameZh": "脸后中层白发鬓发兜底（右）",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_R_back",
+      "zIndex": 21,
+      "pivot": [
+        454,
+        234
+      ],
+      "bounds": {
+        "x": 389,
+        "y": 214,
+        "w": 78,
+        "h": 191
+      },
+      "meshCols": 8,
+      "meshRows": 12,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "hair_side_L_back",
+      "name": "Mid-Rear White Side Hair Backing L (g10)",
+      "nameZh": "脸后中层白发鬓发兜底（左）",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_L_back",
+      "zIndex": 22,
+      "pivot": [
+        543,
+        234
+      ],
+      "bounds": {
+        "x": 531,
+        "y": 214,
+        "w": 77,
+        "h": 191
+      },
+      "meshCols": 8,
+      "meshRows": 12,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "hair_side_R_dark_inner",
+      "name": "Chest-Front Dark Hair Inner R (g11+g12)",
+      "nameZh": "右胸前深色内层长发（内股）",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_R_dark_inner",
+      "zIndex": 23,
+      "pivot": [
+        446.94,
+        231
+      ],
+      "bounds": {
+        "x": 418,
+        "y": 217,
+        "w": 71,
+        "h": 248
+      },
+      "meshCols": 8,
+      "meshRows": 16,
+      "visible": true,
+      "opacity": 1,
+      "physicsScale": 0.42
+    },
+    {
+      "id": "hair_side_L_dark_inner",
+      "name": "Chest-Front Dark Hair Inner L (g11+g12)",
+      "nameZh": "左胸前深色内层长发（内股）",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_L_dark_inner",
+      "zIndex": 24,
+      "pivot": [
+        549.99,
+        231
+      ],
+      "bounds": {
+        "x": 510,
+        "y": 217,
+        "w": 69,
+        "h": 248
+      },
+      "meshCols": 8,
+      "meshRows": 16,
+      "visible": true,
+      "opacity": 1,
+      "physicsScale": 0.42
+    },
+    {
+      "id": "hair_side_R_dark_outer",
+      "name": "Chest-Front Dark Hair Outer R (g13+g14)",
+      "nameZh": "右胸前深色内层长发（外股）",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_R_dark_outer",
+      "zIndex": 25,
+      "pivot": [
+        445.18,
+        223
+      ],
+      "bounds": {
+        "x": 413,
+        "y": 209,
+        "w": 81,
+        "h": 295
+      },
+      "meshCols": 8,
+      "meshRows": 16,
+      "visible": true,
+      "opacity": 1,
+      "physicsScale": 0.48
+    },
+    {
+      "id": "hair_side_L_dark_outer",
+      "name": "Chest-Front Dark Hair Outer L (g13+g14)",
+      "nameZh": "左胸前深色内层长发（外股）",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_L_dark_outer",
+      "zIndex": 26,
+      "pivot": [
+        551.68,
+        223
+      ],
+      "bounds": {
+        "x": 505,
+        "y": 209,
+        "w": 79,
+        "h": 295
+      },
+      "meshCols": 8,
+      "meshRows": 16,
+      "visible": true,
+      "opacity": 1,
+      "physicsScale": 0.48
+    },
+    {
+      "id": "head_fin_R_back",
+      "name": "Right Animal Ear Outer Shell (g15)",
+      "nameZh": "右兽耳外耳壳（底层）",
+      "group": "accessory",
+      "role": "HEAD_FIN",
+      "layer": "head_fin_R_back",
+      "zIndex": 27,
+      "pivot": [
+        439,
+        267
+      ],
+      "bounds": {
+        "x": 370,
+        "y": 180,
+        "w": 84,
+        "h": 107
+      },
+      "meshCols": 8,
+      "meshRows": 8,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "head_fin_L_back",
+      "name": "Left Animal Ear Outer Shell (g15)",
+      "nameZh": "左兽耳外耳壳（底层）",
+      "group": "accessory",
+      "role": "HEAD_FIN",
+      "layer": "head_fin_L_back",
+      "zIndex": 28,
+      "pivot": [
+        556,
+        268
+      ],
+      "bounds": {
+        "x": 542,
+        "y": 180,
+        "w": 85,
+        "h": 107
+      },
+      "meshCols": 8,
+      "meshRows": 8,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "head_fin_R_fluff",
+      "name": "Right Inner Ear Teal Fluff (g16)",
+      "nameZh": "右兽耳内侧青色绒毛（中层）",
+      "group": "accessory",
+      "role": "HEAD_FIN",
+      "layer": "head_fin_R_fluff",
+      "zIndex": 29,
+      "pivot": [
+        439,
+        267
+      ],
+      "bounds": {
+        "x": 381,
+        "y": 210,
+        "w": 63,
+        "h": 70
+      },
+      "meshCols": 6,
+      "meshRows": 6,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "head_fin_L_fluff",
+      "name": "Left Inner Ear Teal Fluff (g16)",
+      "nameZh": "左兽耳内侧青色绒毛（中层）",
+      "group": "accessory",
+      "role": "HEAD_FIN",
+      "layer": "head_fin_L_fluff",
+      "zIndex": 30,
+      "pivot": [
+        556,
+        268
+      ],
+      "bounds": {
+        "x": 553,
+        "y": 210,
+        "w": 63,
+        "h": 70
+      },
+      "meshCols": 6,
+      "meshRows": 6,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "head_fin_R_front",
+      "name": "Right Animal Ear Upper Rim (g17)",
+      "nameZh": "右兽耳上缘折边（顶层）",
+      "group": "accessory",
+      "role": "HEAD_FIN",
+      "layer": "head_fin_R_front",
+      "zIndex": 31,
+      "pivot": [
+        439,
+        267
+      ],
+      "bounds": {
+        "x": 369,
+        "y": 179,
+        "w": 106,
+        "h": 82
+      },
+      "meshCols": 6,
+      "meshRows": 6,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "head_fin_L_front",
+      "name": "Left Animal Ear Upper Rim (g17)",
+      "nameZh": "左兽耳上缘折边（顶层）",
+      "group": "accessory",
+      "role": "HEAD_FIN",
+      "layer": "head_fin_L_front",
+      "zIndex": 32,
+      "pivot": [
+        556,
+        268
+      ],
+      "bounds": {
+        "x": 522,
+        "y": 179,
+        "w": 106,
+        "h": 82
+      },
+      "meshCols": 6,
+      "meshRows": 6,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "maid_headdress",
+      "name": "White Frilly Maid Headdress (g20)",
+      "nameZh": "白色荷叶边女仆发箍（位于耳前）",
+      "group": "accessory",
+      "role": "MAID_HEADDRESS",
+      "layer": "maid_headdress",
+      "zIndex": 33,
+      "pivot": [
+        498.96,
+        204
+      ],
+      "bounds": {
+        "x": 399,
+        "y": 170,
+        "w": 199,
+        "h": 136
+      },
+      "meshCols": 12,
+      "meshRows": 8,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "hair_side_R_outer_far608",
+      "name": "Far-Turn Behind-Face Side Wisp R",
+      "nameZh": "右最外层细鬓发（远侧脸后层）",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_R_outer_far608",
+      "zIndex": 34,
+      "pivot": [
+        427,
+        273
+      ],
+      "bounds": {
+        "x": 404,
+        "y": 258,
+        "w": 30,
+        "h": 120
+      },
+      "meshCols": 6,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 1,
+      "angleOpacity": {
+        "x": {
+          "minOpacity": 0,
+          "maxOpacity": 1,
+          "fadeOutStart": -7,
+          "fadeOutEnd": -2
+        }
+      }
+    },
+    {
+      "id": "hair_side_L_outer_far994",
+      "name": "Far-Turn Behind-Face Side Wisp L",
+      "nameZh": "左最外层细鬓发（远侧脸后层）",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_L_outer_far994",
+      "zIndex": 35,
+      "pivot": [
+        569,
+        273
+      ],
+      "bounds": {
+        "x": 563,
+        "y": 259,
+        "w": 30,
+        "h": 119
+      },
+      "meshCols": 6,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 1,
+      "angleOpacity": {
+        "x": {
+          "minOpacity": 0,
+          "maxOpacity": 1,
+          "fadeInStart": 2,
+          "fadeInEnd": 7
+        }
+      }
+    },
+    {
+      "id": "hair_side_R_wing_far132",
+      "name": "Far-Turn Behind-Face Wing Lock R",
+      "nameZh": "右外翘白青翼发（远侧脸后层）",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_R_wing_far132",
+      "zIndex": 36,
+      "pivot": [
+        487,
+        221
+      ],
+      "bounds": {
+        "x": 381,
+        "y": 205,
+        "w": 120,
+        "h": 119
+      },
+      "meshCols": 8,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 1,
+      "angleOpacity": {
+        "x": {
+          "minOpacity": 0,
+          "maxOpacity": 1,
+          "fadeOutStart": -7,
+          "fadeOutEnd": -2
+        }
+      }
+    },
+    {
+      "id": "hair_side_L_wing_far1312",
+      "name": "Far-Turn Behind-Face Wing Lock L",
+      "nameZh": "左外翘白青翼发（远侧脸后层）",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_L_wing_far1312",
+      "zIndex": 37,
+      "pivot": [
+        508,
+        221
+      ],
+      "bounds": {
+        "x": 495,
+        "y": 205,
+        "w": 121,
+        "h": 119
+      },
+      "meshCols": 8,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 1,
+      "angleOpacity": {
+        "x": {
+          "minOpacity": 0,
+          "maxOpacity": 1,
+          "fadeInStart": 2,
+          "fadeInEnd": 7
+        }
+      }
+    },
+    {
+      "id": "hair_side_R_far1730",
+      "name": "Far-Turn Behind-Face Main Side Hair R",
+      "nameZh": "右外层白青主鬓发（远侧脸后层）",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_R_far1730",
+      "zIndex": 38,
+      "pivot": [
+        473,
+        219
+      ],
+      "bounds": {
+        "x": 408,
+        "y": 199,
+        "w": 82,
+        "h": 191
+      },
+      "meshCols": 8,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1,
+      "angleOpacity": {
+        "x": {
+          "minOpacity": 0,
+          "maxOpacity": 1,
+          "fadeOutStart": -7,
+          "fadeOutEnd": -2
+        }
+      }
+    },
+    {
+      "id": "hair_side_L_far1533",
+      "name": "Far-Turn Behind-Face Main Side Hair L",
+      "nameZh": "左外层白青主鬓发（远侧脸后层）",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_L_far1533",
+      "zIndex": 39,
+      "pivot": [
+        523,
+        219
+      ],
+      "bounds": {
+        "x": 507,
+        "y": 199,
+        "w": 82,
+        "h": 191
+      },
+      "meshCols": 8,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1,
+      "angleOpacity": {
+        "x": {
+          "minOpacity": 0,
+          "maxOpacity": 1,
+          "fadeInStart": 2,
+          "fadeInEnd": 7
+        }
+      }
+    },
+    {
+      "id": "face_base",
+      "name": "Earless Face Base (g18)",
+      "nameZh": "无耳脸部底模（3D 转向曲面）",
+      "group": "head",
+      "role": "FACE_BASE",
+      "layer": "face_base",
+      "zIndex": 40,
+      "pivot": [
+        498.96,
+        386
+      ],
+      "bounds": {
+        "x": 422,
+        "y": 212,
+        "w": 156,
+        "h": 181
+      },
+      "meshCols": 14,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "nose",
+      "name": "Nose Dot",
+      "nameZh": "鼻尖（高景深视差）",
+      "group": "face",
+      "role": "NOSE",
+      "layer": "nose",
+      "zIndex": 41,
+      "pivot": [
+        498.43,
+        346.02
+      ],
+      "bounds": {
+        "x": 496,
+        "y": 343,
+        "w": 6,
+        "h": 7
+      },
+      "meshCols": 2,
+      "meshRows": 2,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "eye_R_sclera",
+      "name": "Right Sclera (Mask)",
+      "nameZh": "右眼眼白（蒙版）",
+      "group": "face",
+      "role": "EYE_SCLERA",
+      "layer": "eye_R_sclera",
+      "zIndex": 42,
+      "pivot": [
+        465.9,
+        322.38
+      ],
+      "bounds": {
+        "x": 445,
+        "y": 311,
+        "w": 38,
+        "h": 26
+      },
+      "meshCols": 8,
+      "meshRows": 4,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "eye_L_sclera",
+      "name": "Left Sclera (Mask)",
+      "nameZh": "左眼眼白（蒙版）",
+      "group": "face",
+      "role": "EYE_SCLERA",
+      "layer": "eye_L_sclera",
+      "zIndex": 43,
+      "pivot": [
+        532.02,
+        322.42
+      ],
+      "bounds": {
+        "x": 516,
+        "y": 311,
+        "w": 38,
+        "h": 26
+      },
+      "meshCols": 8,
+      "meshRows": 4,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "eye_R_iris",
+      "name": "Right Amber Iris (Jelly)",
+      "nameZh": "右眼琥珀虹膜（果冻物理）",
+      "group": "face",
+      "role": "EYE_IRIS",
+      "layer": "eye_R_iris",
+      "zIndex": 44,
+      "pivot": [
+        465.9,
+        322.38
+      ],
+      "bounds": {
+        "x": 452,
+        "y": 307,
+        "w": 28,
+        "h": 31
+      },
+      "meshCols": 6,
+      "meshRows": 6,
+      "visible": true,
+      "opacity": 1,
+      "clipBy": "eye_R_sclera"
+    },
+    {
+      "id": "eye_L_iris",
+      "name": "Left Amber Iris (Jelly)",
+      "nameZh": "左眼琥珀虹膜（果冻物理）",
+      "group": "face",
+      "role": "EYE_IRIS",
+      "layer": "eye_L_iris",
+      "zIndex": 45,
+      "pivot": [
+        532.02,
+        322.42
+      ],
+      "bounds": {
+        "x": 519,
+        "y": 307,
+        "w": 28,
+        "h": 31
+      },
+      "meshCols": 6,
+      "meshRows": 6,
+      "visible": true,
+      "opacity": 1,
+      "clipBy": "eye_L_sclera"
+    },
+    {
+      "id": "eye_R_highlight_sub",
+      "name": "Right Sub Highlight",
+      "nameZh": "右眼次高光",
+      "group": "face",
+      "role": "EYE_HIGHLIGHT_SUB",
+      "layer": "eye_R_highlight_sub",
+      "zIndex": 46,
+      "pivot": [
+        465.9,
+        322.38
+      ],
+      "bounds": {
+        "x": 470,
+        "y": 327,
+        "w": 7,
+        "h": 7
+      },
+      "meshCols": 4,
+      "meshRows": 4,
+      "visible": true,
+      "opacity": 1,
+      "clipBy": "eye_R_sclera"
+    },
+    {
+      "id": "eye_L_highlight_sub",
+      "name": "Left Sub Highlight",
+      "nameZh": "左眼次高光",
+      "group": "face",
+      "role": "EYE_HIGHLIGHT_SUB",
+      "layer": "eye_L_highlight_sub",
+      "zIndex": 47,
+      "pivot": [
+        532.02,
+        322.42
+      ],
+      "bounds": {
+        "x": 535,
+        "y": 327,
+        "w": 7,
+        "h": 7
+      },
+      "meshCols": 4,
+      "meshRows": 4,
+      "visible": true,
+      "opacity": 1,
+      "clipBy": "eye_L_sclera"
+    },
+    {
+      "id": "eye_R_highlight_main",
+      "name": "Right Main Highlight",
+      "nameZh": "右眼主高光",
+      "group": "face",
+      "role": "EYE_HIGHLIGHT_MAIN",
+      "layer": "eye_R_highlight_main",
+      "zIndex": 48,
+      "pivot": [
+        465.9,
+        322.38
+      ],
+      "bounds": {
+        "x": 455,
+        "y": 314,
+        "w": 12,
+        "h": 11
+      },
+      "meshCols": 4,
+      "meshRows": 4,
+      "visible": true,
+      "opacity": 1,
+      "clipBy": "eye_R_sclera"
+    },
+    {
+      "id": "eye_L_highlight_main",
+      "name": "Left Main Highlight",
+      "nameZh": "左眼主高光",
+      "group": "face",
+      "role": "EYE_HIGHLIGHT_MAIN",
+      "layer": "eye_L_highlight_main",
+      "zIndex": 49,
+      "pivot": [
+        532.02,
+        322.42
+      ],
+      "bounds": {
+        "x": 520,
+        "y": 314,
+        "w": 12,
+        "h": 11
+      },
+      "meshCols": 4,
+      "meshRows": 4,
+      "visible": true,
+      "opacity": 1,
+      "clipBy": "eye_L_sclera"
+    },
+    {
+      "id": "eye_R_starry",
+      "name": "Right Starry Sparkle",
+      "nameZh": "右眼金青星芒（星星眼）",
+      "group": "face",
+      "role": "EYE_STARRY",
+      "layer": "eye_R_starry",
+      "zIndex": 50,
+      "pivot": [
+        465.9,
+        322.38
+      ],
+      "bounds": {
+        "x": 455,
+        "y": 311,
+        "w": 23,
+        "h": 23
+      },
+      "meshCols": 4,
+      "meshRows": 4,
+      "visible": true,
+      "opacity": 1,
+      "clipBy": "eye_R_sclera"
+    },
+    {
+      "id": "eye_L_starry",
+      "name": "Left Starry Sparkle",
+      "nameZh": "左眼金青星芒（星星眼）",
+      "group": "face",
+      "role": "EYE_STARRY",
+      "layer": "eye_L_starry",
+      "zIndex": 51,
+      "pivot": [
+        532.02,
+        322.42
+      ],
+      "bounds": {
+        "x": 521,
+        "y": 311,
+        "w": 23,
+        "h": 23
+      },
+      "meshCols": 4,
+      "meshRows": 4,
+      "visible": true,
+      "opacity": 1,
+      "clipBy": "eye_L_sclera"
+    },
+    {
+      "id": "eye_R_lashes_lower",
+      "name": "Right Lower Lash",
+      "nameZh": "右眼下睫毛",
+      "group": "face",
+      "role": "EYE_LASHES_LOWER",
+      "layer": "eye_R_lashes_lower",
+      "zIndex": 52,
+      "pivot": [
+        465.9,
+        322.38
+      ],
+      "bounds": {
+        "x": 450,
+        "y": 330,
+        "w": 26,
+        "h": 8
+      },
+      "meshCols": 6,
+      "meshRows": 2,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "eye_L_lashes_lower",
+      "name": "Left Lower Lash",
+      "nameZh": "左眼下睫毛",
+      "group": "face",
+      "role": "EYE_LASHES_LOWER",
+      "layer": "eye_L_lashes_lower",
+      "zIndex": 53,
+      "pivot": [
+        532.02,
+        322.42
+      ],
+      "bounds": {
+        "x": 522,
+        "y": 330,
+        "w": 26,
+        "h": 8
+      },
+      "meshCols": 6,
+      "meshRows": 2,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "eye_R_lashes_upper",
+      "name": "Right Upper Lash (Path Bend)",
+      "nameZh": "右眼上睫毛（路径弯曲）",
+      "group": "face",
+      "role": "EYE_LASHES_UPPER",
+      "layer": "eye_R_lashes_upper",
+      "zIndex": 54,
+      "pivot": [
+        465.9,
+        322.38
+      ],
+      "bounds": {
+        "x": 436,
+        "y": 304,
+        "w": 48,
+        "h": 27
+      },
+      "meshCols": 24,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "eye_L_lashes_upper",
+      "name": "Left Upper Lash (Path Bend)",
+      "nameZh": "左眼上睫毛（路径弯曲）",
+      "group": "face",
+      "role": "EYE_LASHES_UPPER",
+      "layer": "eye_L_lashes_upper",
+      "zIndex": 55,
+      "pivot": [
+        532.02,
+        322.42
+      ],
+      "bounds": {
+        "x": 514,
+        "y": 304,
+        "w": 48,
+        "h": 27
+      },
+      "meshCols": 24,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "eye_R_crease",
+      "name": "Right Eyelid Crease",
+      "nameZh": "右眼双眼皮褶皱",
+      "group": "face",
+      "role": "EYE_CREASE",
+      "layer": "eye_R_crease",
+      "zIndex": 56,
+      "pivot": [
+        465.9,
+        322.38
+      ],
+      "bounds": {
+        "x": 452,
+        "y": 302,
+        "w": 31,
+        "h": 11
+      },
+      "meshCols": 6,
+      "meshRows": 2,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "eye_L_crease",
+      "name": "Left Eyelid Crease",
+      "nameZh": "左眼双眼皮褶皱",
+      "group": "face",
+      "role": "EYE_CREASE",
+      "layer": "eye_L_crease",
+      "zIndex": 57,
+      "pivot": [
+        532.02,
+        322.42
+      ],
+      "bounds": {
+        "x": 514,
+        "y": 302,
+        "w": 31,
+        "h": 12
+      },
+      "meshCols": 6,
+      "meshRows": 2,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "eye_R_closed",
+      "name": "Right Closed Smile Eye",
+      "nameZh": "右眼微笑闭眼",
+      "group": "face",
+      "role": "EYE_CLOSED",
+      "layer": "eye_R_closed",
+      "zIndex": 58,
+      "pivot": [
+        465.9,
+        322.38
+      ],
+      "bounds": {
+        "x": 436,
+        "y": 305,
+        "w": 48,
+        "h": 18
+      },
+      "meshCols": 8,
+      "meshRows": 4,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "eye_L_closed",
+      "name": "Left Closed Smile Eye",
+      "nameZh": "左眼微笑闭眼",
+      "group": "face",
+      "role": "EYE_CLOSED",
+      "layer": "eye_L_closed",
+      "zIndex": 59,
+      "pivot": [
+        532.02,
+        322.42
+      ],
+      "bounds": {
+        "x": 514,
+        "y": 304,
+        "w": 48,
+        "h": 19
+      },
+      "meshCols": 8,
+      "meshRows": 4,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "mouth_cavity",
+      "name": "Mouth Cavity (Mask)",
+      "nameZh": "口腔内壁（蒙版）",
+      "group": "face",
+      "role": "MOUTH_CAVITY",
+      "layer": "mouth_cavity",
+      "zIndex": 60,
+      "pivot": [
+        498.96,
+        363.5
+      ],
+      "bounds": {
+        "x": 487,
+        "y": 357,
+        "w": 24,
+        "h": 18
+      },
+      "meshCols": 24,
+      "meshRows": 12,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "mouth_tongue",
+      "name": "Mouth Tongue",
+      "nameZh": "舌头（蒙版裁剪）",
+      "group": "face",
+      "role": "MOUTH_TONGUE",
+      "layer": "mouth_tongue",
+      "zIndex": 61,
+      "pivot": [
+        498.96,
+        363.5
+      ],
+      "bounds": {
+        "x": 488,
+        "y": 364,
+        "w": 22,
+        "h": 13
+      },
+      "meshCols": 16,
+      "meshRows": 8,
+      "visible": true,
+      "opacity": 1,
+      "clipBy": "mouth_cavity"
+    },
+    {
+      "id": "mouth_lip_open",
+      "name": "Lower Lip Outline",
+      "nameZh": "下唇线（连续张口）",
+      "group": "face",
+      "role": "MOUTH_CAVITY",
+      "layer": "mouth_lip_open",
+      "zIndex": 62,
+      "pivot": [
+        498.96,
+        363.5
+      ],
+      "bounds": {
+        "x": 488,
+        "y": 364,
+        "w": 22,
+        "h": 11
+      },
+      "meshCols": 24,
+      "meshRows": 6,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "mouth_pout",
+      "name": "Rounded Pout O/U",
+      "nameZh": "嘟嘴圆唇（备用）",
+      "group": "face",
+      "role": "MOUTH_POUT",
+      "layer": "mouth_pout",
+      "zIndex": 63,
+      "pivot": [
+        498.96,
+        363.5
+      ],
+      "bounds": {
+        "x": 491,
+        "y": 358,
+        "w": 16,
+        "h": 15
+      },
+      "meshCols": 8,
+      "meshRows": 6,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "mouth_tongue_out",
+      "name": "Protruding Tongue",
+      "nameZh": "吐舌头（专用）",
+      "group": "face",
+      "role": "MOUTH_TONGUE_OUT",
+      "layer": "mouth_tongue_out",
+      "zIndex": 64,
+      "pivot": [
+        498.96,
+        363.5
+      ],
+      "bounds": {
+        "x": 490,
+        "y": 362,
+        "w": 18,
+        "h": 19
+      },
+      "meshCols": 12,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 0
+    },
+    {
+      "id": "mouth_closed",
+      "name": "Upper / Closed Lip Line",
+      "nameZh": "上唇/闭口唇线（连续变形）",
+      "group": "face",
+      "role": "MOUTH_CLOSED",
+      "layer": "mouth_closed",
+      "zIndex": 65,
+      "pivot": [
+        498.96,
+        363.5
+      ],
+      "bounds": {
+        "x": 488,
+        "y": 361,
+        "w": 22,
+        "h": 6
+      },
+      "meshCols": 24,
+      "meshRows": 4,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "brow_R",
+      "name": "Right Eyebrow",
+      "nameZh": "右眉毛（三点曲线）",
+      "group": "face",
+      "role": "BROW",
+      "layer": "brow_R",
+      "zIndex": 66,
+      "pivot": [
+        464.62,
+        282.88
+      ],
+      "bounds": {
+        "x": 440,
+        "y": 279,
+        "w": 44,
+        "h": 14
+      },
+      "meshCols": 8,
+      "meshRows": 2,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "brow_L",
+      "name": "Left Eyebrow",
+      "nameZh": "左眉毛（三点曲线）",
+      "group": "face",
+      "role": "BROW",
+      "layer": "brow_L",
+      "zIndex": 67,
+      "pivot": [
+        531.77,
+        282.93
+      ],
+      "bounds": {
+        "x": 513,
+        "y": 279,
+        "w": 46,
+        "h": 14
+      },
+      "meshCols": 8,
+      "meshRows": 2,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "hair_bangs_crown_base",
+      "name": "Crown Hair Base Seal",
+      "nameZh": "头顶发冠无缝底发（防露头皮与发箍缝）",
+      "group": "hair",
+      "role": "HAIR_BANGS",
+      "layer": "hair_bangs_crown_base",
+      "zIndex": 68,
+      "pivot": [
+        498.96,
+        216
+      ],
+      "bounds": {
+        "x": 425,
+        "y": 196,
+        "w": 147,
+        "h": 71
+      },
+      "meshCols": 12,
+      "meshRows": 8,
+      "visible": true,
+      "opacity": 1,
+      "physicsScale": 0
+    },
+    {
+      "id": "hair_side_R_outer",
+      "name": "Outer Slim Side Wisp R (g21)",
+      "nameZh": "右侧最外层细鬓发",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_R_outer",
+      "zIndex": 69,
+      "pivot": [
+        427,
+        273
+      ],
+      "bounds": {
+        "x": 404,
+        "y": 258,
+        "w": 30,
+        "h": 120
+      },
+      "meshCols": 6,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 1,
+      "angleOpacity": {
+        "x": {
+          "minOpacity": 0,
+          "maxOpacity": 1,
+          "fadeInStart": -16,
+          "fadeInEnd": -7
+        }
+      }
+    },
+    {
+      "id": "hair_side_L_outer",
+      "name": "Outer Slim Side Wisp L (g21)",
+      "nameZh": "左侧最外层细鬓发",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_L_outer",
+      "zIndex": 70,
+      "pivot": [
+        569,
+        273
+      ],
+      "bounds": {
+        "x": 563,
+        "y": 259,
+        "w": 30,
+        "h": 119
+      },
+      "meshCols": 6,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 1,
+      "angleOpacity": {
+        "x": {
+          "minOpacity": 0,
+          "maxOpacity": 1,
+          "fadeOutStart": 7,
+          "fadeOutEnd": 16
+        }
+      }
+    },
+    {
+      "id": "hair_side_R_wing",
+      "name": "Sweeping Outer Wing Lock R (g22)",
+      "nameZh": "右侧外翘白青翼发",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_R_wing",
+      "zIndex": 71,
+      "pivot": [
+        487,
+        221
+      ],
+      "bounds": {
+        "x": 381,
+        "y": 205,
+        "w": 120,
+        "h": 119
+      },
+      "meshCols": 8,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 1,
+      "angleOpacity": {
+        "x": {
+          "minOpacity": 0,
+          "maxOpacity": 1,
+          "fadeInStart": -16,
+          "fadeInEnd": -7
+        }
+      }
+    },
+    {
+      "id": "hair_side_L_wing",
+      "name": "Sweeping Outer Wing Lock L (g22)",
+      "nameZh": "左侧外翘白青翼发",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_L_wing",
+      "zIndex": 72,
+      "pivot": [
+        508,
+        221
+      ],
+      "bounds": {
+        "x": 495,
+        "y": 205,
+        "w": 121,
+        "h": 119
+      },
+      "meshCols": 8,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 1,
+      "angleOpacity": {
+        "x": {
+          "minOpacity": 0,
+          "maxOpacity": 1,
+          "fadeOutStart": 7,
+          "fadeOutEnd": 16
+        }
+      }
+    },
+    {
+      "id": "hair_side_R",
+      "name": "Main Curved Framing Side Hair R (g23)",
+      "nameZh": "右侧外层白青主鬓发",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_R",
+      "zIndex": 73,
+      "pivot": [
+        473,
+        219
+      ],
+      "bounds": {
+        "x": 408,
+        "y": 199,
+        "w": 82,
+        "h": 191
+      },
+      "meshCols": 8,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1,
+      "angleOpacity": {
+        "x": {
+          "minOpacity": 0,
+          "maxOpacity": 1,
+          "fadeInStart": -16,
+          "fadeInEnd": -7
+        }
+      }
+    },
+    {
+      "id": "hair_side_L",
+      "name": "Main Curved Framing Side Hair L (g23)",
+      "nameZh": "左侧外层白青主鬓发",
+      "group": "hair",
+      "role": "HAIR_SIDE",
+      "layer": "hair_side_L",
+      "zIndex": 74,
+      "pivot": [
+        523,
+        219
+      ],
+      "bounds": {
+        "x": 507,
+        "y": 199,
+        "w": 82,
+        "h": 191
+      },
+      "meshCols": 8,
+      "meshRows": 14,
+      "visible": true,
+      "opacity": 1,
+      "angleOpacity": {
+        "x": {
+          "minOpacity": 0,
+          "maxOpacity": 1,
+          "fadeOutStart": 7,
+          "fadeOutEnd": 16
+        }
+      }
+    },
+    {
+      "id": "hair_bangs_R_upper",
+      "name": "Upper Right Bangs Lock (g24)",
+      "nameZh": "右上侧前刘海分股",
+      "group": "hair",
+      "role": "HAIR_BANGS",
+      "layer": "hair_bangs_R_upper",
+      "zIndex": 75,
+      "pivot": [
+        486,
+        218
+      ],
+      "bounds": {
+        "x": 422,
+        "y": 204,
+        "w": 79,
+        "h": 136
+      },
+      "meshCols": 8,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "hair_bangs_L_upper",
+      "name": "Upper Left Bangs Lock (g26)",
+      "nameZh": "左上侧前刘海分股",
+      "group": "hair",
+      "role": "HAIR_BANGS",
+      "layer": "hair_bangs_L_upper",
+      "zIndex": 76,
+      "pivot": [
+        509,
+        213
+      ],
+      "bounds": {
+        "x": 495,
+        "y": 199,
+        "w": 74,
+        "h": 112
+      },
+      "meshCols": 8,
+      "meshRows": 10,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "hair_bangs_R_inner",
+      "name": "Inner Framing Strand R (g25)",
+      "nameZh": "右内侧细挑染鬓丝",
+      "group": "hair",
+      "role": "HAIR_BANGS",
+      "layer": "hair_bangs_R_inner",
+      "zIndex": 77,
+      "pivot": [
+        482,
+        213
+      ],
+      "bounds": {
+        "x": 418,
+        "y": 199,
+        "w": 77,
+        "h": 158
+      },
+      "meshCols": 8,
+      "meshRows": 12,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "hair_bangs_L_inner",
+      "name": "Inner Framing Strand L (g27)",
+      "nameZh": "左内侧细挑染鬓丝",
+      "group": "hair",
+      "role": "HAIR_BANGS",
+      "layer": "hair_bangs_L_inner",
+      "zIndex": 78,
+      "pivot": [
+        517,
+        212
+      ],
+      "bounds": {
+        "x": 505,
+        "y": 198,
+        "w": 77,
+        "h": 159
+      },
+      "meshCols": 8,
+      "meshRows": 12,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "hair_bangs",
+      "name": "Center Bangs & Teal Streak (g28 Base)",
+      "nameZh": "中刘海与青色主挑染（底股）",
+      "group": "hair",
+      "role": "HAIR_BANGS",
+      "layer": "hair_bangs",
+      "zIndex": 79,
+      "pivot": [
+        498.96,
+        221
+      ],
+      "bounds": {
+        "x": 465,
+        "y": 205,
+        "w": 65,
+        "h": 128
+      },
+      "meshCols": 12,
+      "meshRows": 12,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "twintail_L_center_wisp",
+      "name": "Center Overlapping Curved Strand (Independent Hair Physics)",
+      "nameZh": "中刘海独立表层弧形发丝（独立物理摆动）",
+      "group": "hair",
+      "role": "TWINTAIL",
+      "layer": "twintail_L_center_wisp",
+      "zIndex": 80,
+      "pivot": [
+        495,
+        209
+      ],
+      "bounds": {
+        "x": 482,
+        "y": 207,
+        "w": 49,
+        "h": 93
+      },
+      "meshCols": 6,
+      "meshRows": 12,
+      "visible": true,
+      "opacity": 1,
+      "physicsScale": 0.28
+    },
+    {
+      "id": "hair_bangs_bow",
+      "name": "Teal Ribbon Hairpin (g29)",
+      "nameZh": "头顶青绿色蝴蝶结发夹（独立配饰）",
+      "group": "accessory",
+      "role": "HAIR_BANGS",
+      "layer": "hair_bangs_bow",
+      "zIndex": 81,
+      "pivot": [
+        554.36,
+        284.99
+      ],
+      "bounds": {
+        "x": 535,
+        "y": 265,
+        "w": 39,
+        "h": 43
+      },
+      "meshCols": 8,
+      "meshRows": 8,
+      "visible": true,
+      "opacity": 1
+    },
+    {
+      "id": "ahoge",
+      "name": "Bouncy Top Ahoge (True-Root Pivot)",
+      "nameZh": "独立呆毛（根部高弹物理）",
+      "group": "hair",
+      "role": "AHOGE",
+      "layer": "ahoge",
+      "zIndex": 82,
+      "pivot": [
+        498,
+        205
+      ],
+      "bounds": {
+        "x": 475,
+        "y": 149,
+        "w": 33,
+        "h": 59
+      },
+      "meshCols": 6,
+      "meshRows": 6,
+      "visible": true,
+      "opacity": 1
+    }
+  ]
+}

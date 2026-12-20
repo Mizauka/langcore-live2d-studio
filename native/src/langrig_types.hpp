@@ -1,0 +1,551 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace langrig {
+
+enum class PartRole : uint8_t {
+  BODY_INNER = 0,
+  BODY_GENERIC = 1,
+  JACKET_TORSO = 2,
+  SKIRT_PLEATED = 3,
+  CLOTH_SWAY = 4,
+  STRAP = 5,
+  HIP_POUCH = 6,
+  WAIST_RIBBON = 7,
+  RIBBON = 8,
+  TAIL = 9,
+  ARM_LIMB = 10,
+  LOWER_BODY = 11,
+  CHEST_ACCESSORY = 12,
+  NECK_SHADOW = 13,
+  TWINTAIL = 14,
+  BUTTERFLY = 15,
+  BACK_HAIR_WARP = 16,
+  HAIR_BACK_STRAND = 17,
+  CAT_EAR = 18,
+  HEAD_FIN = 19,
+  MAID_HEADDRESS = 20,
+  EAR = 21,
+  FACE_BASE = 22,
+  FACE_EXTRA = 23,
+  BLUSH = 24,
+  NOSE = 25,
+  EYE_SCLERA = 26,
+  EYE_IRIS = 27,
+  EYE_PUPIL = 28,
+  EYE_HIGHLIGHT_MAIN = 29,
+  EYE_HIGHLIGHT_SUB = 30,
+  EYE_STARRY = 31,
+  EYE_LASHES_UPPER = 32,
+  EYE_LASHES_LOWER = 33,
+  EYE_CREASE = 34,
+  EYE_CLOSED = 35,
+  EYE_GENERIC = 36,
+  BROW = 37,
+  MOUTH_CLOSED = 38,
+  MOUTH_POUT = 39,
+  MOUTH_CAVITY = 40,
+  MOUTH_TEETH = 41,
+  MOUTH_TONGUE = 42,
+  MOUTH_GENERIC = 43,
+  HAIR_SIDE = 44,
+  HAIR_BANGS = 45,
+  AHOGE = 46,
+  PROP_HEAD = 47,
+  PROP_HAND = 48,
+  PROP_FLOAT = 49,
+  FALLBACK_HEAD = 50,
+  FALLBACK_BODY = 51,
+  GLASSES = 52,
+  MOUTH_TONGUE_OUT = 53,
+  PROP_SHOULDER = 54,
+};
+
+enum class ParamId : uint8_t {
+  ParamAngleX = 0,
+  ParamAngleY,
+  ParamAngleZ,
+  ParamEyeLOpen,
+  ParamEyeROpen,
+  ParamEyeLSmile,
+  ParamEyeRSmile,
+  ParamEyeBallX,
+  ParamEyeBallY,
+  ParamEyeBallDiffX,
+  ParamEyeBallDiffY,
+  ParamEyeStarry,
+  ParamBrowLY,
+  ParamBrowRY,
+  ParamBrowLAngle,
+  ParamBrowRAngle,
+  ParamBrowLForm,
+  ParamBrowRForm,
+  ParamMouthOpenY,
+  ParamMouthForm,
+  ParamMouthFunnel,
+  ParamMouthPucker,
+  ParamMouthX,
+  ParamMouthTongueOut,
+  ParamMouthPress,
+  ParamMouthShrug,
+  ParamMouthUpperUp,
+  ParamMouthLowerDown,
+  ParamNoseSneer,
+  ParamCheekPuff,
+  ParamCheek,
+  ParamBodyAngleX,
+  ParamBodyAngleY,
+  ParamBodyAngleZ,
+  ParamBodyPosX,
+  ParamBodyPosY,
+  ParamBodyPosZ,
+  ParamArmL,
+  ParamArmR,
+  ParamEarL,
+  ParamEarR,
+  ParamTailSide,
+  ParamTailPos,
+  ParamTailHeight,
+  ParamTailWag,
+  ParamBreath,
+  ParamCatEarGlow,
+  // Coupled Multi-Stage Pendulum Outputs
+  ParamHairFront,
+  ParamHairSide1,
+  ParamHairSide2,
+  ParamHairSideL1,
+  ParamHairSideL2,
+  ParamHairSideR1,
+  ParamHairSideR2,
+  ParamHairBack1,
+  ParamHairBack2,
+  ParamAhoge,
+  ParamCatEarBounce,
+  ParamEarTwitchL,
+  ParamEarTwitchR,
+  ParamEyeJellyX,
+  ParamEyeJellyY,
+  ParamLashWiggle,
+  ParamSkirtSway,
+  ParamRibbonSway,
+  ParamTailSway,
+  ParamBustX,
+  ParamBustY,
+  COUNT
+};
+
+inline constexpr size_t kParamCount = static_cast<size_t>(ParamId::COUNT);
+
+struct ParamMeta {
+  ParamId id;
+  const char* name;
+  float minVal;
+  float maxVal;
+  float defaultVal;
+  bool readOnlyPhysics;
+};
+
+inline constexpr std::array<ParamMeta, kParamCount> kParamTable = {{
+    {ParamId::ParamAngleX, "ParamAngleX", -30.0f, 30.0f, 0.0f, false},
+    {ParamId::ParamAngleY, "ParamAngleY", -30.0f, 30.0f, 0.0f, false},
+    {ParamId::ParamAngleZ, "ParamAngleZ", -30.0f, 30.0f, 0.0f, false},
+    {ParamId::ParamEyeLOpen, "ParamEyeLOpen", 0.0f, 1.25f, 1.0f, false},
+    {ParamId::ParamEyeROpen, "ParamEyeROpen", 0.0f, 1.25f, 1.0f, false},
+    {ParamId::ParamEyeLSmile, "ParamEyeLSmile", 0.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamEyeRSmile, "ParamEyeRSmile", 0.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamEyeBallX, "ParamEyeBallX", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamEyeBallY, "ParamEyeBallY", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamEyeBallDiffX, "ParamEyeBallDiffX", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamEyeBallDiffY, "ParamEyeBallDiffY", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamEyeStarry, "ParamEyeStarry", 0.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamBrowLY, "ParamBrowLY", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamBrowRY, "ParamBrowRY", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamBrowLAngle, "ParamBrowLAngle", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamBrowRAngle, "ParamBrowRAngle", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamBrowLForm, "ParamBrowLForm", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamBrowRForm, "ParamBrowRForm", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamMouthOpenY, "ParamMouthOpenY", 0.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamMouthForm, "ParamMouthForm", -1.0f, 1.0f, 0.25f, false},
+    {ParamId::ParamMouthFunnel, "ParamMouthFunnel", 0.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamMouthPucker, "ParamMouthPucker", 0.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamMouthX, "ParamMouthX", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamMouthTongueOut, "ParamMouthTongueOut", 0.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamMouthPress, "ParamMouthPress", 0.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamMouthShrug, "ParamMouthShrug", 0.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamMouthUpperUp, "ParamMouthUpperUp", 0.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamMouthLowerDown, "ParamMouthLowerDown", 0.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamNoseSneer, "ParamNoseSneer", 0.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamCheekPuff, "ParamCheekPuff", 0.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamCheek, "ParamCheek", 0.0f, 1.0f, 0.22f, false},
+    {ParamId::ParamBodyAngleX, "ParamBodyAngleX", -15.0f, 15.0f, 0.0f, false},
+    {ParamId::ParamBodyAngleY, "ParamBodyAngleY", -10.0f, 10.0f, 0.0f, false},
+    {ParamId::ParamBodyAngleZ, "ParamBodyAngleZ", -12.0f, 12.0f, 0.0f, false},
+    {ParamId::ParamBodyPosX, "ParamBodyPosX", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamBodyPosY, "ParamBodyPosY", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamBodyPosZ, "ParamBodyPosZ", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamArmL, "ParamArmL", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamArmR, "ParamArmR", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamEarL, "ParamEarL", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamEarR, "ParamEarR", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamTailSide, "ParamTailSide", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamTailPos, "ParamTailPos", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamTailHeight, "ParamTailHeight", -1.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamTailWag, "ParamTailWag", 0.0f, 1.0f, 0.0f, false},
+    {ParamId::ParamBreath, "ParamBreath", 0.0f, 1.0f, 0.5f, false},
+    {ParamId::ParamCatEarGlow, "ParamCatEarGlow", 0.0f, 1.5f, 0.9f, false},
+    {ParamId::ParamHairFront, "ParamHairFront", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamHairSide1, "ParamHairSide1", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamHairSide2, "ParamHairSide2", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamHairSideL1, "ParamHairSideL1", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamHairSideL2, "ParamHairSideL2", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamHairSideR1, "ParamHairSideR1", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamHairSideR2, "ParamHairSideR2", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamHairBack1, "ParamHairBack1", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamHairBack2, "ParamHairBack2", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamAhoge, "ParamAhoge", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamCatEarBounce, "ParamCatEarBounce", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamEarTwitchL, "ParamEarTwitchL", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamEarTwitchR, "ParamEarTwitchR", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamEyeJellyX, "ParamEyeJellyX", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamEyeJellyY, "ParamEyeJellyY", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamLashWiggle, "ParamLashWiggle", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamSkirtSway, "ParamSkirtSway", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamRibbonSway, "ParamRibbonSway", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamTailSway, "ParamTailSway", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamBustX, "ParamBustX", -1.2f, 1.2f, 0.0f, true},
+    {ParamId::ParamBustY, "ParamBustY", -1.2f, 1.2f, 0.0f, true},
+}};
+
+struct ParamValues {
+  std::array<float, kParamCount> v{};
+
+  ParamValues() {
+    for (size_t i = 0; i < kParamCount; ++i) {
+      v[i] = kParamTable[i].defaultVal;
+    }
+  }
+
+  float& operator[](ParamId id) { return v[static_cast<size_t>(id)]; }
+  float operator[](ParamId id) const { return v[static_cast<size_t>(id)]; }
+};
+
+inline const std::unordered_map<std::string, ParamId>& ParamNameToIdMap() {
+  static const auto kMap = []() {
+    std::unordered_map<std::string, ParamId> m;
+    m.reserve(kParamCount);
+    for (const auto& meta : kParamTable) {
+      m.emplace(meta.name, meta.id);
+    }
+    return m;
+  }();
+  return kMap;
+}
+
+inline std::optional<ParamId> ParamIdFromName(const std::string& name) {
+  const auto& m = ParamNameToIdMap();
+  auto it = m.find(name);
+  if (it == m.end()) return std::nullopt;
+  return it->second;
+}
+
+struct PartRect {
+  float x = 0.0f;
+  float y = 0.0f;
+  float w = 1.0f;
+  float h = 1.0f;
+};
+
+struct AlphaMap {
+  int w = 0;
+  int h = 0;
+  std::vector<uint8_t> data;
+  bool valid() const { return w > 0 && h > 0 && static_cast<int>(data.size()) == w * h; }
+};
+
+struct EyeGazeConfig {
+  float irisX = 9.5f;
+  float irisUpY = 6.5f;
+  float irisDownY = 6.5f;
+  float pupilX = 9.5f;
+  float pupilUpY = 6.5f;
+  float pupilDownY = 6.5f;
+  float highlightMainX = 10.0f;
+  float highlightMainY = 6.8f;
+  float highlightSubX = 9.0f;
+  float highlightSubY = 6.0f;
+};
+
+struct RenderConfig {
+  float bangsShadowAlpha = 0.16f;
+  float bangsShadowOffsetY = 7.0f;
+  std::optional<float> collarTop;
+  bool lashBend = true;
+  bool mouthBend = true;
+  bool mouthLine = false;
+  std::optional<EyeGazeConfig> eyeGaze;
+};
+
+struct NeckKinematics {
+  float rollFollow = 0.08f;
+  float overTabRoll = 0.12f;
+  float followX = 0.025f;
+  float uprightOnBodyRoll = 1.0f;
+  float pitchLengthScale = 0.08f;
+  bool collarPinned = true;
+};
+
+struct HeadKinematics {
+  bool skull3D = true;
+  float turnRad = 0.66f;
+  float turnSqueeze = 0.717f;
+  float rollScale = 0.65f;
+  float chinLockStrength = 0.68f;
+  float chinLockStartV = 0.58f;
+  bool noseProfileShadow = true;
+  bool faceTurnPlaneShade = true;
+};
+
+struct HairKinematics {
+  float backGravityRelax = 0.80f;
+  float sideGravityRelax = 0.58f;
+  bool chestDarkConstantWidth = true;
+};
+
+struct MouthKinematics {
+  bool continuousBend = true;
+  bool noTeeth = true;
+  float tongueOutMinOpen = 0.30f;
+};
+
+struct EyesKinematics {
+  bool lashBend = true;
+  float overBangsLashAlpha = 0.28f;
+  float overBangsBrowAlpha = 0.68f;
+};
+
+struct KinematicsConfig {
+  NeckKinematics neck;
+  HeadKinematics head;
+  HairKinematics hair;
+  MouthKinematics mouth;
+  EyesKinematics eyes;
+};
+
+struct BustConfig {
+  float leftX = 0.0f;
+  float leftY = 0.0f;
+  float rightX = 0.0f;
+  float rightY = 0.0f;
+  float radiusX = 40.0f;
+  float radiusY = 38.0f;
+  float amount = 0.0f;
+};
+
+struct FaceTurnConfig {
+  float chinHeight = 1.0f;
+  bool hasNeckJoin = false;
+  float neckJoinX = 0.0f;
+  float neckJoinY = 0.0f;
+};
+
+struct ExpressionAxesConfig {
+  float closedMouthDeg = 0.0f;
+  float openMouthDeg = 0.0f;
+};
+
+struct AngleOpacityAxisRule {
+  float minOpacity = 0.0f;
+  float maxOpacity = 1.0f;
+  std::optional<float> fadeInStart;
+  std::optional<float> fadeInEnd;
+  std::optional<float> fadeOutStart;
+  std::optional<float> fadeOutEnd;
+};
+
+struct PartAngleOpacity {
+  std::optional<AngleOpacityAxisRule> x;
+  std::optional<AngleOpacityAxisRule> y;
+};
+
+struct PartZShiftByAngleX {
+  float neg = 0.0f;
+  float pos = 0.0f;
+  float threshold = 12.0f;
+};
+
+struct PartGrip {
+  std::string part;
+  float atX = 0.0f;
+  float atY = 0.0f;
+};
+
+struct Head9AxisGridPose {
+  bool present = false;
+  std::array<float, 16> dx{};
+  std::array<float, 16> dy{};
+};
+
+struct Head9AxisGridSet {
+  Head9AxisGridPose center;
+  Head9AxisGridPose left;
+  Head9AxisGridPose right;
+  Head9AxisGridPose up;
+  Head9AxisGridPose down;
+  Head9AxisGridPose upLeft;
+  Head9AxisGridPose upRight;
+  Head9AxisGridPose downLeft;
+  Head9AxisGridPose downRight;
+};
+
+struct Head9AxisGroupDeform {
+  std::string group;
+  Head9AxisGridSet gridSet;
+  std::optional<PartRect> bounds;
+  std::vector<std::string> exclude;
+};
+
+struct RigHead9AxisConfig {
+  bool present = false;
+  float parallaxScale = 1.0f;
+  std::vector<Head9AxisGroupDeform> groups;
+  std::unordered_map<std::string, Head9AxisGridSet> parts;
+};
+
+struct PartMeta {
+  std::string id;
+  std::string name;
+  std::string nameZh;
+  std::string group;
+  std::string src;
+  std::string layer;
+  std::string attach;
+  float zIndex = 0.0f;
+  float pivotX = 0.0f;
+  float pivotY = 0.0f;
+  PartRect bounds;
+  int meshCols = 4;
+  int meshRows = 4;
+  bool visible = true;
+  float opacity = 1.0f;
+  std::string clipBy;
+  std::optional<PartGrip> grip;
+  std::optional<PartAngleOpacity> angleOpacity;
+  std::optional<PartZShiftByAngleX> zShiftByAngleX;
+  float physicsScale = 1.0f;
+  bool overBangs = true;
+  bool glowOverlay = false;
+  float glowPhase = 0.0f;
+};
+
+struct ExpressionPreset {
+  std::string id;
+  std::string name;
+  std::string nameZh;
+  std::unordered_map<ParamId, float> params;
+  std::unordered_map<std::string, bool> partVisibility;
+};
+
+struct PendulumNodeConfig {
+  float length = 1.0f;
+  float reaction = 1.0f;
+  float damping = 5.0f;
+  float stiffness = 40.0f;
+  float scale = 1.0f;
+};
+
+struct PendulumAsymmetry {
+  bool enabled = false;
+  float outwardSign = 1.0f;
+  float inwardKnee = 0.16f;
+  float inwardSpan = 0.14f;
+  float approachStart = 0.45f;
+};
+
+struct PendulumSoftLimits {
+  float outKnee = 0.70f;
+  float outLimit = 1.25f;
+  float brakeStart = 0.52f;
+  float brakeEnd = 1.18f;
+  float springKnee = 0.84f;
+};
+
+struct PhysicsChainSpec {
+  std::vector<PendulumNodeConfig> nodes;
+  PendulumAsymmetry asymmetry;
+};
+
+struct PhysicsConfig {
+  bool enabled = true;
+  float hairStiffness = 1.0f;
+  float hairDamping = 0.72f;
+  float eyeJellyIntensity = 1.0f;
+  float clothIntensity = 1.15f;
+  float earBounce = 1.1f;
+  float bustIntensity = 1.0f;
+  float bustSoftness = 1.0f;
+  bool breathEnabled = true;
+  float breathSpeed = 1.0f;
+  float breathAmp = 1.0f;
+  bool autoBlink = true;
+  float blinkInterval = 3.4f;
+  bool ledPulse = true;
+};
+
+struct PhysicsSpec {
+  PhysicsConfig defaults;
+  PendulumSoftLimits softLimits;
+  std::unordered_map<std::string, PhysicsChainSpec> chains;
+};
+
+struct RigManifest {
+  std::string format = "langcore-rig";
+  std::string version = "1.0.0";
+  std::string id;
+  std::string modelName;
+  std::string rigVersion;
+  float canvasWidth = 996.0f;
+  float canvasHeight = 1328.0f;
+  float headPivotX = 0.0f;
+  float headPivotY = 0.0f;
+  float neckPivotX = 0.0f;
+  float neckPivotY = 0.0f;
+  float eyeLCenterX = 0.0f;
+  float eyeLCenterY = 0.0f;
+  float eyeRCenterX = 0.0f;
+  float eyeRCenterY = 0.0f;
+  float mouthCenterX = 0.0f;
+  float mouthCenterY = 0.0f;
+  std::optional<BustConfig> bust;
+  std::optional<FaceTurnConfig> faceTurn;
+  std::optional<ExpressionAxesConfig> expressionAxes;
+  RenderConfig render;
+  KinematicsConfig kinematics;
+  PhysicsSpec physics;
+  RigHead9AxisConfig head9Axis;
+  std::string head9AxisRef;
+  std::string sourcePsd;
+  std::vector<ExpressionPreset> expressions;
+  std::vector<PartMeta> parts;
+};
+
+struct ViewConfig {
+  float zoom = 1.0f;
+  float panX = 0.0f;
+  float panY = 0.0f;
+  bool transparentBg = false;
+  bool showMeshWireframe = false;
+  bool head9AxisEnabled = true;
+  bool renderPaused = false;
+  float bgR = 0.957f;
+  float bgG = 0.965f;
+  float bgB = 0.984f;
+};
+
+}  // namespace langrig

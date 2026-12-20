@@ -260,6 +260,8 @@ import {
   type ObsStageSnapshot,
 } from './types/obsBridge';
 import { resolvePartDownloadHref } from './utils/optimizedPartSrc';
+import { isNativeCubismHost, nativeCubismBridge } from './native/nativeCubismBridge';
+import { NativeCubismHud } from './native/NativeCubismHud';
 
 const IDLE_TELEMETRY: TrackingTelemetry = {
   active: false,
@@ -551,6 +553,7 @@ export function App() {
   const extras = useStudioExtras(locale);
   const initialQueryRef = useLazyRef(parseInitialQuery);
   const isObsMode = initialQueryRef.current.obsMode;
+  const isNativeMode = isNativeCubismHost();
   const [sourceOpen, setSourceOpen] = useState(() =>
     Boolean(import.meta.env.VITE_SOURCE_ZIP) && new URLSearchParams(window.location.search).get('download') === 'source'
   );
@@ -924,9 +927,12 @@ export function App() {
   // Resets physics here and tells OBS sources that step their own physics to do the same.
   const resetStagePhysics = useCallback(() => {
     physicsRef.current.reset();
+    if (isNativeMode) {
+      nativeCubismBridge.resetPhysics();
+    }
     obsPhysicsResetSeqRef.current = Date.now();
     obsLastSentFinalRef.current = null;
-  }, [physicsRef]);
+  }, [isNativeMode, physicsRef]);
   const obsLastSentControlRef = useRef<number[] | null>(null);
   const obsLastSentAtRef = useRef<number>(0);
   const obsStateSyncSeqRef = useRef<number>(0);
@@ -1016,6 +1022,8 @@ export function App() {
   trackingConfigRef.current = trackingConfig;
   const renderOptionsRef = useRef(renderOptions);
   renderOptionsRef.current = renderOptions;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
   const audioActiveRef = useRef(audioActive);
   audioActiveRef.current = audioActive;
   const petStatusRef = useRef(petStatus);
@@ -1328,6 +1336,10 @@ export function App() {
 
   useEffect(() => {
     if (isObsMode) return;
+    if (isNativeMode) {
+      setPetBridgeChecked(true);
+      return;
+    }
     let cancelled = false;
 
     void fetchPetStatus().then((status) => {
@@ -1404,7 +1416,7 @@ export function App() {
       petSocketRef.current?.dispose();
       petSocketRef.current = null;
     };
-  }, [dismissStageOverlays, handleExitHoloCard, isObsMode, restorePrivacyMode]);
+  }, [dismissStageOverlays, handleExitHoloCard, isNativeMode, isObsMode, restorePrivacyMode]);
 
   useEffect(() => {
     const wasOpen = prevPetOpenForSyncRef.current;
@@ -1534,18 +1546,20 @@ export function App() {
     };
   }, []);
 
-  // Pure native Alpha transparent background when opened inside OBS Browser Source (?obs=1)
+  // Pure native Alpha transparent background when opened inside OBS Browser Source (?obs=1) or DirectComposition C++ Native Host
   useEffect(() => {
-    if (!isObsMode) return;
+    if (!isObsMode && !isNativeMode) return;
     document.documentElement.style.background = 'transparent';
     document.body.style.background = 'transparent';
     const root = document.getElementById('root');
     if (root) root.style.background = 'transparent';
-  }, [isObsMode]);
+  }, [isNativeMode, isObsMode]);
 
-  // Initialize persistent WebGL2 renderer once (with context-loss recovery)
+  // Initialize persistent WebGL2 renderer once (skipped in Native Cubism C++ D3D11 mode: zero WebGL2 / zero WASM)
   useEffect(() => {
-    if (canvasRef.current && !rendererRef.current) {
+    if (isNativeMode) {
+      nativeCubismBridge.init();
+    } else if (canvasRef.current && !rendererRef.current) {
       try {
         rendererRef.current = new Live2DWebGLRenderer(canvasRef.current, {
           onContextRestored: () => {
@@ -1568,7 +1582,7 @@ export function App() {
       audioRef.current.stop();
       speechEngine.stop();
     };
-  }, [audioRef, gyroTrackerRef, trackerRef]);
+  }, [audioRef, gyroTrackerRef, isNativeMode, trackerRef]);
 
   // Load or hot-swap active Live2D character rig
   useEffect(() => {
@@ -1588,7 +1602,7 @@ export function App() {
     const controller = new AbortController();
     async function loadCharacter() {
       // Preserve a WebGL initialization error; a successful manifest fetch cannot fix it.
-      if (!rendererRef.current) return;
+      if (!isNativeMode && !rendererRef.current) return;
       setLoadError(null);
       try {
         let resolvedWearable: WornAccessory[] | null = null;
@@ -1599,7 +1613,7 @@ export function App() {
           const { wearable, expiredKeys } = await inspectLoadableAccessories(wantedAccessories, {
             signal: controller.signal,
           });
-          if (controller.signal.aborted || !rendererRef.current) return wearable;
+          if (controller.signal.aborted || (!isNativeMode && !rendererRef.current)) return wearable;
           if (expiredKeys.length > 0) {
             const dropped = new Set(expiredKeys);
             setWornAccessories((prev) => prev.filter((w) => !dropped.has(w.key)));
@@ -1612,15 +1626,16 @@ export function App() {
         const loaded = await loadCharacterRigWithFallback({
           pack,
           signal: controller.signal,
-          shouldAbort: () => !rendererRef.current,
+          shouldAbort: () => !isNativeMode && !rendererRef.current,
           prepareManifest: async (candidate) => augmentRigManifest(candidate, await getWearableAccessories()),
           loadIntoRenderer: async (candidateManifest) => {
+            if (isNativeMode) return;
             const renderer = rendererRef.current;
             if (!renderer) return;
             await renderer.loadRig(candidateManifest, pack.render, controller.signal);
           },
         });
-        if (!loaded || controller.signal.aborted || !rendererRef.current) return;
+        if (!loaded || controller.signal.aborted || (!isNativeMode && !rendererRef.current)) return;
 
         const { baseData, manifest: data } = loaded;
         const wearable = resolvedWearable ?? [];
@@ -1703,7 +1718,7 @@ export function App() {
     }
     void loadCharacter();
     return () => controller.abort();
-  }, [contextRestoreTick, isObsMode, physicsRef, showToast, syncHistoryMeta, targetCharacterId]);
+  }, [contextRestoreTick, isNativeMode, isObsMode, physicsRef, showToast, syncHistoryMeta, targetCharacterId]);
 
   useEffect(() => {
     if (pendingSwitch.current !== shownCharacterId || !shownCharacterId || shownCharacterId !== targetCharacterId || loadError) return;
@@ -1986,7 +2001,22 @@ export function App() {
 
   useEffect(() => {
     rendererRef.current?.updatePartState(effectivePartStates);
-  }, [effectivePartStates]);
+    if (isNativeMode) {
+      nativeCubismBridge.sendPartStates(effectivePartStates);
+    }
+  }, [effectivePartStates, isNativeMode]);
+
+  useEffect(() => {
+    if (isNativeMode) {
+      nativeCubismBridge.sendPhysicsConfig(physicsConfig);
+    }
+  }, [isNativeMode, physicsConfig]);
+
+  useEffect(() => {
+    if (isNativeMode) {
+      nativeCubismBridge.sendExpression(activeExpressionId);
+    }
+  }, [activeExpressionId, isNativeMode]);
 
   // Mouse pointer look-at on desktop (touch devices drive cursorTarget directly from canvas touch handlers)
   useEffect(() => {
@@ -2060,9 +2090,11 @@ export function App() {
       },
       triggerEarTwitch: (side: EarTwitchSide, strength?: number) => {
         physicsRef.current.triggerEarTwitch(side, strength);
+        if (isNativeMode) nativeCubismBridge.triggerEarTwitch(side, strength);
       },
       triggerTailWag: (strength?: number) => {
         physicsRef.current.triggerTailWag(strength);
+        if (isNativeMode) nativeCubismBridge.triggerTailWag(strength);
       },
       setManualParams: (patch: Partial<ParamValues>) => {
         targetExprRef.current = null;
@@ -2632,7 +2664,28 @@ export function App() {
             }
           : baseOpts;
 
-      if (loopPolicy.renderMiniStage) {
+      if (isNativeMode) {
+        nativeCubismBridge.sendParamsFrame(mainInput);
+        const bgHex =
+          effectiveOpts.backgroundStyle === 'md3'
+            ? findMd3Backdrop(effectiveOpts.backgroundColorId)?.color ?? null
+            : effectiveOpts.backgroundStyle === 'chroma'
+              ? '#00b140'
+              : effectiveOpts.backgroundStyle === 'dark'
+                ? '#0e1526'
+                : null;
+        nativeCubismBridge.sendViewConfig({
+          zoom: effectiveOpts.zoom,
+          panX: effectiveOpts.panX,
+          panY: effectiveOpts.panY,
+          backgroundStyle: effectiveOpts.backgroundStyle,
+          bgHex,
+          darkTheme: themeRef.current === 'dark',
+          renderPaused: obsPauseRenderRef.current,
+          showMeshWireframe: effectiveOpts.showMeshWireframe,
+          head9AxisEnabled: effectiveOpts.head9AxisEnabled,
+        });
+      } else if (loopPolicy.renderMiniStage) {
         miniStageRenderRef.current?.(finalParams);
       } else if (loopPolicy.renderMainStage) {
         if (holoCardOpenRef.current) {
@@ -2753,7 +2806,7 @@ export function App() {
         // Ignore if PiP window was already torn down
       }
     };
-  }, [audioRef, drawLandmarksOverlay, guestRuntimesRef, gyroTrackerRef, initialQueryRef, iphoneTrackerRef, isObsMode, liveParamsRef, mainHeldParamsRef, mainScratchParamsRef, mainViewRef, manualParamsRef, obsDecodedControlRef, obsDecodedFinalRef, physicsRef, pipWindow, stageViewRef, trackerRef, workingParamsRef]);
+  }, [audioRef, drawLandmarksOverlay, guestRuntimesRef, gyroTrackerRef, initialQueryRef, iphoneTrackerRef, isNativeMode, isObsMode, liveParamsRef, mainHeldParamsRef, mainScratchParamsRef, mainViewRef, manualParamsRef, obsDecodedControlRef, obsDecodedFinalRef, physicsRef, pipWindow, stageViewRef, trackerRef, workingParamsRef]);
 
   const clearCamera = useCallback(() => {
     cameraStartRef.current = null;
@@ -2863,9 +2916,9 @@ export function App() {
   }, [restorePrivacyMode, startWebcam, stopWebcam, trackerRef]);
 
   const retryCharacterLoad = useCallback(() => {
-    if (rendererRef.current) setContextRestoreTick((n) => n + 1);
+    if (rendererRef.current || isNativeMode) setContextRestoreTick((n) => n + 1);
     else window.location.reload();
-  }, []);
+  }, [isNativeMode]);
 
   const [transformFlashColor, setTransformFlashColor] = useState<string | null>(null);
   const transformTimerRef = useRef<number | null>(null);
@@ -3532,11 +3585,17 @@ export function App() {
 
   const handleTriggerEarTwitch = useCallback((side: EarTwitchSide) => {
     physicsRef.current.triggerEarTwitch(side);
-  }, [physicsRef]);
+    if (isNativeMode) {
+      nativeCubismBridge.triggerEarTwitch(side);
+    }
+  }, [isNativeMode, physicsRef]);
 
   const handleTriggerTailWag = useCallback(() => {
     physicsRef.current.triggerTailWag();
-  }, [physicsRef]);
+    if (isNativeMode) {
+      nativeCubismBridge.triggerTailWag();
+    }
+  }, [isNativeMode, physicsRef]);
 
   const handleApplyEarTailPreset = useCallback((patch: Partial<ParamValues>, label: string) => {
     pushHistory(label);
@@ -4036,8 +4095,8 @@ export function App() {
     void copyStudioLink(obsUrl, t.copyObsUrl, t.toastObsUrlCopied);
   }, [copyStudioLink, t.copyObsUrl, t.toastObsUrlCopied, activePack.id, activeCharacterRepoSpec]);
 
-  // Probe & subscribe to the local Vite iPhone UDP -> SSE bridge (gracefully skipped on static hosts)
-  const shouldProbeBridge = isObsMode || effectiveTrackingSource === 'iphone' || isLocalBridgeHost();
+  // Probe & subscribe to the local Vite iPhone UDP -> SSE bridge (or native C++ WinSock2 VTS bridge)
+  const shouldProbeBridge = isNativeMode || isObsMode || effectiveTrackingSource === 'iphone' || isLocalBridgeHost();
   useEffect(() => {
     if (!shouldProbeBridge) return;
     let cancelled = false;
@@ -4380,7 +4439,7 @@ export function App() {
     let sock: ObsBridgeSocket | null = null;
 
     async function initObsBridge() {
-      if (!isLocalBridgeHost()) {
+      if (isNativeMode || !isLocalBridgeHost()) {
         setObsBridgeStatus(UNAVAILABLE_OBS_STATUS);
         setObsBridgeChecked(true);
         return;
@@ -4484,7 +4543,7 @@ export function App() {
         clearObsSentAccessoryCache();
       }
     };
-  }, [clearCamera, isObsMode, trackerRef]);
+  }, [clearCamera, isNativeMode, isObsMode, trackerRef]);
 
   // Push discrete Studio stage changes to the local OBS bridge cache/clients
   useEffect(() => {
@@ -4562,7 +4621,7 @@ export function App() {
   // When OBS is actively mirrored by Studio (or still probing the OBS bridge), let Studio be
   // the sole Agent Driver client so speech/audio never double-plays across both pages.
   useEffect(() => {
-    if (isObsMode && (!obsBridgeChecked || obsStudioConnected)) {
+    if (isNativeMode || (isObsMode && (!obsBridgeChecked || obsStudioConnected))) {
       return;
     }
     const engine = new AgentDriverEngine({
@@ -4660,7 +4719,7 @@ export function App() {
         agentDriverRef.current = null;
       }
     };
-  }, [computeEffectiveVisibility, isObsMode, obsBridgeChecked, obsStudioConnected, pushSharedControl]);
+  }, [computeEffectiveVisibility, isNativeMode, isObsMode, obsBridgeChecked, obsStudioConnected, pushSharedControl]);
 
   useEffect(() => {
     const obsMirrorStreaming =
@@ -5269,7 +5328,7 @@ export function App() {
       ? findMd3Backdrop(renderOptions.backgroundColorId)
       : null;
 
-  const stageBgClass = isObsMode
+  const stageBgClass = isObsMode || isNativeMode
     ? ''
     : activeStageTheme
       ? ''
@@ -5279,7 +5338,7 @@ export function App() {
           ? 'studio-stage-grid'
           : '';
 
-  const stageBgStyle: React.CSSProperties = isObsMode
+  const stageBgStyle: React.CSSProperties = isObsMode || isNativeMode
     ? { background: 'transparent' }
     : md3Backdrop ? { background: md3Backdrop.color }
     : activeStageTheme?.backgroundImageUrl
@@ -5384,6 +5443,11 @@ export function App() {
       if (!commandPaletteOpen && !shortcutsOpen && document.querySelector('dialog[open], [aria-modal="true"]')) return;
       const mod = e.metaKey || e.ctrlKey;
       if (holoCardOpenRef.current) return;
+      if (isNativeMode && mod && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        nativeCubismBridge.openModelDialog();
+        return;
+      }
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setShortcutsOpen(false);
@@ -5479,6 +5543,7 @@ export function App() {
     handleToggleOutfitAccessories,
     handleToggleTheme,
     handleUndo,
+    isNativeMode,
     isObsMode,
     outfitAccessoryIds.length,
     privacyConfirmOpen,
@@ -5763,7 +5828,7 @@ export function App() {
           }`}
           style={{
             opacity:
-              petStatus.open || miniStageOpen || holoCardOpen
+              isNativeMode || petStatus.open || miniStageOpen || holoCardOpen
                 ? 0
                 : isSwitchingCharacter
                   ? 0.65
@@ -5773,6 +5838,10 @@ export function App() {
             transform: isSwitchingCharacter ? 'scale(0.985)' : 'scale(1)',
           }}
         />
+
+        {isNativeMode && !isObsMode && (
+          <NativeCubismHud chromeHidden={chromeHidden} onToast={showToast} />
+        )}
 
         {obsRenderPaused && (
           <button
@@ -6126,7 +6195,7 @@ export function App() {
               color: 'var(--md-sys-color-on-error-container)',
             }}
           >
-            {rendererRef.current ? (
+            {rendererRef.current || isNativeMode ? (
               <>
                 <p className="font-semibold">{t.loadFailed} · {resolvePackCopy(requestedPack, locale).name}</p>
                 {!isObsMode && <p className="mt-1">{t.loadRecovery}</p>}

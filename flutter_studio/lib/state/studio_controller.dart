@@ -1,0 +1,1041 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:valance_ui/valance_ui.dart';
+
+import '../models/studio_models.dart';
+import '../services/langrig_bridge.dart';
+import '../services/studio_control_server.dart';
+import '../services/studio_prefs_store.dart';
+import '../services/window_bridge.dart';
+
+class StudioController extends ChangeNotifier implements StudioControlDelegate {
+  StudioController({
+    LangRigBridge? bridge,
+    StudioPrefsStore? prefsStore,
+    this.controlPort = 17355,
+    this.autoStartControlServer = true,
+  })  : bridge = bridge ?? LangRigBridge(),
+        prefsStore = prefsStore ?? StudioPrefsStore(),
+        theme = VlThemeController(
+          defaultTheme: VlThemePreference.light,
+          defaultPalette: 'monet',
+          defaultMonetSeed: '#18B8A8',
+          defaultMonetHarmony: MonetHarmonyMode.counterpoint,
+        ),
+        locale = VlLocaleController(defaultPreference: VlLocalePreference.zhCN),
+        toast = VlToastController() {
+    theme.onFetchSystemAccent = WindowBridge.getSystemAccentColor;
+    controlServer = StudioControlServer(
+      delegate: this,
+      preferredPort: controlPort,
+    );
+  }
+
+  final LangRigBridge bridge;
+  final StudioPrefsStore prefsStore;
+  final int controlPort;
+  final bool autoStartControlServer;
+  final VlThemeController theme;
+  final VlLocaleController locale;
+  final VlToastController toast;
+  late final StudioControlServer controlServer;
+  final GlobalKey uiBoundaryKey = GlobalKey();
+
+  // Workbench layout state
+  String activeLeftSection = 'expressions';
+  String activeRightTab = 'physics';
+  bool leftVisible = true;
+  bool rightVisible = true;
+  double leftWidth = 308;
+  double rightWidth = 296;
+
+  // Native GPU texture & status
+  int? textureId;
+  bool engineReady = false;
+  EngineStatus engineStatus = const EngineStatus();
+  VtsStatus vtsStatus = const VtsStatus();
+  String semanticState = 'idle';
+  String activeExpression = 'default';
+
+  // Live editable state
+  final Map<String, double> params = createDefaultParamsMap();
+  List<PartItem> parts = const [];
+  final PhysicsSettings physics = PhysicsSettings();
+  final ViewSettings view = ViewSettings();
+  final ObsSettings obs = ObsSettings();
+  final VtsConfig vtsConfig = VtsConfig();
+  final KinematicsSettings kinematics = KinematicsSettings();
+  String vtsIpDraft = '';
+  int vtsPortDraft = 21412;
+  List<String> vtsRecentIps = const [];
+  Timer? _prefsSaveDebounce;
+
+  String get obsBrowserSourceUrl => '${controlServer.baseUrl}/obs';
+
+  // MCP / CLI request log
+  final BoundedLogQueue<ControlLogEntry> _controlLogs = BoundedLogQueue(80);
+  List<ControlLogEntry> get controlLogs => _controlLogs.items;
+
+  bool get isZh => locale.locale == VlLocale.zhCN || locale.locale == VlLocale.zhTW;
+
+  String tr(String zh, String en) => isZh ? zh : en;
+
+  Future<void> initialize() async {
+    bridge.attachListeners(
+      onStatus: _handleNativeStatusEvent,
+      onHotReload: (payload) {
+        _handleNativeStatusEvent(payload);
+        unawaited(refreshRigMetadata());
+        toast.show(
+          tr('已热重载 LangRig 模型配置', 'Hot-reloaded LangRig manifest'),
+          tone: VlToastTone.success,
+        );
+      },
+      onVtsHotkey: (hotkey) {
+        final exprs = engineStatus.expressions;
+        if (hotkey >= 1 && hotkey <= exprs.length) {
+          unawaited(setExpressionById(exprs[hotkey - 1]));
+        }
+      },
+    );
+
+    await _loadPrefs();
+
+    if (autoStartControlServer) {
+      await controlServer.start();
+    }
+
+    final tid = await bridge.initTexture(width: 900, height: 1080);
+    if (tid != null) {
+      textureId = tid;
+      engineReady = true;
+      await syncViewToEngine();
+      await bridge.setTargetFps(view.targetFps);
+      await bridge.setPhysicsConfig(physics.toJson());
+      await bridge.vtsSetConfig(vtsConfig.toJson());
+      final status = await bridge.getStatus();
+      _applyStatusMap(status);
+      await refreshRigMetadata();
+    }
+    notifyListeners();
+  }
+
+  Future<void> _loadPrefs() async {
+    final p = await prefsStore.load();
+    vtsIpDraft = p.vtsIp;
+    vtsPortDraft = p.vtsPort;
+    vtsRecentIps = List<String>.from(p.vtsRecentIps);
+    vtsConfig
+      ..mirror = p.vtsMirror
+      ..smoothing = p.vtsSmoothing
+      ..headSensitivity = p.vtsHeadSensitivity
+      ..eyeSensitivity = p.vtsEyeSensitivity
+      ..mouthSensitivity = p.vtsMouthSensitivity;
+    view.targetFps = p.targetFps;
+  }
+
+  StudioPrefs _snapshotPrefs() => StudioPrefs(
+        vtsIp: vtsIpDraft.trim(),
+        vtsPort: vtsPortDraft.clamp(1, 65535),
+        vtsRecentIps: List<String>.unmodifiable(vtsRecentIps),
+        vtsMirror: vtsConfig.mirror,
+        vtsSmoothing: vtsConfig.smoothing,
+        vtsHeadSensitivity: vtsConfig.headSensitivity,
+        vtsEyeSensitivity: vtsConfig.eyeSensitivity,
+        vtsMouthSensitivity: vtsConfig.mouthSensitivity,
+        targetFps: view.targetFps,
+      );
+
+  Future<void> _savePrefsNow() async {
+    _prefsSaveDebounce?.cancel();
+    _prefsSaveDebounce = null;
+    await prefsStore.save(_snapshotPrefs());
+  }
+
+  void _schedulePrefsSave() {
+    _prefsSaveDebounce?.cancel();
+    _prefsSaveDebounce = Timer(const Duration(milliseconds: 250), () {
+      unawaited(prefsStore.save(_snapshotPrefs()));
+    });
+  }
+
+  void rememberVtsDraft({String? ip, int? port}) {
+    bool changed = false;
+    if (ip != null) {
+      final clean = ip.trim();
+      if (clean != vtsIpDraft) {
+        vtsIpDraft = clean;
+        changed = true;
+      }
+    }
+    if (port != null && port >= 1 && port <= 65535 && port != vtsPortDraft) {
+      vtsPortDraft = port;
+      changed = true;
+    }
+    if (changed) {
+      _schedulePrefsSave();
+    }
+  }
+
+  void _recordRecentVtsIp(String ip) {
+    final clean = ip.trim();
+    if (clean.isEmpty) return;
+    final next = <String>[clean];
+    for (final existing in vtsRecentIps) {
+      if (existing != clean) {
+        next.add(existing);
+        if (next.length >= 5) break;
+      }
+    }
+    vtsRecentIps = next;
+  }
+
+  Future<void> refreshRigMetadata() async {
+    final rig = await bridge.getRigJson();
+    if (rig.isEmpty) return;
+    kinematics.loadFromRigJson(rig);
+    final rawParts = rig['parts'];
+    if (rawParts is List) {
+      parts = rawParts
+          .whereType<Map<String, dynamic>>()
+          .map(PartItem.fromJson)
+          .toList(growable: false);
+    }
+    notifyListeners();
+  }
+
+  void _handleNativeStatusEvent(Map<String, dynamic> payload) {
+    _applyStatusMap(payload);
+    notifyListeners();
+  }
+
+  void _applyStatusMap(Map<String, dynamic> payload) {
+    final topTargetFps = (payload['targetFps'] as num?)?.toInt();
+    final topRenderMs = (payload['renderMs'] as num?)?.toDouble();
+    if (topTargetFps != null) {
+      view.targetFps = topTargetFps;
+    }
+    final eng = payload['engine'];
+    if (eng is Map<String, dynamic>) {
+      engineStatus = EngineStatus.fromJson(
+        eng,
+        targetFpsOverride: topTargetFps ?? view.targetFps,
+        renderMsOverride: topRenderMs,
+      );
+    }
+    final vts = payload['vts'];
+    if (vts is Map<String, dynamic>) {
+      vtsStatus = VtsStatus.fromJson(vts);
+      if (vtsIpDraft.isEmpty && vtsStatus.iphoneIp.isNotEmpty) {
+        vtsIpDraft = vtsStatus.iphoneIp;
+      }
+    }
+    final obsMap = payload['obs'];
+    if (obsMap is Map<String, dynamic>) {
+      obs.applyNativeJson(obsMap);
+    }
+  }
+
+  // --- Workbench Layout Controls ---
+  void selectLeftSection(String id) {
+    if (activeLeftSection == id && leftVisible) {
+      leftVisible = false;
+    } else {
+      activeLeftSection = id;
+      leftVisible = true;
+    }
+    notifyListeners();
+  }
+
+  void toggleLeftPanel() {
+    leftVisible = !leftVisible;
+    notifyListeners();
+  }
+
+  void toggleRightPanel() {
+    rightVisible = !rightVisible;
+    notifyListeners();
+  }
+
+  void selectRightTab(String tab) {
+    activeRightTab = tab;
+    if (!rightVisible) rightVisible = true;
+    notifyListeners();
+  }
+
+  void setLeftWidth(double w) {
+    leftWidth = w.clamp(240.0, 480.0);
+    notifyListeners();
+  }
+
+  void setRightWidth(double w) {
+    rightWidth = w.clamp(240.0, 460.0);
+    notifyListeners();
+  }
+
+  // --- Viewport & Camera ---
+  Future<void> resizeViewport(int physicalWidth, int physicalHeight) async {
+    if (!engineReady || physicalWidth < 64 || physicalHeight < 64) return;
+    await bridge.resizeTexture(width: physicalWidth, height: physicalHeight);
+  }
+
+  Future<void> syncViewToEngine() async {
+    final bg = theme.tokens.bgBase;
+    final hex =
+        '#${(bg.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+    await bridge.setViewConfig(view.toEngineJson(valanceBgHex: hex));
+  }
+
+  void setBackdrop(BackdropMode mode) {
+    view.backdrop = mode;
+    unawaited(syncViewToEngine());
+    notifyListeners();
+  }
+
+  void setZoom(double zoom) {
+    view.zoom = zoom.clamp(0.45, 5.0);
+    unawaited(syncViewToEngine());
+    notifyListeners();
+  }
+
+  void panBy(double dxNorm, double dyNorm) {
+    view.panX = (view.panX + dxNorm).clamp(-2.5, 2.5);
+    view.panY = (view.panY + dyNorm).clamp(-2.5, 2.5);
+    unawaited(syncViewToEngine());
+    notifyListeners();
+  }
+
+  void setPanX(double x) {
+    view.panX = x.clamp(-2.5, 2.5);
+    unawaited(syncViewToEngine());
+    notifyListeners();
+  }
+
+  void setPanY(double y) {
+    view.panY = y.clamp(-2.5, 2.5);
+    unawaited(syncViewToEngine());
+    notifyListeners();
+  }
+
+  void resetCamera() {
+    view.zoom = 1.02;
+    view.panX = 0.0;
+    view.panY = 0.0;
+    unawaited(syncViewToEngine());
+    notifyListeners();
+  }
+
+  void setWireframe(bool enabled) {
+    view.showMeshWireframe = enabled;
+    unawaited(syncViewToEngine());
+    notifyListeners();
+  }
+
+  void setHead9AxisEnabled(bool enabled) {
+    view.head9AxisEnabled = enabled;
+    unawaited(syncViewToEngine());
+    notifyListeners();
+  }
+
+  Future<void> setTargetFps(int fps) async {
+    final clean = fps <= 0 ? 0 : fps.clamp(15, 360);
+    view.targetFps = clean;
+    notifyListeners();
+    await bridge.setTargetFps(clean);
+    await _savePrefsNow();
+  }
+
+  Future<void> toggleSpout(bool enabled) async {
+    obs.spoutEnabled = enabled;
+    notifyListeners();
+    final res = await bridge.setSpoutEnabled(
+      enabled,
+      senderName: obs.spoutSenderName,
+    );
+    if (res['obs'] is Map<String, dynamic>) {
+      obs.applyNativeJson(res['obs'] as Map<String, dynamic>);
+    } else {
+      obs.spoutActive = enabled;
+    }
+    toast.show(
+      obs.spoutActive
+          ? tr('已开启 Spout2 推流 (${obs.spoutSenderName})',
+              'Spout2 active (${obs.spoutSenderName})')
+          : tr('已关闭 Spout2 推流', 'Spout2 stopped'),
+      tone: obs.spoutActive ? VlToastTone.success : VlToastTone.info,
+    );
+    notifyListeners();
+  }
+
+  Future<void> toggleObsWindow(bool open) async {
+    obs.cleanWindowOpen = open;
+    notifyListeners();
+    final res = open ? await bridge.openObsWindow() : await bridge.closeObsWindow();
+    if (res['obs'] is Map<String, dynamic>) {
+      obs.applyNativeJson(res['obs'] as Map<String, dynamic>);
+    }
+    toast.show(
+      obs.cleanWindowOpen
+          ? tr('已打开 OBS 独立纯净窗口 (${obs.width}×${obs.height})',
+              'Opened OBS clean-feed window (${obs.width}x${obs.height})')
+          : tr('已关闭 OBS 独立输出窗口', 'Closed OBS clean-feed window'),
+      tone: obs.cleanWindowOpen ? VlToastTone.success : VlToastTone.info,
+    );
+    notifyListeners();
+  }
+
+  void togglePureObsMode([bool? enabled]) {
+    final next = enabled ?? !obs.pureObsMode;
+    if (obs.pureObsMode == next) return;
+    obs.pureObsMode = next;
+    if (next) {
+      toast.show(
+        tr('已进入 OBS 纯净模式，按 F11 或 Esc 恢复界面',
+            'Pure OBS mode enabled — press F11 or Esc to restore UI'),
+        tone: VlToastTone.info,
+        duration: const Duration(milliseconds: 2200),
+      );
+    }
+    notifyListeners();
+  }
+
+  void setGazeFollowCursor(bool enabled) {
+    view.gazeFollowCursor = enabled;
+    if (!enabled) {
+      unawaited(applyParamsPatch({
+        'ParamEyeBallX': 0.0,
+        'ParamEyeBallY': 0.0,
+        'ParamAngleX': 0.0,
+        'ParamAngleY': 0.0,
+      }));
+    }
+    notifyListeners();
+  }
+
+  void updateCursorGaze(double nx, double ny) {
+    if (!view.gazeFollowCursor || vtsStatus.receiving) return;
+    final gx = nx.clamp(-1.0, 1.0);
+    final gy = ny.clamp(-1.0, 1.0);
+    params['ParamEyeBallX'] = gx * 0.85;
+    params['ParamEyeBallY'] = gy * 0.72;
+    params['ParamAngleX'] = gx * 14.0;
+    params['ParamAngleY'] = gy * 10.0;
+    unawaited(bridge.setParams({
+      'ParamEyeBallX': params['ParamEyeBallX']!,
+      'ParamEyeBallY': params['ParamEyeBallY']!,
+      'ParamAngleX': params['ParamAngleX']!,
+      'ParamAngleY': params['ParamAngleY']!,
+    }));
+  }
+
+  // --- Model / Rig Operations ---
+  Future<void> openModelDialog() async {
+    final res = await bridge.openModelDialog();
+    if (res['cancelled'] == true) return;
+    if (res['ok'] == true) {
+      if (res['status'] is Map<String, dynamic>) {
+        _applyStatusMap(res['status'] as Map<String, dynamic>);
+      }
+      await refreshRigMetadata();
+      toast.show(
+        tr('已加载模型：${engineStatus.modelName}', 'Loaded: ${engineStatus.modelName}'),
+        tone: VlToastTone.success,
+      );
+    } else {
+      toast.show(
+        tr('模型加载失败：${res['error']}', 'Load failed: ${res['error']}'),
+        tone: VlToastTone.error,
+      );
+    }
+    notifyListeners();
+  }
+
+  Future<void> captureSnapshotToTemp() async {
+    final res = await renderPosePng({'transparent': view.backdrop == BackdropMode.transparent});
+    if (res['ok'] == true) {
+      toast.show(
+        tr('已渲染 D3D11 快照：${res['path']}', 'Saved D3D11 snapshot: ${res['path']}'),
+        tone: VlToastTone.success,
+        duration: const Duration(milliseconds: 3500),
+      );
+    } else {
+      toast.show(
+        tr('快照渲染失败：${res['error']}', 'Snapshot failed: ${res['error']}'),
+        tone: VlToastTone.error,
+      );
+    }
+  }
+
+  // --- Parameters, Expressions, Ears & Tail ---
+  Future<void> setParam(String id, double value) async {
+    params[id] = value;
+    notifyListeners();
+    await bridge.setParams({id: value});
+  }
+
+  Future<void> resetAllParams() async {
+    final defaults = createDefaultParamsMap();
+    params
+      ..clear()
+      ..addAll(defaults);
+    activeExpression = 'default';
+    notifyListeners();
+    await bridge.setExpression('default');
+    await bridge.setParams(defaults, resetOthers: true);
+  }
+
+  Future<void> resetParamGroup(String group) async {
+    final patch = <String, double>{};
+    for (final s in kStudioParamSpecs) {
+      if (s.group == group) {
+        params[s.id] = s.defaultValue;
+        patch[s.id] = s.defaultValue;
+      }
+    }
+    notifyListeners();
+    await bridge.setParams(patch);
+  }
+
+  // --- Parts ---
+  Future<void> setPartVisibility(String id, bool visible) async {
+    double opacity = 1.0;
+    for (final p in parts) {
+      if (p.id == id) {
+        p.visible = visible;
+        opacity = p.opacity;
+        break;
+      }
+    }
+    notifyListeners();
+    await bridge.setParts({
+      id: {'visible': visible, 'opacity': opacity},
+    });
+  }
+
+  Future<void> setPartOpacity(String id, double opacity) async {
+    bool visible = true;
+    for (final p in parts) {
+      if (p.id == id) {
+        p.opacity = opacity;
+        visible = p.visible;
+        break;
+      }
+    }
+    notifyListeners();
+    await bridge.setParts({
+      id: {'visible': visible, 'opacity': opacity},
+    });
+  }
+
+  // --- Kinematics live patch ---
+  Future<void> updateKinematicKnob(
+    String dotPath,
+    Object value, {
+    bool save = false,
+  }) async {
+    switch (dotPath) {
+      case 'kinematics.neck.rollFollow':
+        kinematics.neckRollFollow = (value as num).toDouble();
+      case 'kinematics.neck.overTabRoll':
+        kinematics.neckOverTabRoll = (value as num).toDouble();
+      case 'kinematics.neck.followX':
+        kinematics.neckFollowX = (value as num).toDouble();
+      case 'kinematics.neck.uprightOnBodyRoll':
+        kinematics.neckUprightOnBodyRoll = (value as num).toDouble();
+      case 'kinematics.neck.pitchLengthScale':
+        kinematics.neckPitchLengthScale = (value as num).toDouble();
+      case 'kinematics.neck.collarPinned':
+        kinematics.neckCollarPinned = value == true;
+      case 'kinematics.head.rollScale':
+        kinematics.headRollScale = (value as num).toDouble();
+      case 'kinematics.head.noseProfileShadow':
+        kinematics.headNoseProfileShadow = value == true;
+      case 'kinematics.head.faceTurnPlaneShade':
+        kinematics.headFaceTurnPlaneShade = value == true;
+      case 'kinematics.hair.backGravityRelax':
+        kinematics.hairBackGravityRelax = (value as num).toDouble();
+      case 'kinematics.hair.sideGravityRelax':
+        kinematics.hairSideGravityRelax = (value as num).toDouble();
+      case 'kinematics.hair.chestDarkConstantWidth':
+        kinematics.hairChestDarkConstantWidth = value == true;
+      case 'kinematics.mouth.tongueOutMinOpen':
+        kinematics.mouthTongueOutMinOpen = (value as num).toDouble();
+      case 'kinematics.mouth.noTeeth':
+        kinematics.mouthNoTeeth = value == true;
+      case 'kinematics.eyes.overBangsLashAlpha':
+        kinematics.eyesOverBangsLashAlpha = (value as num).toDouble();
+      case 'kinematics.eyes.overBangsBrowAlpha':
+        kinematics.eyesOverBangsBrowAlpha = (value as num).toDouble();
+    }
+    notifyListeners();
+    await patchRigDotPath(dotPath, value, save: save);
+  }
+
+  // --- VTS ---
+  Future<void> connectVts(String ip, int port) async {
+    vtsIpDraft = ip.trim();
+    vtsPortDraft = port.clamp(1, 65535);
+    _recordRecentVtsIp(vtsIpDraft);
+    await _savePrefsNow();
+    final res = await bridge.vtsConnect(vtsIpDraft, vtsPortDraft);
+    if (res['vts'] is Map<String, dynamic>) {
+      vtsStatus = VtsStatus.fromJson(res['vts'] as Map<String, dynamic>);
+    }
+    if (res['ok'] == true) {
+      toast.show(
+        tr('已连接 VTS iPhone ($vtsIpDraft:$vtsPortDraft) 并记住该地址',
+            'Connected & saved VTS ($vtsIpDraft:$vtsPortDraft)'),
+        tone: VlToastTone.success,
+      );
+    } else {
+      toast.show(
+        tr('VTS 连接失败：${res['error']}', 'VTS connect failed: ${res['error']}'),
+        tone: VlToastTone.error,
+      );
+    }
+    notifyListeners();
+  }
+
+  Future<void> disconnectVts() async {
+    final res = await bridge.vtsDisconnect();
+    if (res['vts'] is Map<String, dynamic>) {
+      vtsStatus = VtsStatus.fromJson(res['vts'] as Map<String, dynamic>);
+    }
+    toast.show(tr('已断开 VTS 面捕', 'Disconnected VTS'), tone: VlToastTone.info);
+    notifyListeners();
+  }
+
+  Future<void> calibrateVts() async {
+    await bridge.vtsCalibrate();
+    toast.show(tr('已校准 VTS 中性姿态', 'Calibrated VTS neutral pose'),
+        tone: VlToastTone.success);
+  }
+
+  Future<void> updateVtsConfig() async {
+    await bridge.vtsSetConfig(vtsConfig.toJson());
+    _schedulePrefsSave();
+    notifyListeners();
+  }
+
+  Future<void> toggleControlServer() async {
+    if (controlServer.isRunning) {
+      await controlServer.stop();
+      toast.show(tr('已停止 MCP/CLI 本地控制服务', 'Stopped MCP/CLI control server'));
+    } else {
+      final ok = await controlServer.start();
+      toast.show(
+        ok
+            ? tr('已启动 MCP/CLI 控制服务 (${controlServer.baseUrl})',
+                'Started control server (${controlServer.baseUrl})')
+            : tr('控制服务启动失败：${controlServer.lastError}',
+                'Control server failed: ${controlServer.lastError}'),
+        tone: ok ? VlToastTone.success : VlToastTone.error,
+      );
+    }
+    notifyListeners();
+  }
+
+  void clearControlLogs() {
+    _controlLogs.clear();
+    notifyListeners();
+  }
+
+  // --- StudioControlDelegate Implementation (MCP & CLI API) ---
+  @override
+  Map<String, dynamic> getControlStatusSnapshot() {
+    final propIds = parts
+        .where((p) => p.group == 'prop' || p.group == 'accessory')
+        .map((p) => p.id)
+        .toList();
+    return {
+      'studio': 'QiTide Flutter Studio (Valance UI + C++20 D3D11)',
+      'engineReady': engineReady,
+      'semanticState': semanticState,
+      'activeExpression': activeExpression,
+      'engine': engineStatus.toJson(),
+      'vts': vtsStatus.toJson(),
+      'view': view.toStatusJson(),
+      'obs': obs.toStatusJson(browserSourceUrl: obsBrowserSourceUrl),
+      'physics': physics.toJson(),
+      'capabilities': {
+        'characterId': engineStatus.modelPath.isNotEmpty ? 'qitide' : '',
+        'expressions': engineStatus.expressions,
+        'props': propIds,
+        'partCount': parts.length,
+        'parameterCount': engineStatus.parameterCount,
+        'nativeD3D11': true,
+        'langRigV1': true,
+        'spout2': true,
+        'obsCleanWindow': true,
+        'obsBrowserSource': true,
+      },
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> getRigManifest() => bridge.getRigJson();
+
+  @override
+  Future<Map<String, dynamic>> patchRigDotPath(
+    String path,
+    Object? value, {
+    bool save = false,
+  }) async {
+    final res = await bridge.patchRig(path: path, value: value, save: save);
+    if (res['ok'] == true) {
+      if (res['status'] is Map<String, dynamic>) {
+        _applyStatusMap(res['status'] as Map<String, dynamic>);
+      }
+      await refreshRigMetadata();
+    }
+    notifyListeners();
+    return res;
+  }
+
+  @override
+  Future<Map<String, dynamic>> reloadRig() async {
+    final res = await bridge.reloadModel();
+    if (res['ok'] == true) {
+      if (res['status'] is Map<String, dynamic>) {
+        _applyStatusMap(res['status'] as Map<String, dynamic>);
+      }
+      await refreshRigMetadata();
+      toast.show(tr('已重新加载模型', 'Reloaded LangRig model'),
+          tone: VlToastTone.success);
+    }
+    notifyListeners();
+    return res;
+  }
+
+  Future<Map<String, dynamic>> rebuildPartsCache() async {
+    final res = await bridge.rebuildPartsCache();
+    if (res['ok'] == true) {
+      if (res['status'] is Map<String, dynamic>) {
+        _applyStatusMap(res['status'] as Map<String, dynamic>);
+      }
+      await refreshRigMetadata();
+      toast.show(
+        tr('已从源 PSD 重新解包部件缓存', 'Rebuilt parts cache from source PSD'),
+        tone: VlToastTone.success,
+      );
+    } else {
+      toast.show(
+        tr('重新解包失败：${res['error']}', 'Rebuild cache failed: ${res['error']}'),
+        tone: VlToastTone.error,
+      );
+    }
+    notifyListeners();
+    return res;
+  }
+
+  @override
+  Future<Map<String, dynamic>> loadRigPath(String path) async {
+    final res = await bridge.loadModel(path);
+    if (res['ok'] == true) {
+      if (res['status'] is Map<String, dynamic>) {
+        _applyStatusMap(res['status'] as Map<String, dynamic>);
+      }
+      await refreshRigMetadata();
+    }
+    notifyListeners();
+    return res;
+  }
+
+  @override
+  Future<Map<String, dynamic>> saveRig() async {
+    final res = await bridge.saveRig();
+    if (res['ok'] == true) {
+      toast.show(tr('已保存修改到 .l2rig.json', 'Saved rig to disk'),
+          tone: VlToastTone.success);
+    } else {
+      toast.show(tr('保存失败：${res['error']}', 'Save failed: ${res['error']}'),
+          tone: VlToastTone.error);
+    }
+    return res;
+  }
+
+  @override
+  Future<void> applyParamsPatch(
+    Map<String, double> patch, {
+    bool resetOthers = false,
+  }) async {
+    if (resetOthers) {
+      params
+        ..clear()
+        ..addAll(createDefaultParamsMap());
+    }
+    params.addAll(patch);
+    notifyListeners();
+    await bridge.setParams(patch, resetOthers: resetOthers);
+  }
+
+  @override
+  Future<void> setExpressionById(String id) async {
+    activeExpression = id;
+    notifyListeners();
+    await bridge.setExpression(id);
+  }
+
+  @override
+  Future<void> triggerEarTwitch(String side, {double strength = 1.0}) async {
+    await bridge.triggerEarTwitch(side, strength: strength);
+  }
+
+  @override
+  Future<void> triggerTailWag({double strength = 1.0}) async {
+    await bridge.triggerTailWag(strength: strength);
+  }
+
+  @override
+  Future<void> applyPartsPatch(Map<String, Map<String, dynamic>> patch) async {
+    for (final p in parts) {
+      final upd = patch[p.id];
+      if (upd != null) {
+        if (upd['visible'] is bool) p.visible = upd['visible'] as bool;
+        if (upd['opacity'] is num) p.opacity = (upd['opacity'] as num).toDouble();
+      }
+    }
+    notifyListeners();
+    await bridge.setParts(patch);
+  }
+
+  @override
+  Future<void> applyPhysicsPatch(
+    Map<String, dynamic> patch, {
+    bool reset = false,
+  }) async {
+    if (reset) {
+      await bridge.resetPhysics();
+      notifyListeners();
+      return;
+    }
+    physics.applyPatch(patch);
+    notifyListeners();
+    await bridge.setPhysicsConfig(physics.toJson());
+  }
+
+  @override
+  Future<void> applyViewPatch(Map<String, dynamic> patch) async {
+    if (patch['zoom'] is num) view.zoom = (patch['zoom'] as num).toDouble().clamp(0.45, 5.0);
+    if (patch['panX'] is num) view.panX = (patch['panX'] as num).toDouble().clamp(-2.5, 2.5);
+    if (patch['panY'] is num) view.panY = (patch['panY'] as num).toDouble().clamp(-2.5, 2.5);
+    if (patch['showMeshWireframe'] is bool) {
+      view.showMeshWireframe = patch['showMeshWireframe'] as bool;
+    }
+    if (patch['head9AxisEnabled'] is bool) {
+      view.head9AxisEnabled = patch['head9AxisEnabled'] as bool;
+    }
+    if (patch['gazeFollowCursor'] is bool) {
+      view.gazeFollowCursor = patch['gazeFollowCursor'] as bool;
+    }
+    if (patch['renderPaused'] is bool) {
+      view.renderPaused = patch['renderPaused'] as bool;
+    }
+    final fpsRaw = patch['targetFps'] ?? patch['fps'];
+    if (fpsRaw is num) {
+      final f = fpsRaw.toInt();
+      view.targetFps = f <= 0 ? 0 : f.clamp(15, 360);
+    }
+    final bgStr = (patch['backdrop'] ?? patch['backgroundStyle'])?.toString();
+    if (bgStr != null) {
+      for (final m in BackdropMode.values) {
+        if (m.name == bgStr) {
+          view.backdrop = m;
+          break;
+        }
+      }
+    }
+    if (patch['theme'] is String) {
+      switch (patch['theme'] as String) {
+        case 'light':
+          theme.setThemePreference(VlThemePreference.light);
+        case 'dark':
+          theme.setThemePreference(VlThemePreference.dark);
+        case 'system':
+          theme.setThemePreference(VlThemePreference.system);
+      }
+    }
+    if (patch['palette'] is String) {
+      theme.setPalette(patch['palette'] as String);
+    }
+    await syncViewToEngine();
+    notifyListeners();
+  }
+
+  @override
+  Map<String, dynamic> getObsStatusSnapshot() =>
+      obs.toStatusJson(browserSourceUrl: obsBrowserSourceUrl);
+
+  @override
+  Future<Map<String, dynamic>> applyObsPatch(Map<String, dynamic> body) async {
+    obs.applyPatch(body);
+    final res = await bridge.setObsConfig(obs.toEngineJson());
+    if (res['obs'] is Map<String, dynamic>) {
+      obs.applyNativeJson(res['obs'] as Map<String, dynamic>);
+    }
+    notifyListeners();
+    return {
+      'ok': true,
+      'obs': getObsStatusSnapshot(),
+    };
+  }
+
+  @override
+  Future<Uint8List?> captureObsFramePng({
+    int? width,
+    int? height,
+    String? backdrop,
+  }) =>
+      bridge.captureObsFramePng(
+        width: width,
+        height: height,
+        backdrop: backdrop,
+      );
+
+  @override
+  Future<Map<String, dynamic>> handleVtsAction(Map<String, dynamic> body) async {
+    final action = (body['action'] ?? 'config').toString();
+    if (action == 'connect') {
+      final ip = (body['ip'] ?? vtsIpDraft).toString();
+      final port = (body['port'] as num?)?.toInt() ?? 21412;
+      await connectVts(ip, port);
+      return {'ok': vtsStatus.connected, 'vts': vtsStatus.toJson()};
+    }
+    if (action == 'disconnect') {
+      await disconnectVts();
+      return {'ok': true, 'vts': vtsStatus.toJson()};
+    }
+    if (action == 'calibrate') {
+      await calibrateVts();
+      return {'ok': true};
+    }
+    if (body['mirror'] is bool) vtsConfig.mirror = body['mirror'] as bool;
+    if (body['smoothing'] is num) vtsConfig.smoothing = (body['smoothing'] as num).toDouble();
+    if (body['headSensitivity'] is num) {
+      vtsConfig.headSensitivity = (body['headSensitivity'] as num).toDouble();
+    }
+    if (body['eyeSensitivity'] is num) {
+      vtsConfig.eyeSensitivity = (body['eyeSensitivity'] as num).toDouble();
+    }
+    if (body['mouthSensitivity'] is num) {
+      vtsConfig.mouthSensitivity = (body['mouthSensitivity'] as num).toDouble();
+    }
+    await updateVtsConfig();
+    return {'ok': true, 'config': vtsConfig.toJson()};
+  }
+
+  @override
+  Future<Map<String, dynamic>> renderPosePng(Map<String, dynamic> body) async {
+    final poseParams = <String, dynamic>{};
+    if (body['expression'] is String) {
+      poseParams['expression'] = body['expression'];
+    }
+    if (body['params'] is Map) {
+      poseParams.addAll(Map<String, dynamic>.from(body['params'] as Map));
+    } else if (poseParams.isEmpty) {
+      poseParams['expression'] = activeExpression;
+      for (final e in params.entries) {
+        poseParams[e.key] = e.value;
+      }
+    }
+    return bridge.renderPoseToPng(
+      params: poseParams,
+      width: (body['width'] as num?)?.toInt() ?? 960,
+      height: (body['height'] as num?)?.toInt() ?? 1200,
+      zoom: (body['zoom'] as num?)?.toDouble() ?? view.zoom,
+      panX: (body['panX'] as num?)?.toDouble() ?? view.panX,
+      panY: (body['panY'] as num?)?.toDouble() ?? view.panY,
+      bgHex: body['bgHex']?.toString(),
+      transparent: body['transparent'] == true,
+      outPath: body['outPath']?.toString(),
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> captureUiScreenshot(
+      Map<String, dynamic> body) async {
+    final ro = uiBoundaryKey.currentContext?.findRenderObject();
+    if (ro is! RenderRepaintBoundary) {
+      return {'ok': false, 'error': 'REPAINT_BOUNDARY_NOT_READY'};
+    }
+    final double pixelRatio =
+        ((body['pixelRatio'] as num?)?.toDouble() ?? 1.25).clamp(0.5, 3.0);
+    final image = await ro.toImage(pixelRatio: pixelRatio);
+    try {
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) {
+        return {'ok': false, 'error': 'PNG_ENCODE_FAILED'};
+      }
+      final String outPath = (body['outPath']?.toString().trim().isNotEmpty == true)
+          ? body['outPath'].toString()
+          : '${Directory.systemTemp.path}${Platform.pathSeparator}qitide_ui_${DateTime.now().millisecondsSinceEpoch}.png';
+      final file = File(outPath);
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(byteData.buffer.asUint8List(), flush: true);
+      return {
+        'ok': true,
+        'path': file.absolute.path,
+        'width': image.width,
+        'height': image.height,
+      };
+    } finally {
+      image.dispose();
+    }
+  }
+
+  @override
+  void setSemanticState(String state) {
+    semanticState = state;
+    notifyListeners();
+  }
+
+  @override
+  void recordControlLog(ControlLogEntry entry) {
+    _controlLogs.add(entry);
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _prefsSaveDebounce?.cancel();
+    unawaited(controlServer.stop());
+    theme.dispose();
+    locale.dispose();
+    toast.dispose();
+    super.dispose();
+  }
+}
+
+class StudioScope extends InheritedNotifier<StudioController> {
+  const StudioScope({
+    super.key,
+    required StudioController controller,
+    required super.child,
+  }) : super(notifier: controller);
+
+  static StudioController of(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<StudioScope>();
+    assert(scope != null, 'StudioScope not found in widget tree');
+    return scope!.notifier!;
+  }
+}
+
+int resolveInitialControlPort(List<String> args) {
+  for (final arg in args) {
+    if (arg.startsWith('--control-port=')) {
+      final parsed = int.tryParse(arg.substring('--control-port='.length));
+      if (parsed != null && parsed >= 0 && parsed <= 65535) return parsed;
+    }
+  }
+  final env = Platform.environment['LANGRIG_CONTROL_PORT'];
+  if (env != null) {
+    final parsed = int.tryParse(env);
+    if (parsed != null && parsed >= 0 && parsed <= 65535) return parsed;
+  }
+  return 17355;
+}

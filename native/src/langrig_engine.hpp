@@ -1,0 +1,493 @@
+#pragma once
+
+#include <d3d11.h>
+#include <wrl/client.h>
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "d3d11_texture_loader.hpp"
+#include "langrig_math.hpp"
+#include "langrig_physics.hpp"
+#include "langrig_types.hpp"
+
+namespace langrig {
+
+class LangRigEngine {
+ public:
+  LangRigEngine() = default;
+  ~LangRigEngine();
+
+  bool Initialize(
+      ID3D11Device* device,
+      ID3D11DeviceContext* context,
+      const std::wstring& exeDir,
+      uint32_t width,
+      uint32_t height);
+  void Shutdown();
+  void OnResize(uint32_t width, uint32_t height);
+
+  bool AutoDiscoverAndLoadModel(const std::filesystem::path& explicitPath = {});
+  bool LoadModelFromFile(const std::filesystem::path& l2rigPath, std::string* outError = nullptr);
+
+  // Live file-watcher hot-reload (called automatically in UpdateAndRender, or manually via bridge)
+  bool CheckHotReload();
+  bool ReloadCurrentModel(std::string* outError = nullptr);
+  bool RebuildPartsCache(std::string* outError = nullptr);
+
+  // Agent-native JSON inspection & live patching
+  nlohmann::json GetRigJson() const;
+  bool PatchRigDotPath(
+      const std::string& dotPath,
+      const nlohmann::json& value,
+      bool saveToDisk,
+      std::string* outError = nullptr);
+  bool SaveRigToDisk(std::string* outError = nullptr) const;
+
+  // Real-time studio controls (backward-compatible with WebView2 React UI bridge)
+  void SetParametersPatch(const std::unordered_map<std::string, float>& patch, bool isFullFrame);
+  void SetVtsParameters(const std::unordered_map<std::string, float>& vtsParams, bool active);
+  void SetExpression(const std::string& expressionId);
+  void TriggerEarTwitch(const std::string& side, float strength = 1.0f);
+  void TriggerTailWag(float strength = 1.0f);
+  void SetPartVisibilityPatch(const std::unordered_map<std::string, std::pair<bool, float>>& patch);
+  void SetPhysicsConfig(const PhysicsConfig& cfg);
+  void ResetPhysics();
+  void SetViewConfig(const ViewConfig& viewCfg);
+
+  // Per-frame physics + D3D11 multi-pass render
+  void UpdateAndRender(
+      float dt,
+      ID3D11RenderTargetView* targetRtv,
+      uint32_t width,
+      uint32_t height);
+
+  // Zero-redeformation clean-feed pass for OBS Spout2 / OBS Output Window (reuses already-deformed meshes!)
+  void RenderCleanFeed(
+      const ViewConfig& viewOverride,
+      ID3D11RenderTargetView* targetRtv,
+      uint32_t width,
+      uint32_t height);
+
+  // Fast in-memory PNG snapshot of the current deformed pose (for OBS Browser Source / live preview)
+  bool CaptureCurrentFramePng(
+      const ViewConfig& viewOverride,
+      uint32_t width,
+      uint32_t height,
+      std::vector<uint8_t>& outPng);
+
+  // Headless D3D11 offscreen snapshot & contact sheet CLI
+  bool RenderPoseToRgba(
+      const nlohmann::json& paramsPatchJson,
+      uint32_t width,
+      uint32_t height,
+      std::vector<uint8_t>& outRgba,
+      const ViewConfig* viewOverride = nullptr);
+  bool RenderPoseToPng(
+      const nlohmann::json& paramsPatchJson,
+      uint32_t width,
+      uint32_t height,
+      const std::filesystem::path& outPngPath,
+      const ViewConfig* viewOverride = nullptr);
+  bool RenderSheetToPng(
+      const std::filesystem::path& specJsonPath,
+      const std::filesystem::path& outPngPath,
+      std::string* outError = nullptr);
+
+  bool IsModelLoaded() const { return modelLoaded_; }
+  nlohmann::json GetStatusJson(float currentFps) const;
+
+ private:
+  enum class BustMode : uint8_t { NONE = 0, SOFT = 1, RIGID = 2 };
+
+  struct TailSpineMetrics {
+    float rootX = 0.0f;
+    float rootY = 0.0f;
+    float centerX = 0.0f;
+    float dirX = 0.0f;
+    float dirY = 1.0f;
+    float perpX = 1.0f;
+    float perpY = 0.0f;
+    float maxProj = 1.0f;
+  };
+
+  struct UnifiedRigAnchors {
+    float headBase0X = 0.0f;
+    float headBase0Y = 0.0f;
+    float neckBase0X = 0.0f;
+    float neckBase0Y = 0.0f;
+    TailSpineMetrics tailSpine;
+    bool hasSkirtBounds = false;
+    float skirtX = 0.0f, skirtY = 0.0f, skirtW = 1.0f, skirtH = 1.0f;
+    HairRootBand hairRoots;
+    bool hasBackHairBounds = false;
+    float backHairTopY = 0.0f, backHairH = 1.0f;
+    bool hasBangsBounds = false;
+    float bangsTopY = 0.0f, bangsH = 1.0f;
+    bool hasSideHairL = false;
+    float sideHairLRootX = 0.0f, sideHairLRootY = 0.0f, sideHairLTopY = 0.0f, sideHairLH = 1.0f;
+    bool hasSideHairR = false;
+    float sideHairRRootX = 0.0f, sideHairRRootY = 0.0f, sideHairRTopY = 0.0f, sideHairRH = 1.0f;
+    bool hasMultiTwintailL = false;
+    float twintailLRootX = 0.0f, twintailLRootY = 0.0f, twintailLBottomY = 0.0f;
+    bool hasMultiTwintailR = false;
+    float twintailRRootX = 0.0f, twintailRRootY = 0.0f, twintailRBottomY = 0.0f;
+    bool hasArmL = false;
+    float armLRootX = 0.0f, armLRootY = 0.0f, armLTopY = 0.0f, armLH = 1.0f;
+    bool hasArmR = false;
+    float armRRootX = 0.0f, armRRootY = 0.0f, armRTopY = 0.0f, armRH = 1.0f;
+    bool hasHeadFinL = false;
+    float headFinLRootX = 0.0f, headFinLRootY = 0.0f;
+    bool hasHeadFinR = false;
+    float headFinRRootX = 0.0f, headFinRRootY = 0.0f;
+    bool hasHeaddressBase = false;
+    float headdressRootX = 0.0f, headdressRootY = 0.0f;
+    float eyeGazeScaleX = 1.0f;
+    float eyeGazeScaleY = 1.0f;
+    float eyeBlinkScale = 1.0f;
+  };
+
+  struct LoadedHead9AxisGroup {
+    std::string group;
+    PartRect bounds;
+    float invW = 1.0f;
+    float invH = 1.0f;
+    Head9AxisGridSet gridSet;
+    std::array<float, 16> liveDx{};
+    std::array<float, 16> liveDy{};
+    bool active = false;
+  };
+
+  struct LoadedPart {
+    PartMeta meta;
+    size_t baseOrderIndex = 0;
+    const Head9AxisGridSet* head9AxisPartGrid = nullptr;
+    int head9AxisGroupIndex = -1;
+    PartRole role = PartRole::FALLBACK_BODY;
+    BustMode bustMode = BustMode::NONE;
+    float bustAnchorX = 0.0f;
+    float bustAnchorY = 0.0f;
+    float sideSign = 0.0f;
+    bool isExactId = false;
+    bool isBowHead = false;
+    bool isNeckSubPart = false;
+    bool isChestDarkHair = false;
+    bool isIrisGlow = false;
+    bool isTailGlow = false;
+    bool isGlowOverlay = false;
+    float glowPhase = 0.0f;
+    bool isSkirtPanel = false;
+    bool isSkirtRibbon = false;
+    bool isBackLayer = false;
+    float hashPhase = 0.0f;
+    float rootX = 0.0f;
+    float rootY = 0.0f;
+
+    qitide::LoadedTextureD3D11 texture;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> vertexBuffer;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> indexBuffer;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> wireIndexBuffer;
+    UINT indexCount = 0;
+    UINT wireIndexCount = 0;
+
+    std::vector<float> basePositions;
+    std::vector<float> deformedPositions;
+    std::vector<float> uvs;
+    int cols = 1;
+    int rows = 1;
+    std::vector<float> uBreaks;
+    std::vector<float> vBreaks;
+
+    AlphaMap alpha;
+    std::vector<float> lineDist;
+
+    float liveOpacity = 1.0f;
+    float liveLedGlow = 0.0f;
+    float liveCheekBlush = 0.0f;
+    float liveSparkleBoost = 0.0f;
+    bool bufferDirty = true;
+  };
+
+  struct LidEdges {
+    bool valid = false;
+    size_t partIdx = 0;
+    std::vector<float> top;
+    std::vector<float> bot;
+    int i0 = 0;
+    int i1 = 0;
+  };
+
+  struct JawCache {
+    bool valid = false;
+    size_t partIdx = 0;
+    std::vector<float> ys;
+  };
+
+  bool LoadModelInternal(
+      const std::filesystem::path& l2rigPath,
+      bool forceRebuildCache,
+      std::string* outError);
+  bool InitD3DResources();
+  bool EnsureRenderTargets(uint32_t width, uint32_t height);
+  void ReleaseParts();
+  bool ParseRigJsonIntoManifest(
+      const nlohmann::json& j,
+      const std::filesystem::path& baseDir,
+      RigManifest& outManifest,
+      std::string* outError);
+  void ApplyHotReloadableFields(const RigManifest& next);
+  void BuildDerivedCaches();
+  void ComputeUnifiedAnchors();
+  void MeasureMouthLines();
+  void BuildJawCache();
+  void BuildLidCaches();
+  void BuildMouthEdgeCache();
+  void BuildFaceProfileCache();
+
+  // Frame deformation helpers
+  void Rotate2D(float x, float y, float px, float py, float rad, float& outX, float& outY) const;
+  void ApplyBustField(float x, float y, float& outX, float& outY) const;
+  void EvalBodyPoint(float xIn, float yIn, float depthParallax, bool applyBreathLift, float& outX, float& outY) const;
+  void ApplyHeadTransform(
+      float x, float y, float depthParallaxX, float depthParallaxY, float perspScale,
+      bool facialFeature, float& outX, float& outY);
+  void ApplyHairTransform(
+      float x, float y, float rootWeight, float depthX, float depthY, float perspective,
+      float& outX, float& outY);
+  void RelaxHair(float restY, float relaxFactor, bool isBackHair, float& ioX, float& ioY) const;
+  void ApplyNeckDeform(float xIn, float yIn, float& outX, float& outY) const;
+  float JawYAt(float x) const;
+  float LidYAt(bool left, float x, bool bottom = false) const;
+  float LidOutside(bool left, float x) const;
+  void FaceRestToLive(float x, float y, float& outX, float& outY);
+  void MouthShape(PartRole role, const PartRect& b, float px, float py, float u, float v, float& outX, float& outY) const;
+  void KeepMouthLine(const LoadedPart& part, size_t vertIdx, PartRole role, const PartRect& b, float px, float py, float& ioX, float& ioY) const;
+
+  void PrepareFrameKinematics(const ParamValues& p, float timeSec, bool active9Axis);
+  void DeformPart(LoadedPart& part, const ParamValues& p);
+  void ApplyGripBindings();
+
+  // D3D11 Draw helpers
+  void UpdateFrameDeformation(const ParamValues& params, float timeSec, bool active9Axis);
+  void RenderDeformed(
+      const ViewConfig& view,
+      ID3D11RenderTargetView* targetRtv,
+      uint32_t width,
+      uint32_t height);
+  void RenderInternal(
+      const ParamValues& params,
+      const ViewConfig& view,
+      ID3D11RenderTargetView* targetRtv,
+      uint32_t width,
+      uint32_t height,
+      float timeSec);
+  void DrawClipMask(LoadedPart& maskPart, ID3D11RenderTargetView* mainRtv, uint32_t width, uint32_t height);
+  void DrawPartMesh(
+      LoadedPart& part,
+      float opacity,
+      float ledGlow,
+      float cheekBlush,
+      float sparkleBoost,
+      int mode,
+      float offsetX = 0.0f,
+      float offsetY = 0.0f,
+      bool useClip = false);
+
+  ID3D11Device* device_ = nullptr;
+  ID3D11DeviceContext* context_ = nullptr;
+  std::filesystem::path exeDir_;
+  std::filesystem::path currentModelPath_;
+  std::filesystem::path currentHead9AxisPath_;
+  std::filesystem::path currentSourcePsdPath_;
+  std::filesystem::path currentPartsCacheDir_;
+  std::filesystem::file_time_type lastRigWriteTime_{};
+  std::filesystem::file_time_type lastH9WriteTime_{};
+  std::filesystem::file_time_type lastPsdWriteTime_{};
+  bool lastLoadWasCacheHit_ = false;
+  std::chrono::steady_clock::time_point lastHotReloadPoll_{};
+  uint32_t hotReloadCount_ = 0;
+
+  nlohmann::json rawRigJson_;
+  RigManifest manifest_;
+  bool modelLoaded_ = false;
+  uint32_t viewportW_ = 1280;
+  uint32_t viewportH_ = 720;
+
+  // D3D11 pipeline objects
+  Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
+  Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
+  Microsoft::WRL::ComPtr<ID3D11InputLayout> inputLayout_;
+  Microsoft::WRL::ComPtr<ID3D11Buffer> vsCb_;
+  Microsoft::WRL::ComPtr<ID3D11Buffer> psCb_;
+  Microsoft::WRL::ComPtr<ID3D11RasterizerState> rastState_;
+  Microsoft::WRL::ComPtr<ID3D11SamplerState> samplerLinear_;
+  Microsoft::WRL::ComPtr<ID3D11BlendState> blendPremul_;
+  Microsoft::WRL::ComPtr<ID3D11BlendState> blendMultiply_;
+  Microsoft::WRL::ComPtr<ID3D11BlendState> blendWire_;
+  Microsoft::WRL::ComPtr<ID3D11BlendState> blendNoColor_;
+  Microsoft::WRL::ComPtr<ID3D11DepthStencilState> dsDisabled_;
+  Microsoft::WRL::ComPtr<ID3D11DepthStencilState> dsStencilWrite_;
+  Microsoft::WRL::ComPtr<ID3D11DepthStencilState> dsStencilTestEq_;
+
+  // Dynamic resolution-dependent targets (2-slot cache so Stage + OBS Clean Feed never reallocate!)
+  struct AuxRenderTargets {
+    uint32_t w = 0;
+    uint32_t h = 0;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> dsvTex;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> clipTex;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> clipRtv;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> clipSrv;
+  };
+  std::array<AuxRenderTargets, 2> auxTargets_{};
+  size_t activeAuxSlot_ = 0;
+  size_t nextAuxEvictSlot_ = 0;
+  ID3D11DepthStencilView* dsv_ = nullptr;
+  ID3D11RenderTargetView* clipRtv_ = nullptr;
+  ID3D11ShaderResourceView* clipSrv_ = nullptr;
+
+  // Cached offscreen capture targets for fast in-memory OBS Browser Source PNG frames
+  uint32_t obsCapW_ = 0;
+  uint32_t obsCapH_ = 0;
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> obsCapRtTex_;
+  Microsoft::WRL::ComPtr<ID3D11RenderTargetView> obsCapRtv_;
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> obsCapStagingTex_;
+
+  // Per-frame reusable buffers & VSConstants cache (eliminates ~94 Map/Unmap calls/frame)
+  std::vector<size_t> drawOrder_;
+  std::vector<size_t> activeBangs_;
+  bool hasDeformedFrame_ = false;
+  ParamValues lastDeformedParams_;
+  bool vsCbValid_ = false;
+  float lastVsCanvasW_ = 0.0f;
+  float lastVsCanvasH_ = 0.0f;
+  float lastVsViewportW_ = 0.0f;
+  float lastVsViewportH_ = 0.0f;
+  float lastVsPanX_ = 0.0f;
+  float lastVsPanY_ = 0.0f;
+  float lastVsOffsetX_ = 0.0f;
+  float lastVsOffsetY_ = 0.0f;
+  float lastVsZoom_ = 0.0f;
+
+  // Loaded parts & indices
+  std::vector<LoadedPart> parts_;
+  std::unordered_map<std::string, size_t> partIndexById_;
+  std::vector<size_t> allBangsIndices_;
+  int exactBangsIndex_ = -1;
+  std::vector<size_t> lashThroughIndices_;
+  std::vector<size_t> browIndices_;
+  std::vector<size_t> mouthCavityIndices_;
+  std::vector<size_t> mouthTongueIndices_;
+  std::vector<size_t> mouthTongueOutIndices_;
+  std::vector<LoadedHead9AxisGroup> head9AxisGroups_;
+  bool hasBoundHead9AxisGrids_ = false;
+  bool hasDynamicZShift_ = false;
+  bool hasIndependentPupilsL_ = false;
+  bool hasIndependentPupilsR_ = false;
+
+  UnifiedRigAnchors anchors_;
+  ExpressionFrame expressionFrame_;
+  FaceProfile faceProfile_;
+  JawCache jawCache_;
+  LidEdges lidEdgesL_;
+  LidEdges lidEdgesR_;
+  MouthBendEdges mouthEdges_;
+  bool hasNoseRest_ = false;
+  float noseRestX_ = 0.0f;
+  float noseRestY_ = 0.0f;
+
+  // Physics & live studio parameters
+  PhysicsEngine physics_;
+  PhysicsConfig physicsCfg_;
+  ViewConfig viewCfg_;
+  ParamValues uiParams_;
+  ParamValues vtsParams_;
+  bool vtsActive_ = false;
+  std::unordered_map<std::string, float> vtsRawMap_;
+  std::string activeExpression_ = "default";
+  float elapsedSec_ = 0.0f;
+
+  // Per-frame cached kinematics
+  SkullSurface skull_;
+  PartRole skullRole_ = PartRole::FACE_BASE;
+  Body6DofFrame body6Dof_;
+  float poseSpan_ = 0.0f;
+  float fHairSpan_ = 66.0f;
+  float shoulderLift_ = 0.0f;
+  float shoulderSlope_ = 0.0f;
+  bool fHead9AxisActive_ = false;
+  float fHead9AxisParallaxScale_ = 1.0f;
+  float fAx_ = 0.0f, fAy_ = 0.0f, fAzRad_ = 0.0f;
+  float fBx_ = 0.0f, fBy_ = 0.0f, fBzRad_ = 0.0f;
+  float fBreath_ = 0.5f;
+  float fBodyPivotX_ = 0.0f, fBodyPivotY_ = 0.0f;
+  float fNeckBase0X_ = 0.0f, fNeckBase0Y_ = 0.0f;
+  float fNeckCollarY_ = 0.0f, fNeckSpan_ = 24.0f;
+  float fHeadBase0X_ = 0.0f, fHeadBase0Y_ = 0.0f;
+  float fUpperSpan_ = 1.0f;
+  float fLiveNeckBaseX_ = 0.0f, fLiveNeckBaseY_ = 0.0f;
+  float fLiveBodyRollAtNeck_ = 0.0f;
+  float fNeckUpright_ = 0.0f;
+  float fNeckPitchY_ = 0.0f;
+  float fNeckRoll_ = 0.0f;
+  float fNeckFollowX_ = 0.0f;
+  bool fCollarPinned_ = false;
+  float fChestTopY_ = 0.0f;
+  float fLiveHeadPivotX_ = 0.0f, fLiveHeadPivotY_ = 0.0f;
+  float fTotalHeadRoll_ = 0.0f;
+  float fCosHeadRoll_ = 1.0f, fSinHeadRoll_ = 0.0f;
+  float fOpenL_ = 1.0f, fOpenR_ = 1.0f;
+  float fSmileL_ = 0.0f, fSmileR_ = 0.0f;
+  float fEyeGazeLX_ = 0.0f, fEyeGazeLY_ = 0.0f;
+  float fEyeGazeRX_ = 0.0f, fEyeGazeRY_ = 0.0f;
+  float fStarry_ = 0.0f;
+  float fMouthOpen_ = 0.0f, fMouthForm_ = 0.25f, fMouthFunnel_ = 0.0f, fMouthPucker_ = 0.0f, fMouthX_ = 0.0f;
+  float fMouthTongueOut_ = 0.0f;
+  bool fHasVisibleDedicatedTongueOut_ = false;
+  bool fHasDrawnMouthCavity_ = false;
+  float fMouthPress_ = 0.0f, fMouthShrug_ = 0.0f, fMouthUpperUp_ = 0.0f, fMouthLowerDown_ = 0.0f;
+  float fNoseSneer_ = 0.0f, fCheekPuff_ = 0.0f;
+  float fClosedFactorL_ = 0.0f, fClosedFactorR_ = 0.0f;
+  float fSmileClosedL_ = 0.0f, fSmileClosedR_ = 0.0f;
+  bool fLashBend_ = true;
+  bool fMouthLine_ = false;
+  bool fMouthBend_ = true;
+  MouthBendKinematics fMouthBendKin_;
+  float fPoutBlend_ = 0.0f;
+  float fOpenAlpha_ = 0.0f;
+  float fClosedMouthAlpha_ = 1.0f;
+  float fMouthScaleX_ = 1.0f;
+  float fMouthScaleY_ = 1.0f;
+  float fMouthShiftX_ = 0.0f;
+  bool fTailTravelActive_ = false;
+  float fTimeSec_ = 0.0f;
+  bool fBustActive_ = false;
+  float fBustDX_ = 0.0f, fBustDY_ = 0.0f, fBustSquash_ = 0.0f;
+  float fBustLX_ = 0.0f, fBustLY_ = 0.0f, fBustRX_ = 0.0f, fBustRY_ = 0.0f;
+  float fBustInvRx_ = 1.0f, fBustInvRy_ = 1.0f, fBustRx_ = 1.0f, fBustRy_ = 1.0f;
+
+  std::array<float, 16> faceWarpDx_{};
+  std::array<float, 16> faceWarpDy_{};
+  std::array<float, 16> backHairWarpDx_{};
+  std::array<float, 16> backHairWarpDy_{};
+  std::array<float, 16> skirtWarpDx_{};
+  std::array<float, 16> skirtWarpDy_{};
+
+  // Current render view parameters for DrawPartMesh
+  float curCanvasW_ = 996.0f;
+  float curCanvasH_ = 1328.0f;
+  float curViewportW_ = 1280.0f;
+  float curViewportH_ = 720.0f;
+  float curZoom_ = 1.0f;
+  float curPanX_ = 0.0f;
+  float curPanY_ = 0.0f;
+};
+
+}  // namespace langrig
