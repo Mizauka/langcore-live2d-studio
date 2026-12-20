@@ -485,14 +485,22 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
     if (knownParams_.count("ParamTailAngle")) applyParam("ParamTailAngle", std::clamp(combinedTail * 30.0f, -30.0f, 30.0f));
 
     // Pout size & mouth/arm/body bridge helpers used by vts-kit converted models
+    const float openY = std::clamp(getParam("ParamMouthOpenY", 0.0f), 0.0f, 1.0f);
+    const float rawFunnel = std::clamp(getParam("ParamMouthFunnel", 0.0f), 0.0f, 1.0f);
+    const float rawPucker = std::clamp(getParam("ParamMouthPucker", 0.0f), 0.0f, 1.0f);
+    if (knownParams_.count("ParamMouthFunnel")) {
+      // Soften funnel vertical elongation so open "O" mouth keeps cute rounded WebGL proportions instead of a tall narrow bean
+      applyParam("ParamMouthFunnel", rawFunnel * 0.58f);
+    }
     if (knownParams_.count("ParamMouthPoutSize")) {
-      const float pucker = std::max(getParam("ParamMouthPucker", 0.0f), getParam("ParamMouthFunnel", 0.0f));
+      const float pucker = std::max(rawPucker, rawFunnel);
       applyParam("ParamMouthPoutSize", std::clamp(0.45f + pucker * 0.55f, 0.0f, 1.0f));
     }
     if (knownParams_.count("ParamMouthPuckerWiden")) {
-      const float pucker = getParam("ParamMouthPucker", 0.0f);
       const float form = getParam("ParamMouthForm", 0.0f);
-      applyParam("ParamMouthPuckerWiden", std::clamp(-pucker + std::max(0.0f, form) * 0.35f, -1.0f, 1.0f));
+      // Avoid double-crushing open "O" mouth width when ParamMouthFunnel is already active
+      const float openFade = 1.0f - std::clamp(openY * 1.15f, 0.0f, 1.0f);
+      applyParam("ParamMouthPuckerWiden", std::clamp(-rawPucker * 0.40f * openFade + std::max(0.0f, form) * 0.35f, -1.0f, 1.0f));
     }
     if (knownParams_.count("ParamMouthPressLipOpen")) {
       applyParam("ParamMouthPressLipOpen", std::clamp(-getParam("ParamMouthPress", 0.0f), -1.0f, 1.0f));
