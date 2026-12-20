@@ -1,7 +1,7 @@
 #include "langrig_flutter_bridge.hpp"
 
 #include <d3d11.h>
-#include <dxgi.h>
+#include <dxgi1_4.h>
 #include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
@@ -395,6 +395,74 @@ struct LangRigFlutterBridge::Impl {
     };
   }
 
+  json BuildVramBreakdownJsonLocked() const {
+    auto toMB = [](uint64_t b) {
+      return std::round((static_cast<double>(b) / (1024.0 * 1024.0)) * 100.0) / 100.0;
+    };
+    json j = rig.GetVramBreakdownJson();
+
+    const uint64_t stageBytes =
+        static_cast<uint64_t>(kSurfaceCount) * target_width * target_height * 4ull;
+    const uint64_t spoutBytes =
+        spout_sender.IsActive()
+            ? (static_cast<uint64_t>(spout_sender.Width()) * spout_sender.Height() * 4ull)
+            : 0ull;
+    const uint64_t obsWinBytes =
+        obs_window.IsOpen()
+            ? (2ull * obs_cfg.width * obs_cfg.height * 4ull)
+            : 0ull;
+    const double engineOwnedMB = j.value("engineOwnedTotalMB", 0.0);
+    const double bridgeOwnedMB = toMB(stageBytes + spoutBytes + obsWinBytes);
+    const double trackedTotalMB = std::round((engineOwnedMB + bridgeOwnedMB) * 100.0) / 100.0;
+
+    j["stageSurfacesMB"] = toMB(stageBytes);
+    j["stageSurfaceCount"] = kSurfaceCount;
+    j["stageWidth"] = target_width;
+    j["stageHeight"] = target_height;
+    j["spoutTextureMB"] = toMB(spoutBytes);
+    j["obsWindowSwapChainMB"] = toMB(obsWinBytes);
+    j["trackedAppTotalMB"] = trackedTotalMB;
+
+    double dxgiLocalMB = 0.0;
+    double dxgiBudgetMB = 0.0;
+    double dxgiSharedMB = 0.0;
+    std::string adapterName;
+    if (d3d_device) {
+      ComPtr<IDXGIDevice> dxgiDev;
+      if (SUCCEEDED(d3d_device.As(&dxgiDev)) && dxgiDev) {
+        ComPtr<IDXGIAdapter> adapter;
+        if (SUCCEEDED(dxgiDev->GetAdapter(&adapter)) && adapter) {
+          DXGI_ADAPTER_DESC adesc = {};
+          if (SUCCEEDED(adapter->GetDesc(&adesc))) {
+            char utf8[256] = {};
+            ::WideCharToMultiByte(CP_UTF8, 0, adesc.Description, -1, utf8, sizeof(utf8) - 1, nullptr, nullptr);
+            adapterName = utf8;
+          }
+          ComPtr<IDXGIAdapter3> adapter3;
+          if (SUCCEEDED(adapter.As(&adapter3)) && adapter3) {
+            DXGI_QUERY_VIDEO_MEMORY_INFO localInfo = {};
+            if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &localInfo))) {
+              dxgiLocalMB = toMB(localInfo.CurrentUsage);
+              dxgiBudgetMB = toMB(localInfo.Budget);
+            }
+            DXGI_QUERY_VIDEO_MEMORY_INFO nonLocalInfo = {};
+            if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonLocalInfo))) {
+              dxgiSharedMB = toMB(nonLocalInfo.CurrentUsage);
+            }
+          }
+        }
+      }
+    }
+    const double overheadMB =
+        std::round(std::max(0.0, dxgiLocalMB - trackedTotalMB) * 100.0) / 100.0;
+    j["adapterName"] = adapterName;
+    j["dxgiLocalUsageMB"] = dxgiLocalMB;
+    j["dxgiLocalBudgetMB"] = dxgiBudgetMB;
+    j["dxgiSharedUsageMB"] = dxgiSharedMB;
+    j["flutterAndDriverOverheadMB"] = overheadMB;
+    return j;
+  }
+
   json BuildFullStatusJsonLocked() const {
     const float fps = current_fps.load(std::memory_order_relaxed);
     const float render_ms = avg_render_ms.load(std::memory_order_relaxed);
@@ -409,6 +477,7 @@ struct LangRigFlutterBridge::Impl {
         {"renderMs", rounded_ms},
         {"obs", BuildObsStatusJsonLocked()},
         {"postFx", rig.GetPostFxStatusJson()},
+        {"vram", BuildVramBreakdownJsonLocked()},
     };
   }
 
@@ -709,6 +778,9 @@ struct LangRigFlutterBridge::Impl {
         {
           std::lock_guard<PriorityEngineMutex> elock(engine_mutex);
           obs_cfg.cleanWindowOpen = false;
+          const uint32_t obsW = spout_sender.IsActive() ? obs_cfg.width : 0u;
+          const uint32_t obsH = spout_sender.IsActive() ? obs_cfg.height : 0u;
+          rig.ReleaseUnusedAuxTargets(target_width, target_height, obsW, obsH);
           payload = BuildFullStatusJsonLocked().dump();
         }
         PostUiEvent("onStatus", flutter::EncodableValue(payload));
@@ -764,6 +836,9 @@ struct LangRigFlutterBridge::Impl {
       CreateSharedSurfacesLocked(w, h);
     }
     rig.OnResize(w, h);
+    const uint32_t obsW = (spout_sender.IsActive() || obs_window.IsOpen()) ? obs_cfg.width : 0u;
+    const uint32_t obsH = (spout_sender.IsActive() || obs_window.IsOpen()) ? obs_cfg.height : 0u;
+    rig.ReleaseUnusedAuxTargets(target_width, target_height, obsW, obsH);
     RenderOutputsLocked(1.0f / 60.0f);
   }
 
@@ -794,6 +869,11 @@ struct LangRigFlutterBridge::Impl {
     } else if (obs_window.IsOpen()) {
       obs_window.Close();
     }
+
+    // Reclaim any stale 4K/old-resolution aux/PostFX/static-band RTs immediately on OBS state/size change!
+    const uint32_t obsW = (spout_sender.IsActive() || obs_window.IsOpen()) ? obs_cfg.width : 0u;
+    const uint32_t obsH = (spout_sender.IsActive() || obs_window.IsOpen()) ? obs_cfg.height : 0u;
+    rig.ReleaseUnusedAuxTargets(target_width, target_height, obsW, obsH);
   }
 
   void HandleMethodCall(
@@ -1071,6 +1151,8 @@ struct LangRigFlutterBridge::Impl {
         view_cfg.renderPaused = j.value("renderPaused", view_cfg.renderPaused);
         view_cfg.bakeCoMovingStacks =
             j.value("bakeCoMovingStacks", view_cfg.bakeCoMovingStacks);
+        view_cfg.staticCacheEnabled =
+            j.value("staticCacheEnabled", view_cfg.staticCacheEnabled);
         render_paused.store(view_cfg.renderPaused, std::memory_order_relaxed);
         if (j.contains("bgHex") && j["bgHex"].is_string()) {
           ParseHexColorRgb(j["bgHex"].get<std::string>(), view_cfg.bgR,

@@ -549,6 +549,34 @@ void PostFxPipeline::ReleaseTargets() {
   nextEvictSlot_ = 0;
 }
 
+uint64_t PostFxPipeline::GetAllocatedVramBytes() const {
+  uint64_t total = 0;
+  for (const auto& ts : targetPool_) {
+    if (ts.sceneTex) {
+      total += static_cast<uint64_t>(ts.w) * ts.h * 4ull;
+    }
+    if (ts.bloomTexA) {
+      total += static_cast<uint64_t>(ts.bloomW) * ts.bloomH * 4ull;
+    }
+    if (ts.bloomTexB) {
+      total += static_cast<uint64_t>(ts.bloomW) * ts.bloomH * 4ull;
+    }
+  }
+  return total;
+}
+
+void PostFxPipeline::ReleaseUnusedTargets(
+    uint32_t keepW1, uint32_t keepH1, uint32_t keepW2, uint32_t keepH2) {
+  for (auto& ts : targetPool_) {
+    if (!ts.sceneTex) continue;
+    const bool keep1 = (keepW1 > 0 && keepH1 > 0 && ts.w == keepW1 && ts.h == keepH1);
+    const bool keep2 = (keepW2 > 0 && keepH2 > 0 && ts.w == keepW2 && ts.h == keepH2);
+    if (!keep1 && !keep2) {
+      ts = {};
+    }
+  }
+}
+
 bool PostFxPipeline::EnsureTargetSet(TargetSet& ts, uint32_t w, uint32_t h, bool needBloom) {
   if (!device_ || w == 0 || h == 0) return false;
   if (ts.w != w || ts.h != h || !ts.sceneTex || !ts.sceneRtv || !ts.sceneSrv) {

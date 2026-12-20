@@ -59,6 +59,9 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   bool engineReady = false;
   EngineStatus engineStatus = const EngineStatus();
   VtsStatus vtsStatus = const VtsStatus();
+  int surfaceWidth = 0;
+  int surfaceHeight = 0;
+  Map<String, dynamic> vramBreakdown = const {};
   String semanticState = 'idle';
   String activeExpression = 'default';
 
@@ -220,6 +223,13 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   void _applyStatusMap(Map<String, dynamic> payload) {
     final topTargetFps = (payload['targetFps'] as num?)?.toInt();
     final topRenderMs = (payload['renderMs'] as num?)?.toDouble();
+    final sw = (payload['surfaceWidth'] as num?)?.toInt();
+    final sh = (payload['surfaceHeight'] as num?)?.toInt();
+    if (sw != null && sw > 0) surfaceWidth = sw;
+    if (sh != null && sh > 0) surfaceHeight = sh;
+    if (payload['vram'] is Map) {
+      vramBreakdown = Map<String, dynamic>.from(payload['vram'] as Map);
+    }
     if (topTargetFps != null) {
       view.targetFps = topTargetFps;
     }
@@ -360,6 +370,16 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   Future<void> setBakeCoMovingStacks(bool enabled) async {
     if (view.bakeCoMovingStacks == enabled) return;
     view.bakeCoMovingStacks = enabled;
+    notifyListeners();
+    await syncViewToEngine();
+    final status = await bridge.getStatus();
+    _applyStatusMap(status);
+    notifyListeners();
+  }
+
+  Future<void> setStaticCacheEnabled(bool enabled) async {
+    if (view.staticCacheEnabled == enabled) return;
+    view.staticCacheEnabled = enabled;
     notifyListeners();
     await syncViewToEngine();
     final status = await bridge.getStatus();
@@ -702,6 +722,9 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       'semanticState': semanticState,
       'activeExpression': activeExpression,
       'engine': engineStatus.toJson(),
+      'surfaceWidth': surfaceWidth,
+      'surfaceHeight': surfaceHeight,
+      'vram': vramBreakdown,
       'vts': vtsStatus.toJson(),
       'view': view.toStatusJson(),
       'postFx': postFx.toStatusJson(),
@@ -887,6 +910,9 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     }
     if (patch['bakeCoMovingStacks'] is bool) {
       view.bakeCoMovingStacks = patch['bakeCoMovingStacks'] as bool;
+    }
+    if (patch['staticCacheEnabled'] is bool) {
+      view.staticCacheEnabled = patch['staticCacheEnabled'] as bool;
     }
     final fpsRaw = patch['targetFps'] ?? patch['fps'];
     if (fpsRaw is num) {

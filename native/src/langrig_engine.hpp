@@ -133,6 +133,9 @@ class LangRigEngine {
 
   bool IsModelLoaded() const { return modelLoaded_; }
   nlohmann::json GetStatusJson(float currentFps) const;
+  nlohmann::json GetVramBreakdownJson() const;
+  void ReleaseUnusedAuxTargets(uint32_t keepW1, uint32_t keepH1, uint32_t keepW2, uint32_t keepH2);
+  void TrimDxgiDevice();
 
  private:
   enum class BustMode : uint8_t { NONE = 0, SOFT = 1, RIGID = 2 };
@@ -226,6 +229,17 @@ class LangRigEngine {
     uint32_t maxTexEdge = 0;
     bool needAlpha = false;
     int bakedStackIndex = -1;
+    uint32_t motionDomainMask = 0xFFu;
+    bool hasValidDeform = false;
+    std::array<float, 10> prevSampleVerts{};  // 5 sample points (TL,TR,BL,BR,Center) for O(1) motion check
+    float frameDispPx = 999.0f;
+    bool prevFrameVisible = false;
+    float prevFrameOpacity = -1.0f;
+    LayerBlendMode prevFrameBlendMode = LayerBlendMode::Normal;
+    float prevFrameLedGlow = -1.0f;
+    float prevFrameCheekBlush = -1.0f;
+    float prevFrameSparkleBoost = -1.0f;
+    bool attrsChangedThisFrame = true;
     UINT baseVertexLocation = 0;
     UINT startIndexLocation = 0;
     UINT startWireIndexLocation = 0;
@@ -291,18 +305,64 @@ class LangRigEngine {
     uint64_t evictedMemberVramBytes = 0;
   };
 
+  struct StaticBandCache {
+    size_t orderStart = 0;
+    size_t orderEnd = 0;
+    std::vector<size_t> partIndices;
+    std::vector<float> snapVerts;  // 10 floats per part (5 sample vertices)
+    std::vector<float> snapAttrs;  // 6 floats per part (vis, op, bm, glow, blush, sparkle)
+    float snapFaceAx = 0.0f;
+    float snapFaceAy = 0.0f;
+    bool snapOpaqueBg = false;
+    float snapBgR = 0.0f, snapBgG = 0.0f, snapBgB = 0.0f;
+    bool snapFxActive = false;
+    float snapZoom = 0.0f, snapPanX = 0.0f, snapPanY = 0.0f;
+    bool snap9Axis = false;
+
+    uint32_t cropX = 0, cropY = 0, cropW = 0, cropH = 0;
+    uint32_t texW = 0, texH = 0;
+    DXGI_FORMAT texFormat = DXGI_FORMAT_UNKNOWN;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> tex;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
+    bool valid = false;
+    uint32_t stableFrames = 0;
+    uint32_t unusedFrames = 0;
+    uint32_t effectiveDraws = 0;
+    size_t candidateStart = 0;
+    size_t candidateEnd = 0;
+
+    void ReleaseGpu() {
+      srv.Reset();
+      rtv.Reset();
+      tex.Reset();
+      texW = texH = 0;
+      cropX = cropY = cropW = cropH = 0;
+      valid = false;
+      stableFrames = 0;
+      unusedFrames = 0;
+      effectiveDraws = 0;
+    }
+  };
+
   struct AuxRenderTargets {
     uint32_t w = 0;
     uint32_t h = 0;
+    // Lazy depth-stencil texture (allocated ONLY when bangs/overBangs/non-skull stencil pass runs)
     Microsoft::WRL::ComPtr<ID3D11Texture2D> dsvTex;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+    // Lazy R8_UNORM clip mask texture (4x smaller than RGBA8; allocated ONLY when DrawClipMask runs)
     Microsoft::WRL::ComPtr<ID3D11Texture2D> clipTex;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> clipRtv;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> clipSrv;
     // Lazy backdrop snapshot texture allocated ONLY when a part uses a non-normal PS blend mode
+    uint32_t backdropW = 0;
+    uint32_t backdropH = 0;
     DXGI_FORMAT backdropFormat = DXGI_FORMAT_UNKNOWN;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> backdropTex;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> backdropSrv;
+    // Tier 2B: Up to 2 tight-cropped quasi-static contiguous band caches (Back/Full + Front)
+    std::array<StaticBandCache, 2> staticBands{};
   };
 
   bool LoadModelInternal(
@@ -311,7 +371,24 @@ class LangRigEngine {
       std::string* outError);
   bool InitD3DResources();
   bool CreateAuxRenderTargets(uint32_t width, uint32_t height, AuxRenderTargets& outSlot);
+  bool EnsureAuxDsv(AuxRenderTargets& slot);
+  bool EnsureAuxClip(AuxRenderTargets& slot);
   bool EnsureRenderTargets(uint32_t width, uint32_t height);
+  void InvalidateAllStaticBands(bool releaseGpu = false);
+  bool EnsureStaticBandTexture(
+      StaticBandCache& band,
+      uint32_t cropW,
+      uint32_t cropH,
+      uint32_t maxW,
+      uint32_t maxH,
+      bool matchFullViewport,
+      DXGI_FORMAT fmt);
+  void BlitStaticBandToTarget(
+      const StaticBandCache& band,
+      ID3D11RenderTargetView* targetRtv,
+      ID3D11DepthStencilView* targetDsv,
+      uint32_t targetW,
+      uint32_t targetH);
   void FlushAndSyncGpu(bool waitEvent);
   void ReleaseParts();
   bool ParseRigJsonIntoManifest(
@@ -376,7 +453,13 @@ class LangRigEngine {
       uint32_t height,
       float timeSec,
       bool cacheAuxTargets = true);
-  void DrawClipMask(LoadedPart& maskPart, ID3D11RenderTargetView* mainRtv, uint32_t width, uint32_t height);
+  void DrawClipMask(
+      LoadedPart& maskPart,
+      AuxRenderTargets& activeAux,
+      ID3D11RenderTargetView* mainRtv,
+      ID3D11DepthStencilView* mainDsv,
+      uint32_t width,
+      uint32_t height);
   bool EnsureBackdropTarget(AuxRenderTargets& aux, uint32_t width, uint32_t height, DXGI_FORMAT fmt);
   void DrawPartWithBlend(
       LoadedPart& part,
@@ -427,6 +510,17 @@ class LangRigEngine {
   uint64_t savedVramBakeBytes_ = 0;
   bool anyBakedStackDirty_ = false;
   bool lastFrameSharedDualOutput_ = false;
+  uint32_t lastFrameStaticCacheHitBands_ = 0;
+  uint32_t lastFrameStaticCacheSkippedDraws_ = 0;
+  uint32_t lastFrameSkippedDeforms_ = 0;
+  uint64_t staticCacheVramBytes_ = 0;
+  bool forceFullDeform_ = true;
+  bool hasLastDeformDomains_ = false;
+  ParamValues lastDeformDomainParams_{};
+  bool lastDeformActive9Axis_ = false;
+  float lastDeformTimeSec_ = -1.0f;
+  float curViewportOffsetX_ = 0.0f;
+  float curViewportOffsetY_ = 0.0f;
 
   nlohmann::json rawRigJson_;
   RigManifest manifest_;
@@ -484,6 +578,7 @@ class LangRigEngine {
   // Per-frame reusable buffers, VSConstants & PSConstants caches (eliminates redundant Map/Unmap stalls)
   std::vector<size_t> drawOrder_;
   std::vector<size_t> activeBangs_;
+  std::vector<uint8_t> deformRunMask_;
   bool hasDeformedFrame_ = false;
   ParamValues lastDeformedParams_;
   bool vsCbValid_ = false;

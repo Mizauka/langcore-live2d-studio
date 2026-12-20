@@ -132,6 +132,10 @@ class EngineStatus {
     this.bakedStackCount = 0,
     this.bakedPartCount = 0,
     this.savedVramBakeMB = 0.0,
+    this.staticCacheHitBands = 0,
+    this.staticCacheSkippedDraws = 0,
+    this.staticCacheSkippedDeforms = 0,
+    this.staticCacheVramMB = 0.0,
     this.dualOutputShared = false,
     this.hotReloadCount = 0,
     this.message = '',
@@ -160,6 +164,10 @@ class EngineStatus {
   final int bakedStackCount;
   final int bakedPartCount;
   final double savedVramBakeMB;
+  final int staticCacheHitBands;
+  final int staticCacheSkippedDraws;
+  final int staticCacheSkippedDeforms;
+  final double staticCacheVramMB;
   final bool dualOutputShared;
   final int hotReloadCount;
   final String message;
@@ -207,6 +215,10 @@ class EngineStatus {
       bakedStackCount: (j['bakedStackCount'] as num?)?.toInt() ?? 0,
       bakedPartCount: (j['bakedPartCount'] as num?)?.toInt() ?? 0,
       savedVramBakeMB: (j['savedVramBakeMB'] as num?)?.toDouble() ?? 0.0,
+      staticCacheHitBands: (j['staticCacheHitBands'] as num?)?.toInt() ?? 0,
+      staticCacheSkippedDraws: (j['staticCacheSkippedDraws'] as num?)?.toInt() ?? 0,
+      staticCacheSkippedDeforms: (j['staticCacheSkippedDeforms'] as num?)?.toInt() ?? 0,
+      staticCacheVramMB: (j['staticCacheVramMB'] as num?)?.toDouble() ?? 0.0,
       dualOutputShared: j['dualOutputShared'] == true,
       hotReloadCount: (j['hotReloadCount'] as num?)?.toInt() ?? 0,
       message: (j['message'] ?? '').toString(),
@@ -237,6 +249,10 @@ class EngineStatus {
     'bakedStackCount': bakedStackCount,
     'bakedPartCount': bakedPartCount,
     'savedVramBakeMB': double.parse(savedVramBakeMB.toStringAsFixed(1)),
+    'staticCacheHitBands': staticCacheHitBands,
+    'staticCacheSkippedDraws': staticCacheSkippedDraws,
+    'staticCacheSkippedDeforms': staticCacheSkippedDeforms,
+    'staticCacheVramMB': double.parse(staticCacheVramMB.toStringAsFixed(1)),
     'dualOutputShared': dualOutputShared,
     'hotReloadCount': hotReloadCount,
     'message': message,
@@ -486,6 +502,7 @@ class ViewSettings {
     this.gazeFollowCursor = true,
     this.renderPaused = false,
     this.bakeCoMovingStacks = true,
+    this.staticCacheEnabled = true,
     this.targetFps = 60,
     this.maxTextureSize = 0,
   });
@@ -499,6 +516,7 @@ class ViewSettings {
   bool gazeFollowCursor;
   bool renderPaused;
   bool bakeCoMovingStacks;
+  bool staticCacheEnabled;
   int targetFps;
   int maxTextureSize;
 
@@ -522,6 +540,7 @@ class ViewSettings {
       'head9AxisEnabled': head9AxisEnabled,
       'renderPaused': renderPaused,
       'bakeCoMovingStacks': bakeCoMovingStacks,
+      'staticCacheEnabled': staticCacheEnabled,
       'targetFps': targetFps,
       'maxTextureSize': maxTextureSize,
     };
@@ -537,6 +556,7 @@ class ViewSettings {
     'gazeFollowCursor': gazeFollowCursor,
     'renderPaused': renderPaused,
     'bakeCoMovingStacks': bakeCoMovingStacks,
+    'staticCacheEnabled': staticCacheEnabled,
     'targetFps': targetFps,
     'maxTextureSize': maxTextureSize,
   };

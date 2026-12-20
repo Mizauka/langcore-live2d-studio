@@ -167,17 +167,32 @@ class SettingsPanel extends StatelessWidget {
                 const SizedBox(height: 12),
                 VlSwitch(
                   value: ctrl.view.bakeCoMovingStacks,
-                  label: ctrl.tr('共动堆叠自动烘焙 (4K 混色加速 & 省显存)', 'Co-Moving Stack Baking (4K Blend & VRAM)'),
+                  label: ctrl.tr('共动堆叠自动烘焙 (挡位1 · 4K 混色加速 & 省显存)', 'Co-Moving Stack Baking (Tier 1 · 4K Blend & VRAM)'),
                   onChanged: (v) => unawaited(ctrl.setBakeCoMovingStacks(v)),
                 ),
-                if (ctrl.engineStatus.bakedStackCount > 0 || ctrl.engineStatus.dualOutputShared) ...[
+                const SizedBox(height: 8),
+                VlSwitch(
+                  value: ctrl.view.staticCacheEnabled,
+                  label: ctrl.tr('静态/缓动图层组跨帧缓存 (挡位2 · 跳过静止运算)', 'Quasi-Static Band & Deform Cache (Tier 2)'),
+                  onChanged: (v) => unawaited(ctrl.setStaticCacheEnabled(v)),
+                ),
+                if (ctrl.engineStatus.bakedStackCount > 0 ||
+                    ctrl.engineStatus.staticCacheHitBands > 0 ||
+                    ctrl.engineStatus.staticCacheSkippedDeforms > 0 ||
+                    ctrl.engineStatus.dualOutputShared) ...[
                   const SizedBox(height: 6),
                   Text(
                     [
                       if (ctrl.engineStatus.bakedStackCount > 0)
                         ctrl.tr(
-                          '已烘焙 ${ctrl.engineStatus.bakedStackCount} 组 (${ctrl.engineStatus.bakedPartCount} 层) · 省 ${ctrl.engineStatus.savedVramBakeMB.toStringAsFixed(1)} MB 显存',
-                          'Baked ${ctrl.engineStatus.bakedStackCount} stacks (${ctrl.engineStatus.bakedPartCount} layers) · -${ctrl.engineStatus.savedVramBakeMB.toStringAsFixed(1)} MB VRAM',
+                          '已烘焙 ${ctrl.engineStatus.bakedStackCount} 组 (${ctrl.engineStatus.bakedPartCount} 层) · 省 ${ctrl.engineStatus.savedVramBakeMB.toStringAsFixed(1)} MB',
+                          'Baked ${ctrl.engineStatus.bakedStackCount} stacks (${ctrl.engineStatus.bakedPartCount} layers) · -${ctrl.engineStatus.savedVramBakeMB.toStringAsFixed(1)} MB',
+                        ),
+                      if (ctrl.engineStatus.staticCacheHitBands > 0 ||
+                          ctrl.engineStatus.staticCacheSkippedDeforms > 0)
+                        ctrl.tr(
+                          '缓动缓存命中 ${ctrl.engineStatus.staticCacheHitBands} 组 (省 ${ctrl.engineStatus.staticCacheSkippedDraws} 绘制 / ${ctrl.engineStatus.staticCacheSkippedDeforms} 变形 · ${ctrl.engineStatus.staticCacheVramMB.toStringAsFixed(1)} MB)',
+                          'Static cache ${ctrl.engineStatus.staticCacheHitBands} bands (-${ctrl.engineStatus.staticCacheSkippedDraws} draws / -${ctrl.engineStatus.staticCacheSkippedDeforms} deforms · ${ctrl.engineStatus.staticCacheVramMB.toStringAsFixed(1)} MB)',
                         ),
                       if (ctrl.engineStatus.dualOutputShared)
                         ctrl.tr('4K 双输出共享渲染已启用', '4K Dual-Output Shared Blit Active'),

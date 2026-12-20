@@ -95,6 +95,8 @@ class PostFxPipeline {
 
   std::vector<ShaderSampleInfo> DiscoverSamples() const;
   nlohmann::json GetStatusJson() const;
+  uint64_t GetAllocatedVramBytes() const;
+  void ReleaseUnusedTargets(uint32_t keepW1, uint32_t keepH1, uint32_t keepW2, uint32_t keepH2);
 
   static void ApplyPresetDefaults(const std::string& preset, PostFxConfig& cfg);
 
