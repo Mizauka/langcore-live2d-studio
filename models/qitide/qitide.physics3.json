@@ -1,10 +1,10 @@
 {
     "Version": 3,
     "Meta": {
-        "PhysicsSettingCount": 84,
-        "TotalInputCount": 381,
-        "TotalOutputCount": 155,
-        "VertexCount": 243,
+        "PhysicsSettingCount": 82,
+        "TotalInputCount": 386,
+        "TotalOutputCount": 153,
+        "VertexCount": 239,
         "Fps": 60,
         "EffectiveForces": {
             "Gravity": {
@@ -18,163 +18,163 @@
         },
         "PhysicsDictionary": [
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a41686f67653a383a61686f67652337373a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a41686f67653a383a61686f67652337383a31",
                 "Name": "头发 呆毛 28"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a41686f67653a383a61686f67652337373a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a41686f67653a383a61686f67652337383a59",
                 "Name": "头发弹跳 呆毛 28"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31373a686169725f62616e67735f626f772337363a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31373a686169725f62616e67735f626f772337373a31",
                 "Name": "头发 前发 27"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31373a686169725f62616e67735f626f772337363a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31373a686169725f62616e67735f626f772337373a59",
                 "Name": "头发弹跳 前发 27"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32353a7477696e7461696c5f4c5f63656e7465725f776973702337353a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32353a7477696e7461696c5f4c5f63656e7465725f776973702337363a31",
                 "Name": "头发 前发 26"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32353a7477696e7461696c5f4c5f63656e7465725f776973702337353a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32353a7477696e7461696c5f4c5f63656e7465725f776973702337363a59",
                 "Name": "头发弹跳 前发 26"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31333a686169725f62616e67732337343a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31333a686169725f62616e67732337353a31",
                 "Name": "头发 前发 25"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31333a686169725f62616e67732337343a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31333a686169725f62616e67732337353a59",
                 "Name": "头发弹跳 前发 25"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f696e6e65722337333a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f696e6e65722337343a31",
                 "Name": "头发 前发 24"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f696e6e65722337333a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f696e6e65722337343a59",
                 "Name": "头发弹跳 前发 24"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f696e6e65722337323a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f696e6e65722337333a31",
                 "Name": "头发 前发 23"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f696e6e65722337323a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f696e6e65722337333a59",
                 "Name": "头发弹跳 前发 23"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f75707065722337313a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f75707065722337323a31",
                 "Name": "头发 前发 22"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f75707065722337313a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f75707065722337323a59",
                 "Name": "头发弹跳 前发 22"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f75707065722337303a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f75707065722337313a31",
                 "Name": "头发 前发 21"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f75707065722337303a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f75707065722337313a59",
                 "Name": "头发弹跳 前发 21"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f77696e672336373a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f77696e672336383a31",
                 "Name": "头发 侧发 18"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f77696e672336373a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f77696e672336383a59",
                 "Name": "头发弹跳 侧发 18"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f77696e672336363a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f77696e672336373a31",
                 "Name": "头发 侧发 17"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f77696e672336363a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f77696e672336373a59",
                 "Name": "头发弹跳 侧发 17"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f4c5f6f757465722336353a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f4c5f6f757465722336363a31",
                 "Name": "头发 侧发 16"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f4c5f6f757465722336353a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f4c5f6f757465722336363a59",
                 "Name": "头发弹跳 侧发 16"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f525f6f757465722336343a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f525f6f757465722336353a31",
                 "Name": "头发 侧发 15"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f525f6f757465722336343a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f525f6f757465722336353a59",
                 "Name": "头发弹跳 侧发 15"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336333a4331",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336343a4331",
                 "Name": "头发 前发 14 中"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336333a4c31",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336343a4c31",
                 "Name": "头发 前发 14 左"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336333a5231",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336343a5231",
                 "Name": "头发 前发 14 右"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336333a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336343a59",
                 "Name": "头发弹跳 前发 14"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f6f757465722332373a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f6f757465722332383a31",
                 "Name": "头发 侧发 13"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f6f757465722332373a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f6f757465722332383a59",
                 "Name": "头发弹跳 侧发 13"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f6f757465722332363a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f6f757465722332373a31",
                 "Name": "头发 侧发 12"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f6f757465722332363a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f6f757465722332373a59",
                 "Name": "头发弹跳 侧发 12"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f696e6e65722332353a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f696e6e65722332363a31",
                 "Name": "头发 侧发 11"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f696e6e65722332353a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f696e6e65722332363a59",
                 "Name": "头发弹跳 侧发 11"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f696e6e65722332343a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f696e6e65722332353a31",
                 "Name": "头发 侧发 10"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f696e6e65722332343a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f696e6e65722332353a59",
                 "Name": "头发弹跳 侧发 10"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f6261636b2332333a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f6261636b2332343a31",
                 "Name": "头发 侧发 9"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f6261636b2332333a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f6261636b2332343a59",
                 "Name": "头发弹跳 侧发 9"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f6261636b2332323a31",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f6261636b2332333a31",
                 "Name": "头发 侧发 8"
             },
             {
-                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f6261636b2332323a59",
+                "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f6261636b2332333a59",
                 "Name": "头发弹跳 侧发 8"
             },
             {
@@ -278,52 +278,60 @@
                 "Name": "手臂摆动 R"
             },
             {
-                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f66726f6e742333333a31",
+                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f66726f6e742333343a31",
+                "Name": "部件 耳朵 8"
+            },
+            {
+                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f66726f6e742333343a59",
+                "Name": "部件弹动 耳朵 8"
+            },
+            {
+                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f66726f6e742333333a31",
                 "Name": "部件 耳朵 7"
             },
             {
-                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f66726f6e742333333a59",
+                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f66726f6e742333333a59",
                 "Name": "部件弹动 耳朵 7"
             },
             {
-                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f66726f6e742333323a31",
+                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f666c7566662333323a31",
                 "Name": "部件 耳朵 6"
             },
             {
-                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f66726f6e742333323a59",
+                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f666c7566662333323a59",
                 "Name": "部件弹动 耳朵 6"
             },
             {
-                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f666c7566662333313a31",
+                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f666c7566662333313a31",
                 "Name": "部件 耳朵 5"
             },
             {
-                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f666c7566662333313a59",
+                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f666c7566662333313a59",
                 "Name": "部件弹动 耳朵 5"
             },
             {
-                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f666c7566662333303a31",
+                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f4c5f6261636b2333303a31",
                 "Name": "部件 耳朵 4"
             },
             {
-                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f666c7566662333303a59",
+                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f4c5f6261636b2333303a59",
                 "Name": "部件弹动 耳朵 4"
             },
             {
-                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f4c5f6261636b2332393a31",
+                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f525f6261636b2332393a31",
                 "Name": "部件 耳朵 3"
             },
             {
-                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f4c5f6261636b2332393a59",
+                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f525f6261636b2332393a59",
                 "Name": "部件弹动 耳朵 3"
             },
             {
-                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f525f6261636b2332383a31",
-                "Name": "部件 耳朵 2"
+                "Id": "modifier:m22:706879736963733a636861696e3a416e696d616c5461696c3a31313a7461696c5f6c65667423383a31",
+                "Name": "部件 尾巴 2"
             },
             {
-                "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f525f6261636b2332383a59",
-                "Name": "部件弹动 耳朵 2"
+                "Id": "modifier:m22:706879736963733a636861696e3a416e696d616c5461696c3a31313a7461696c5f6c65667423383a59",
+                "Name": "部件弹动 尾巴 2"
             },
             {
                 "Id": "modifier:m22:706879736963733a636861696e3a416e696d616c5461696c3a363a7461696c23373a31",
@@ -336,28 +344,12 @@
             {
                 "Id": "modifier:m26:70687973696373",
                 "Name": "果冻眼"
-            },
-            {
-                "Id": "modifier:m32:706879736963733a30",
-                "Name": "裙子（预设）"
-            },
-            {
-                "Id": "modifier:m32:706879736963733a31",
-                "Name": "裙子（预设）"
-            },
-            {
-                "Id": "modifier:m33:706879736963733a30",
-                "Name": "上衣（预设）"
-            },
-            {
-                "Id": "modifier:m33:706879736963733a31",
-                "Name": "上衣（预设）"
             }
         ]
     },
     "PhysicsSettings": [
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a41686f67653a383a61686f67652337373a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a41686f67653a383a61686f67652337383a31",
             "Input": [
                 {
                     "Source": {
@@ -409,7 +401,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamAhoge8Ahoge771"
+                        "Id": "ParamAhoge8Ahoge781"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -420,7 +412,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamAhoge8Ahoge772"
+                        "Id": "ParamAhoge8Ahoge782"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -475,7 +467,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a41686f67653a383a61686f67652337373a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a41686f67653a383a61686f67652337383a59",
             "Input": [
                 {
                     "Source": {
@@ -509,7 +501,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamAhoge8Ahoge77Y"
+                        "Id": "ParamAhoge8Ahoge78Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -554,7 +546,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31373a686169725f62616e67735f626f772337363a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31373a686169725f62616e67735f626f772337373a31",
             "Input": [
                 {
                     "Source": {
@@ -624,7 +616,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront17HairBangsBow761"
+                        "Id": "ParamFront17HairBangsBow771"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -635,7 +627,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront17HairBangsBow762"
+                        "Id": "ParamFront17HairBangsBow772"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -690,7 +682,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31373a686169725f62616e67735f626f772337363a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31373a686169725f62616e67735f626f772337373a59",
             "Input": [
                 {
                     "Source": {
@@ -724,7 +716,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront17HairBangsBow76Y"
+                        "Id": "ParamFront17HairBangsBow77Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -769,7 +761,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32353a7477696e7461696c5f4c5f63656e7465725f776973702337353a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32353a7477696e7461696c5f4c5f63656e7465725f776973702337363a31",
             "Input": [
                 {
                     "Source": {
@@ -839,7 +831,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront25TwintailLCenterWisp751"
+                        "Id": "ParamFront25TwintailLCenterWisp761"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -850,7 +842,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront25TwintailLCenterWisp752"
+                        "Id": "ParamFront25TwintailLCenterWisp762"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -905,7 +897,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32353a7477696e7461696c5f4c5f63656e7465725f776973702337353a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32353a7477696e7461696c5f4c5f63656e7465725f776973702337363a59",
             "Input": [
                 {
                     "Source": {
@@ -939,7 +931,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront25TwintailLCenterWisp75Y"
+                        "Id": "ParamFront25TwintailLCenterWisp76Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -984,7 +976,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31333a686169725f62616e67732337343a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31333a686169725f62616e67732337353a31",
             "Input": [
                 {
                     "Source": {
@@ -1054,7 +1046,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront13HairBangs741"
+                        "Id": "ParamFront13HairBangs751"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -1065,7 +1057,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront13HairBangs742"
+                        "Id": "ParamFront13HairBangs752"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -1120,7 +1112,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31333a686169725f62616e67732337343a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a31333a686169725f62616e67732337353a59",
             "Input": [
                 {
                     "Source": {
@@ -1154,7 +1146,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront13HairBangs74Y"
+                        "Id": "ParamFront13HairBangs75Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -1199,7 +1191,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f696e6e65722337333a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f696e6e65722337343a31",
             "Input": [
                 {
                     "Source": {
@@ -1269,7 +1261,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront21HairBangsLInner731"
+                        "Id": "ParamFront21HairBangsLInner741"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -1280,7 +1272,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront21HairBangsLInner732"
+                        "Id": "ParamFront21HairBangsLInner742"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -1335,7 +1327,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f696e6e65722337333a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f696e6e65722337343a59",
             "Input": [
                 {
                     "Source": {
@@ -1369,7 +1361,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront21HairBangsLInner73Y"
+                        "Id": "ParamFront21HairBangsLInner74Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -1414,7 +1406,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f696e6e65722337323a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f696e6e65722337333a31",
             "Input": [
                 {
                     "Source": {
@@ -1484,7 +1476,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront21HairBangsRInner721"
+                        "Id": "ParamFront21HairBangsRInner731"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -1495,7 +1487,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront21HairBangsRInner722"
+                        "Id": "ParamFront21HairBangsRInner732"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -1550,7 +1542,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f696e6e65722337323a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f696e6e65722337333a59",
             "Input": [
                 {
                     "Source": {
@@ -1584,7 +1576,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront21HairBangsRInner72Y"
+                        "Id": "ParamFront21HairBangsRInner73Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -1629,7 +1621,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f75707065722337313a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f75707065722337323a31",
             "Input": [
                 {
                     "Source": {
@@ -1699,7 +1691,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront21HairBangsLUpper711"
+                        "Id": "ParamFront21HairBangsLUpper721"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -1710,7 +1702,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront21HairBangsLUpper712"
+                        "Id": "ParamFront21HairBangsLUpper722"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -1765,7 +1757,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f75707065722337313a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f4c5f75707065722337323a59",
             "Input": [
                 {
                     "Source": {
@@ -1799,7 +1791,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront21HairBangsLUpper71Y"
+                        "Id": "ParamFront21HairBangsLUpper72Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -1844,7 +1836,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f75707065722337303a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f75707065722337313a31",
             "Input": [
                 {
                     "Source": {
@@ -1914,7 +1906,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront21HairBangsRUpper701"
+                        "Id": "ParamFront21HairBangsRUpper711"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -1925,7 +1917,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront21HairBangsRUpper702"
+                        "Id": "ParamFront21HairBangsRUpper712"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -1980,7 +1972,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f75707065722337303a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32313a686169725f62616e67735f525f75707065722337313a59",
             "Input": [
                 {
                     "Source": {
@@ -2014,7 +2006,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront21HairBangsRUpper70Y"
+                        "Id": "ParamFront21HairBangsRUpper71Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -2059,7 +2051,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f77696e672336373a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f77696e672336383a31",
             "Input": [
                 {
                     "Source": {
@@ -2111,7 +2103,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideLWing671"
+                        "Id": "ParamSide19HairSideLWing681"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -2122,7 +2114,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideLWing672"
+                        "Id": "ParamSide19HairSideLWing682"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -2133,7 +2125,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideLWing673"
+                        "Id": "ParamSide19HairSideLWing683"
                     },
                     "VertexIndex": 3,
                     "Scale": 1.4,
@@ -2198,7 +2190,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f77696e672336373a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f77696e672336383a59",
             "Input": [
                 {
                     "Source": {
@@ -2232,7 +2224,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideLWing67Y"
+                        "Id": "ParamSide19HairSideLWing68Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -2277,7 +2269,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f77696e672336363a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f77696e672336373a31",
             "Input": [
                 {
                     "Source": {
@@ -2329,7 +2321,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideRWing661"
+                        "Id": "ParamSide19HairSideRWing671"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -2340,7 +2332,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideRWing662"
+                        "Id": "ParamSide19HairSideRWing672"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -2351,7 +2343,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideRWing663"
+                        "Id": "ParamSide19HairSideRWing673"
                     },
                     "VertexIndex": 3,
                     "Scale": 1.4,
@@ -2416,7 +2408,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f77696e672336363a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f77696e672336373a59",
             "Input": [
                 {
                     "Source": {
@@ -2450,7 +2442,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideRWing66Y"
+                        "Id": "ParamSide19HairSideRWing67Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -2495,7 +2487,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f4c5f6f757465722336353a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f4c5f6f757465722336363a31",
             "Input": [
                 {
                     "Source": {
@@ -2547,7 +2539,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide20HairSideLOuter651"
+                        "Id": "ParamSide20HairSideLOuter661"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -2558,7 +2550,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide20HairSideLOuter652"
+                        "Id": "ParamSide20HairSideLOuter662"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -2569,7 +2561,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide20HairSideLOuter653"
+                        "Id": "ParamSide20HairSideLOuter663"
                     },
                     "VertexIndex": 3,
                     "Scale": 1.4,
@@ -2634,7 +2626,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f4c5f6f757465722336353a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f4c5f6f757465722336363a59",
             "Input": [
                 {
                     "Source": {
@@ -2668,7 +2660,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide20HairSideLOuter65Y"
+                        "Id": "ParamSide20HairSideLOuter66Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -2713,7 +2705,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f525f6f757465722336343a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f525f6f757465722336353a31",
             "Input": [
                 {
                     "Source": {
@@ -2765,7 +2757,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide20HairSideROuter641"
+                        "Id": "ParamSide20HairSideROuter651"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -2776,7 +2768,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide20HairSideROuter642"
+                        "Id": "ParamSide20HairSideROuter652"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -2787,7 +2779,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide20HairSideROuter643"
+                        "Id": "ParamSide20HairSideROuter653"
                     },
                     "VertexIndex": 3,
                     "Scale": 1.4,
@@ -2852,7 +2844,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f525f6f757465722336343a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32303a686169725f736964655f525f6f757465722336353a59",
             "Input": [
                 {
                     "Source": {
@@ -2886,7 +2878,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide20HairSideROuter64Y"
+                        "Id": "ParamSide20HairSideROuter65Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -2931,7 +2923,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336333a4331",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336343a4331",
             "Input": [
                 {
                     "Source": {
@@ -3001,7 +2993,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront24HairBangsCrownBase63C1"
+                        "Id": "ParamFront24HairBangsCrownBase64C1"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -3012,7 +3004,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront24HairBangsCrownBase63C2"
+                        "Id": "ParamFront24HairBangsCrownBase64C2"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -3067,7 +3059,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336333a4c31",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336343a4c31",
             "Input": [
                 {
                     "Source": {
@@ -3137,7 +3129,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront24HairBangsCrownBase63L1"
+                        "Id": "ParamFront24HairBangsCrownBase64L1"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -3148,7 +3140,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront24HairBangsCrownBase63L2"
+                        "Id": "ParamFront24HairBangsCrownBase64L2"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -3203,7 +3195,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336333a5231",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336343a5231",
             "Input": [
                 {
                     "Source": {
@@ -3273,7 +3265,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront24HairBangsCrownBase63R1"
+                        "Id": "ParamFront24HairBangsCrownBase64R1"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -3284,7 +3276,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront24HairBangsCrownBase63R2"
+                        "Id": "ParamFront24HairBangsCrownBase64R2"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -3339,7 +3331,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336333a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a46726f6e743a32343a686169725f62616e67735f63726f776e5f626173652336343a59",
             "Input": [
                 {
                     "Source": {
@@ -3373,7 +3365,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamFront24HairBangsCrownBase63Y"
+                        "Id": "ParamFront24HairBangsCrownBase64Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -3418,7 +3410,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f6f757465722332373a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f6f757465722332383a31",
             "Input": [
                 {
                     "Source": {
@@ -3470,7 +3462,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideLDarkOuter271"
+                        "Id": "ParamSide25HairSideLDarkOuter281"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -3481,7 +3473,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideLDarkOuter272"
+                        "Id": "ParamSide25HairSideLDarkOuter282"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -3492,7 +3484,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideLDarkOuter273"
+                        "Id": "ParamSide25HairSideLDarkOuter283"
                     },
                     "VertexIndex": 3,
                     "Scale": 1.4,
@@ -3557,7 +3549,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f6f757465722332373a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f6f757465722332383a59",
             "Input": [
                 {
                     "Source": {
@@ -3591,7 +3583,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideLDarkOuter27Y"
+                        "Id": "ParamSide25HairSideLDarkOuter28Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -3636,7 +3628,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f6f757465722332363a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f6f757465722332373a31",
             "Input": [
                 {
                     "Source": {
@@ -3688,7 +3680,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideRDarkOuter261"
+                        "Id": "ParamSide25HairSideRDarkOuter271"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -3699,7 +3691,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideRDarkOuter262"
+                        "Id": "ParamSide25HairSideRDarkOuter272"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -3710,7 +3702,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideRDarkOuter263"
+                        "Id": "ParamSide25HairSideRDarkOuter273"
                     },
                     "VertexIndex": 3,
                     "Scale": 1.4,
@@ -3775,7 +3767,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f6f757465722332363a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f6f757465722332373a59",
             "Input": [
                 {
                     "Source": {
@@ -3809,7 +3801,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideRDarkOuter26Y"
+                        "Id": "ParamSide25HairSideRDarkOuter27Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -3854,7 +3846,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f696e6e65722332353a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f696e6e65722332363a31",
             "Input": [
                 {
                     "Source": {
@@ -3906,7 +3898,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideLDarkInner251"
+                        "Id": "ParamSide25HairSideLDarkInner261"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -3917,7 +3909,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideLDarkInner252"
+                        "Id": "ParamSide25HairSideLDarkInner262"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -3928,7 +3920,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideLDarkInner253"
+                        "Id": "ParamSide25HairSideLDarkInner263"
                     },
                     "VertexIndex": 3,
                     "Scale": 1.4,
@@ -3993,7 +3985,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f696e6e65722332353a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f4c5f6461726b5f696e6e65722332363a59",
             "Input": [
                 {
                     "Source": {
@@ -4027,7 +4019,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideLDarkInner25Y"
+                        "Id": "ParamSide25HairSideLDarkInner26Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -4072,7 +4064,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f696e6e65722332343a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f696e6e65722332353a31",
             "Input": [
                 {
                     "Source": {
@@ -4124,7 +4116,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideRDarkInner241"
+                        "Id": "ParamSide25HairSideRDarkInner251"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -4135,7 +4127,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideRDarkInner242"
+                        "Id": "ParamSide25HairSideRDarkInner252"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -4146,7 +4138,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideRDarkInner243"
+                        "Id": "ParamSide25HairSideRDarkInner253"
                     },
                     "VertexIndex": 3,
                     "Scale": 1.4,
@@ -4211,7 +4203,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f696e6e65722332343a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a32353a686169725f736964655f525f6461726b5f696e6e65722332353a59",
             "Input": [
                 {
                     "Source": {
@@ -4245,7 +4237,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide25HairSideRDarkInner24Y"
+                        "Id": "ParamSide25HairSideRDarkInner25Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -4290,7 +4282,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f6261636b2332333a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f6261636b2332343a31",
             "Input": [
                 {
                     "Source": {
@@ -4342,7 +4334,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideLBack231"
+                        "Id": "ParamSide19HairSideLBack241"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -4353,7 +4345,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideLBack232"
+                        "Id": "ParamSide19HairSideLBack242"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -4364,7 +4356,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideLBack233"
+                        "Id": "ParamSide19HairSideLBack243"
                     },
                     "VertexIndex": 3,
                     "Scale": 1.4,
@@ -4429,7 +4421,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f6261636b2332333a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f4c5f6261636b2332343a59",
             "Input": [
                 {
                     "Source": {
@@ -4463,7 +4455,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideLBack23Y"
+                        "Id": "ParamSide19HairSideLBack24Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -4508,7 +4500,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f6261636b2332323a31",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f6261636b2332333a31",
             "Input": [
                 {
                     "Source": {
@@ -4560,7 +4552,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideRBack221"
+                        "Id": "ParamSide19HairSideRBack231"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -4571,7 +4563,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideRBack222"
+                        "Id": "ParamSide19HairSideRBack232"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -4582,7 +4574,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideRBack223"
+                        "Id": "ParamSide19HairSideRBack233"
                     },
                     "VertexIndex": 3,
                     "Scale": 1.4,
@@ -4647,7 +4639,7 @@
             }
         },
         {
-            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f6261636b2332323a59",
+            "Id": "modifier:m6:706879736963733a636861696e3a536964653a31393a686169725f736964655f525f6261636b2332333a59",
             "Input": [
                 {
                     "Source": {
@@ -4681,7 +4673,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamSide19HairSideRBack22Y"
+                        "Id": "ParamSide19HairSideRBack23Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -7604,7 +7596,7 @@
             }
         },
         {
-            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f66726f6e742333333a31",
+            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f66726f6e742333343a31",
             "Input": [
                 {
                     "Source": {
@@ -7701,7 +7693,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamEar19HeadFinLFront331"
+                        "Id": "ParamEar19HeadFinLFront341"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -7712,975 +7704,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamEar19HeadFinLFront332"
-                    },
-                    "VertexIndex": 2,
-                    "Scale": 1.4,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Vertices": [
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 0.0
-                    },
-                    "Mobility": 1.0,
-                    "Delay": 1.0,
-                    "Acceleration": 1.0,
-                    "Radius": 0.0
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 2.5
-                    },
-                    "Mobility": 0.95,
-                    "Delay": 0.6,
-                    "Acceleration": 1.7,
-                    "Radius": 2.5
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 5.0
-                    },
-                    "Mobility": 0.95,
-                    "Delay": 0.6,
-                    "Acceleration": 1.7,
-                    "Radius": 2.5
-                }
-            ],
-            "Normalization": {
-                "Position": {
-                    "Minimum": -10.0,
-                    "Default": 0.0,
-                    "Maximum": 10.0
-                },
-                "Angle": {
-                    "Minimum": -30.0,
-                    "Default": 0.0,
-                    "Maximum": 30.0
-                }
-            }
-        },
-        {
-            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f66726f6e742333333a59",
-            "Input": [
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamAngleY"
-                    },
-                    "Weight": 60.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleY"
-                    },
-                    "Weight": 30.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBreath"
-                    },
-                    "Weight": 10.0,
-                    "Type": "X",
-                    "Reflect": false
-                }
-            ],
-            "Output": [
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamEar19HeadFinLFront33Y"
-                    },
-                    "VertexIndex": 1,
-                    "Scale": 1.2,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Vertices": [
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 0.0
-                    },
-                    "Mobility": 1.0,
-                    "Delay": 1.0,
-                    "Acceleration": 1.0,
-                    "Radius": 0.0
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 3.0
-                    },
-                    "Mobility": 0.95,
-                    "Delay": 0.6,
-                    "Acceleration": 1.7,
-                    "Radius": 3.0
-                }
-            ],
-            "Normalization": {
-                "Position": {
-                    "Minimum": -10.0,
-                    "Default": 0.0,
-                    "Maximum": 10.0
-                },
-                "Angle": {
-                    "Minimum": -30.0,
-                    "Default": 0.0,
-                    "Maximum": 30.0
-                }
-            }
-        },
-        {
-            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f66726f6e742333323a31",
-            "Input": [
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamAngleX"
-                    },
-                    "Weight": 60.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamAngleZ"
-                    },
-                    "Weight": 60.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleX"
-                    },
-                    "Weight": 40.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleZ"
-                    },
-                    "Weight": 40.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBreath"
-                    },
-                    "Weight": 8.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamEyeLOpen"
-                    },
-                    "Weight": 15.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamEyeROpen"
-                    },
-                    "Weight": 15.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamEyeStarry"
-                    },
-                    "Weight": 6.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamMouthPucker"
-                    },
-                    "Weight": 6.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamMouthTongueOut"
-                    },
-                    "Weight": 6.0,
-                    "Type": "X",
-                    "Reflect": false
-                }
-            ],
-            "Output": [
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamEar19HeadFinRFront321"
-                    },
-                    "VertexIndex": 1,
-                    "Scale": 1.4,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                },
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamEar19HeadFinRFront322"
-                    },
-                    "VertexIndex": 2,
-                    "Scale": 1.4,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Vertices": [
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 0.0
-                    },
-                    "Mobility": 1.0,
-                    "Delay": 1.0,
-                    "Acceleration": 1.0,
-                    "Radius": 0.0
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 2.2
-                    },
-                    "Mobility": 0.95,
-                    "Delay": 0.528,
-                    "Acceleration": 1.7,
-                    "Radius": 2.2
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 4.4
-                    },
-                    "Mobility": 0.95,
-                    "Delay": 0.528,
-                    "Acceleration": 1.7,
-                    "Radius": 2.2
-                }
-            ],
-            "Normalization": {
-                "Position": {
-                    "Minimum": -10.0,
-                    "Default": 0.0,
-                    "Maximum": 10.0
-                },
-                "Angle": {
-                    "Minimum": -30.0,
-                    "Default": 0.0,
-                    "Maximum": 30.0
-                }
-            }
-        },
-        {
-            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f66726f6e742333323a59",
-            "Input": [
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamAngleY"
-                    },
-                    "Weight": 60.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleY"
-                    },
-                    "Weight": 30.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBreath"
-                    },
-                    "Weight": 10.0,
-                    "Type": "X",
-                    "Reflect": false
-                }
-            ],
-            "Output": [
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamEar19HeadFinRFront32Y"
-                    },
-                    "VertexIndex": 1,
-                    "Scale": 1.2,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Vertices": [
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 0.0
-                    },
-                    "Mobility": 1.0,
-                    "Delay": 1.0,
-                    "Acceleration": 1.0,
-                    "Radius": 0.0
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 3.0
-                    },
-                    "Mobility": 0.95,
-                    "Delay": 0.6,
-                    "Acceleration": 1.7,
-                    "Radius": 3.0
-                }
-            ],
-            "Normalization": {
-                "Position": {
-                    "Minimum": -10.0,
-                    "Default": 0.0,
-                    "Maximum": 10.0
-                },
-                "Angle": {
-                    "Minimum": -30.0,
-                    "Default": 0.0,
-                    "Maximum": 30.0
-                }
-            }
-        },
-        {
-            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f666c7566662333313a31",
-            "Input": [
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamAngleX"
-                    },
-                    "Weight": 60.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamAngleZ"
-                    },
-                    "Weight": 60.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleX"
-                    },
-                    "Weight": 40.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleZ"
-                    },
-                    "Weight": 40.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBreath"
-                    },
-                    "Weight": 8.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamEyeLOpen"
-                    },
-                    "Weight": 15.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamEyeROpen"
-                    },
-                    "Weight": 15.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamEyeStarry"
-                    },
-                    "Weight": 6.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamMouthPucker"
-                    },
-                    "Weight": 6.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamMouthTongueOut"
-                    },
-                    "Weight": 6.0,
-                    "Type": "X",
-                    "Reflect": false
-                }
-            ],
-            "Output": [
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamEar19HeadFinLFluff311"
-                    },
-                    "VertexIndex": 1,
-                    "Scale": 1.4,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                },
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamEar19HeadFinLFluff312"
-                    },
-                    "VertexIndex": 2,
-                    "Scale": 1.4,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Vertices": [
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 0.0
-                    },
-                    "Mobility": 1.0,
-                    "Delay": 1.0,
-                    "Acceleration": 1.0,
-                    "Radius": 0.0
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 2.6499999
-                    },
-                    "Mobility": 0.95,
-                    "Delay": 0.636,
-                    "Acceleration": 1.7,
-                    "Radius": 2.6499999
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 5.2999997
-                    },
-                    "Mobility": 0.95,
-                    "Delay": 0.636,
-                    "Acceleration": 1.7,
-                    "Radius": 2.6499999
-                }
-            ],
-            "Normalization": {
-                "Position": {
-                    "Minimum": -10.0,
-                    "Default": 0.0,
-                    "Maximum": 10.0
-                },
-                "Angle": {
-                    "Minimum": -30.0,
-                    "Default": 0.0,
-                    "Maximum": 30.0
-                }
-            }
-        },
-        {
-            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f666c7566662333313a59",
-            "Input": [
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamAngleY"
-                    },
-                    "Weight": 60.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleY"
-                    },
-                    "Weight": 30.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBreath"
-                    },
-                    "Weight": 10.0,
-                    "Type": "X",
-                    "Reflect": false
-                }
-            ],
-            "Output": [
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamEar19HeadFinLFluff31Y"
-                    },
-                    "VertexIndex": 1,
-                    "Scale": 1.2,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Vertices": [
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 0.0
-                    },
-                    "Mobility": 1.0,
-                    "Delay": 1.0,
-                    "Acceleration": 1.0,
-                    "Radius": 0.0
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 3.0
-                    },
-                    "Mobility": 0.95,
-                    "Delay": 0.6,
-                    "Acceleration": 1.7,
-                    "Radius": 3.0
-                }
-            ],
-            "Normalization": {
-                "Position": {
-                    "Minimum": -10.0,
-                    "Default": 0.0,
-                    "Maximum": 10.0
-                },
-                "Angle": {
-                    "Minimum": -30.0,
-                    "Default": 0.0,
-                    "Maximum": 30.0
-                }
-            }
-        },
-        {
-            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f666c7566662333303a31",
-            "Input": [
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamAngleX"
-                    },
-                    "Weight": 60.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamAngleZ"
-                    },
-                    "Weight": 60.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleX"
-                    },
-                    "Weight": 40.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleZ"
-                    },
-                    "Weight": 40.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBreath"
-                    },
-                    "Weight": 8.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamEyeLOpen"
-                    },
-                    "Weight": 15.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamEyeROpen"
-                    },
-                    "Weight": 15.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamEyeStarry"
-                    },
-                    "Weight": 6.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamMouthPucker"
-                    },
-                    "Weight": 6.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamMouthTongueOut"
-                    },
-                    "Weight": 6.0,
-                    "Type": "X",
-                    "Reflect": false
-                }
-            ],
-            "Output": [
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamEar19HeadFinRFluff301"
-                    },
-                    "VertexIndex": 1,
-                    "Scale": 1.4,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                },
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamEar19HeadFinRFluff302"
-                    },
-                    "VertexIndex": 2,
-                    "Scale": 1.4,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Vertices": [
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 0.0
-                    },
-                    "Mobility": 1.0,
-                    "Delay": 1.0,
-                    "Acceleration": 1.0,
-                    "Radius": 0.0
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 2.35
-                    },
-                    "Mobility": 0.95,
-                    "Delay": 0.564,
-                    "Acceleration": 1.7,
-                    "Radius": 2.35
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 4.7
-                    },
-                    "Mobility": 0.95,
-                    "Delay": 0.564,
-                    "Acceleration": 1.7,
-                    "Radius": 2.35
-                }
-            ],
-            "Normalization": {
-                "Position": {
-                    "Minimum": -10.0,
-                    "Default": 0.0,
-                    "Maximum": 10.0
-                },
-                "Angle": {
-                    "Minimum": -30.0,
-                    "Default": 0.0,
-                    "Maximum": 30.0
-                }
-            }
-        },
-        {
-            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f666c7566662333303a59",
-            "Input": [
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamAngleY"
-                    },
-                    "Weight": 60.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleY"
-                    },
-                    "Weight": 30.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBreath"
-                    },
-                    "Weight": 10.0,
-                    "Type": "X",
-                    "Reflect": false
-                }
-            ],
-            "Output": [
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamEar19HeadFinRFluff30Y"
-                    },
-                    "VertexIndex": 1,
-                    "Scale": 1.2,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Vertices": [
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 0.0
-                    },
-                    "Mobility": 1.0,
-                    "Delay": 1.0,
-                    "Acceleration": 1.0,
-                    "Radius": 0.0
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 3.0
-                    },
-                    "Mobility": 0.95,
-                    "Delay": 0.6,
-                    "Acceleration": 1.7,
-                    "Radius": 3.0
-                }
-            ],
-            "Normalization": {
-                "Position": {
-                    "Minimum": -10.0,
-                    "Default": 0.0,
-                    "Maximum": 10.0
-                },
-                "Angle": {
-                    "Minimum": -30.0,
-                    "Default": 0.0,
-                    "Maximum": 30.0
-                }
-            }
-        },
-        {
-            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f4c5f6261636b2332393a31",
-            "Input": [
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamAngleX"
-                    },
-                    "Weight": 60.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamAngleZ"
-                    },
-                    "Weight": 60.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleX"
-                    },
-                    "Weight": 40.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleZ"
-                    },
-                    "Weight": 40.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBreath"
-                    },
-                    "Weight": 8.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamEyeLOpen"
-                    },
-                    "Weight": 15.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamEyeROpen"
-                    },
-                    "Weight": 15.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamEyeStarry"
-                    },
-                    "Weight": 6.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamMouthPucker"
-                    },
-                    "Weight": 6.0,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamMouthTongueOut"
-                    },
-                    "Weight": 6.0,
-                    "Type": "X",
-                    "Reflect": false
-                }
-            ],
-            "Output": [
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamEar18HeadFinLBack291"
-                    },
-                    "VertexIndex": 1,
-                    "Scale": 1.4,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                },
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamEar18HeadFinLBack292"
+                        "Id": "ParamEar19HeadFinLFront342"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -8735,7 +7759,7 @@
             }
         },
         {
-            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f4c5f6261636b2332393a59",
+            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f66726f6e742333343a59",
             "Input": [
                 {
                     "Source": {
@@ -8769,7 +7793,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamEar18HeadFinLBack29Y"
+                        "Id": "ParamEar19HeadFinLFront34Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -8814,7 +7838,7 @@
             }
         },
         {
-            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f525f6261636b2332383a31",
+            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f66726f6e742333333a31",
             "Input": [
                 {
                     "Source": {
@@ -8911,7 +7935,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamEar18HeadFinRBack281"
+                        "Id": "ParamEar19HeadFinRFront331"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.4,
@@ -8922,7 +7946,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamEar18HeadFinRBack282"
+                        "Id": "ParamEar19HeadFinRFront332"
                     },
                     "VertexIndex": 2,
                     "Scale": 1.4,
@@ -8977,7 +8001,7 @@
             }
         },
         {
-            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f525f6261636b2332383a59",
+            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f66726f6e742333333a59",
             "Input": [
                 {
                     "Source": {
@@ -9011,7 +8035,7 @@
                 {
                     "Destination": {
                         "Target": "Parameter",
-                        "Id": "ParamEar18HeadFinRBack28Y"
+                        "Id": "ParamEar19HeadFinRFront33Y"
                     },
                     "VertexIndex": 1,
                     "Scale": 1.2,
@@ -9040,6 +8064,1219 @@
                     "Delay": 0.6,
                     "Acceleration": 1.7,
                     "Radius": 3.0
+                }
+            ],
+            "Normalization": {
+                "Position": {
+                    "Minimum": -10.0,
+                    "Default": 0.0,
+                    "Maximum": 10.0
+                },
+                "Angle": {
+                    "Minimum": -30.0,
+                    "Default": 0.0,
+                    "Maximum": 30.0
+                }
+            }
+        },
+        {
+            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f666c7566662333323a31",
+            "Input": [
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleX"
+                    },
+                    "Weight": 60.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleZ"
+                    },
+                    "Weight": 60.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleX"
+                    },
+                    "Weight": 40.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleZ"
+                    },
+                    "Weight": 40.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBreath"
+                    },
+                    "Weight": 8.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamEyeLOpen"
+                    },
+                    "Weight": 15.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamEyeROpen"
+                    },
+                    "Weight": 15.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamEyeStarry"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamMouthPucker"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamMouthTongueOut"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                }
+            ],
+            "Output": [
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamEar19HeadFinLFluff321"
+                    },
+                    "VertexIndex": 1,
+                    "Scale": 1.4,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamEar19HeadFinLFluff322"
+                    },
+                    "VertexIndex": 2,
+                    "Scale": 1.4,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                }
+            ],
+            "Vertices": [
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 0.0
+                    },
+                    "Mobility": 1.0,
+                    "Delay": 1.0,
+                    "Acceleration": 1.0,
+                    "Radius": 0.0
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 2.2
+                    },
+                    "Mobility": 0.95,
+                    "Delay": 0.528,
+                    "Acceleration": 1.7,
+                    "Radius": 2.2
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 4.4
+                    },
+                    "Mobility": 0.95,
+                    "Delay": 0.528,
+                    "Acceleration": 1.7,
+                    "Radius": 2.2
+                }
+            ],
+            "Normalization": {
+                "Position": {
+                    "Minimum": -10.0,
+                    "Default": 0.0,
+                    "Maximum": 10.0
+                },
+                "Angle": {
+                    "Minimum": -30.0,
+                    "Default": 0.0,
+                    "Maximum": 30.0
+                }
+            }
+        },
+        {
+            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f4c5f666c7566662333323a59",
+            "Input": [
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleY"
+                    },
+                    "Weight": 60.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleY"
+                    },
+                    "Weight": 30.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBreath"
+                    },
+                    "Weight": 10.0,
+                    "Type": "X",
+                    "Reflect": false
+                }
+            ],
+            "Output": [
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamEar19HeadFinLFluff32Y"
+                    },
+                    "VertexIndex": 1,
+                    "Scale": 1.2,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                }
+            ],
+            "Vertices": [
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 0.0
+                    },
+                    "Mobility": 1.0,
+                    "Delay": 1.0,
+                    "Acceleration": 1.0,
+                    "Radius": 0.0
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 3.0
+                    },
+                    "Mobility": 0.95,
+                    "Delay": 0.6,
+                    "Acceleration": 1.7,
+                    "Radius": 3.0
+                }
+            ],
+            "Normalization": {
+                "Position": {
+                    "Minimum": -10.0,
+                    "Default": 0.0,
+                    "Maximum": 10.0
+                },
+                "Angle": {
+                    "Minimum": -30.0,
+                    "Default": 0.0,
+                    "Maximum": 30.0
+                }
+            }
+        },
+        {
+            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f666c7566662333313a31",
+            "Input": [
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleX"
+                    },
+                    "Weight": 60.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleZ"
+                    },
+                    "Weight": 60.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleX"
+                    },
+                    "Weight": 40.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleZ"
+                    },
+                    "Weight": 40.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBreath"
+                    },
+                    "Weight": 8.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamEyeLOpen"
+                    },
+                    "Weight": 15.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamEyeROpen"
+                    },
+                    "Weight": 15.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamEyeStarry"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamMouthPucker"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamMouthTongueOut"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                }
+            ],
+            "Output": [
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamEar19HeadFinRFluff311"
+                    },
+                    "VertexIndex": 1,
+                    "Scale": 1.4,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamEar19HeadFinRFluff312"
+                    },
+                    "VertexIndex": 2,
+                    "Scale": 1.4,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                }
+            ],
+            "Vertices": [
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 0.0
+                    },
+                    "Mobility": 1.0,
+                    "Delay": 1.0,
+                    "Acceleration": 1.0,
+                    "Radius": 0.0
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 2.6499999
+                    },
+                    "Mobility": 0.95,
+                    "Delay": 0.636,
+                    "Acceleration": 1.7,
+                    "Radius": 2.6499999
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 5.2999997
+                    },
+                    "Mobility": 0.95,
+                    "Delay": 0.636,
+                    "Acceleration": 1.7,
+                    "Radius": 2.6499999
+                }
+            ],
+            "Normalization": {
+                "Position": {
+                    "Minimum": -10.0,
+                    "Default": 0.0,
+                    "Maximum": 10.0
+                },
+                "Angle": {
+                    "Minimum": -30.0,
+                    "Default": 0.0,
+                    "Maximum": 30.0
+                }
+            }
+        },
+        {
+            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31393a686561645f66696e5f525f666c7566662333313a59",
+            "Input": [
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleY"
+                    },
+                    "Weight": 60.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleY"
+                    },
+                    "Weight": 30.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBreath"
+                    },
+                    "Weight": 10.0,
+                    "Type": "X",
+                    "Reflect": false
+                }
+            ],
+            "Output": [
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamEar19HeadFinRFluff31Y"
+                    },
+                    "VertexIndex": 1,
+                    "Scale": 1.2,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                }
+            ],
+            "Vertices": [
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 0.0
+                    },
+                    "Mobility": 1.0,
+                    "Delay": 1.0,
+                    "Acceleration": 1.0,
+                    "Radius": 0.0
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 3.0
+                    },
+                    "Mobility": 0.95,
+                    "Delay": 0.6,
+                    "Acceleration": 1.7,
+                    "Radius": 3.0
+                }
+            ],
+            "Normalization": {
+                "Position": {
+                    "Minimum": -10.0,
+                    "Default": 0.0,
+                    "Maximum": 10.0
+                },
+                "Angle": {
+                    "Minimum": -30.0,
+                    "Default": 0.0,
+                    "Maximum": 30.0
+                }
+            }
+        },
+        {
+            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f4c5f6261636b2333303a31",
+            "Input": [
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleX"
+                    },
+                    "Weight": 60.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleZ"
+                    },
+                    "Weight": 60.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleX"
+                    },
+                    "Weight": 40.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleZ"
+                    },
+                    "Weight": 40.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBreath"
+                    },
+                    "Weight": 8.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamEyeLOpen"
+                    },
+                    "Weight": 15.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamEyeROpen"
+                    },
+                    "Weight": 15.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamEyeStarry"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamMouthPucker"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamMouthTongueOut"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                }
+            ],
+            "Output": [
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamEar18HeadFinLBack301"
+                    },
+                    "VertexIndex": 1,
+                    "Scale": 1.4,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamEar18HeadFinLBack302"
+                    },
+                    "VertexIndex": 2,
+                    "Scale": 1.4,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                }
+            ],
+            "Vertices": [
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 0.0
+                    },
+                    "Mobility": 1.0,
+                    "Delay": 1.0,
+                    "Acceleration": 1.0,
+                    "Radius": 0.0
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 2.35
+                    },
+                    "Mobility": 0.95,
+                    "Delay": 0.564,
+                    "Acceleration": 1.7,
+                    "Radius": 2.35
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 4.7
+                    },
+                    "Mobility": 0.95,
+                    "Delay": 0.564,
+                    "Acceleration": 1.7,
+                    "Radius": 2.35
+                }
+            ],
+            "Normalization": {
+                "Position": {
+                    "Minimum": -10.0,
+                    "Default": 0.0,
+                    "Maximum": 10.0
+                },
+                "Angle": {
+                    "Minimum": -30.0,
+                    "Default": 0.0,
+                    "Maximum": 30.0
+                }
+            }
+        },
+        {
+            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f4c5f6261636b2333303a59",
+            "Input": [
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleY"
+                    },
+                    "Weight": 60.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleY"
+                    },
+                    "Weight": 30.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBreath"
+                    },
+                    "Weight": 10.0,
+                    "Type": "X",
+                    "Reflect": false
+                }
+            ],
+            "Output": [
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamEar18HeadFinLBack30Y"
+                    },
+                    "VertexIndex": 1,
+                    "Scale": 1.2,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                }
+            ],
+            "Vertices": [
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 0.0
+                    },
+                    "Mobility": 1.0,
+                    "Delay": 1.0,
+                    "Acceleration": 1.0,
+                    "Radius": 0.0
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 3.0
+                    },
+                    "Mobility": 0.95,
+                    "Delay": 0.6,
+                    "Acceleration": 1.7,
+                    "Radius": 3.0
+                }
+            ],
+            "Normalization": {
+                "Position": {
+                    "Minimum": -10.0,
+                    "Default": 0.0,
+                    "Maximum": 10.0
+                },
+                "Angle": {
+                    "Minimum": -30.0,
+                    "Default": 0.0,
+                    "Maximum": 30.0
+                }
+            }
+        },
+        {
+            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f525f6261636b2332393a31",
+            "Input": [
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleX"
+                    },
+                    "Weight": 60.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleZ"
+                    },
+                    "Weight": 60.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleX"
+                    },
+                    "Weight": 40.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleZ"
+                    },
+                    "Weight": 40.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBreath"
+                    },
+                    "Weight": 8.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamEyeLOpen"
+                    },
+                    "Weight": 15.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamEyeROpen"
+                    },
+                    "Weight": 15.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamEyeStarry"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamMouthPucker"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamMouthTongueOut"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                }
+            ],
+            "Output": [
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamEar18HeadFinRBack291"
+                    },
+                    "VertexIndex": 1,
+                    "Scale": 1.4,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamEar18HeadFinRBack292"
+                    },
+                    "VertexIndex": 2,
+                    "Scale": 1.4,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                }
+            ],
+            "Vertices": [
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 0.0
+                    },
+                    "Mobility": 1.0,
+                    "Delay": 1.0,
+                    "Acceleration": 1.0,
+                    "Radius": 0.0
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 2.8
+                    },
+                    "Mobility": 0.95,
+                    "Delay": 0.67200005,
+                    "Acceleration": 1.7,
+                    "Radius": 2.8
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 5.6
+                    },
+                    "Mobility": 0.95,
+                    "Delay": 0.67200005,
+                    "Acceleration": 1.7,
+                    "Radius": 2.8
+                }
+            ],
+            "Normalization": {
+                "Position": {
+                    "Minimum": -10.0,
+                    "Default": 0.0,
+                    "Maximum": 10.0
+                },
+                "Angle": {
+                    "Minimum": -30.0,
+                    "Default": 0.0,
+                    "Maximum": 30.0
+                }
+            }
+        },
+        {
+            "Id": "modifier:m22:706879736963733a636861696e3a4561723a31383a686561645f66696e5f525f6261636b2332393a59",
+            "Input": [
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleY"
+                    },
+                    "Weight": 60.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleY"
+                    },
+                    "Weight": 30.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBreath"
+                    },
+                    "Weight": 10.0,
+                    "Type": "X",
+                    "Reflect": false
+                }
+            ],
+            "Output": [
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamEar18HeadFinRBack29Y"
+                    },
+                    "VertexIndex": 1,
+                    "Scale": 1.2,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                }
+            ],
+            "Vertices": [
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 0.0
+                    },
+                    "Mobility": 1.0,
+                    "Delay": 1.0,
+                    "Acceleration": 1.0,
+                    "Radius": 0.0
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 3.0
+                    },
+                    "Mobility": 0.95,
+                    "Delay": 0.6,
+                    "Acceleration": 1.7,
+                    "Radius": 3.0
+                }
+            ],
+            "Normalization": {
+                "Position": {
+                    "Minimum": -10.0,
+                    "Default": 0.0,
+                    "Maximum": 10.0
+                },
+                "Angle": {
+                    "Minimum": -30.0,
+                    "Default": 0.0,
+                    "Maximum": 30.0
+                }
+            }
+        },
+        {
+            "Id": "modifier:m22:706879736963733a636861696e3a416e696d616c5461696c3a31313a7461696c5f6c65667423383a31",
+            "Input": [
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleX"
+                    },
+                    "Weight": 60.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleZ"
+                    },
+                    "Weight": 60.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleX"
+                    },
+                    "Weight": 40.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleZ"
+                    },
+                    "Weight": 40.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBreath"
+                    },
+                    "Weight": 8.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamEyeStarry"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamMouthPucker"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamMouthTongueOut"
+                    },
+                    "Weight": 6.0,
+                    "Type": "X",
+                    "Reflect": false
+                }
+            ],
+            "Output": [
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamAnimalTail11TailLeft81"
+                    },
+                    "VertexIndex": 1,
+                    "Scale": 1.4,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamAnimalTail11TailLeft82"
+                    },
+                    "VertexIndex": 2,
+                    "Scale": 1.4,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                },
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamAnimalTail11TailLeft83"
+                    },
+                    "VertexIndex": 3,
+                    "Scale": 1.4,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                }
+            ],
+            "Vertices": [
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 0.0
+                    },
+                    "Mobility": 1.0,
+                    "Delay": 1.0,
+                    "Acceleration": 1.0,
+                    "Radius": 0.0
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 4.6666665
+                    },
+                    "Mobility": 0.9,
+                    "Delay": 1.0,
+                    "Acceleration": 1.2,
+                    "Radius": 4.6666665
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 9.333333
+                    },
+                    "Mobility": 0.9,
+                    "Delay": 1.0,
+                    "Acceleration": 1.2,
+                    "Radius": 4.6666665
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 14.0
+                    },
+                    "Mobility": 0.9,
+                    "Delay": 1.0,
+                    "Acceleration": 1.2,
+                    "Radius": 4.6666665
+                }
+            ],
+            "Normalization": {
+                "Position": {
+                    "Minimum": -10.0,
+                    "Default": 0.0,
+                    "Maximum": 10.0
+                },
+                "Angle": {
+                    "Minimum": -30.0,
+                    "Default": 0.0,
+                    "Maximum": 30.0
+                }
+            }
+        },
+        {
+            "Id": "modifier:m22:706879736963733a636861696e3a416e696d616c5461696c3a31313a7461696c5f6c65667423383a59",
+            "Input": [
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamAngleY"
+                    },
+                    "Weight": 60.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBodyAngleY"
+                    },
+                    "Weight": 30.0,
+                    "Type": "X",
+                    "Reflect": false
+                },
+                {
+                    "Source": {
+                        "Target": "Parameter",
+                        "Id": "ParamBreath"
+                    },
+                    "Weight": 10.0,
+                    "Type": "X",
+                    "Reflect": false
+                }
+            ],
+            "Output": [
+                {
+                    "Destination": {
+                        "Target": "Parameter",
+                        "Id": "ParamAnimalTail11TailLeft8Y"
+                    },
+                    "VertexIndex": 1,
+                    "Scale": 1.2,
+                    "Weight": 100.0,
+                    "Type": "Angle",
+                    "Reflect": false
+                }
+            ],
+            "Vertices": [
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 0.0
+                    },
+                    "Mobility": 1.0,
+                    "Delay": 1.0,
+                    "Acceleration": 1.0,
+                    "Radius": 0.0
+                },
+                {
+                    "Position": {
+                        "X": 0,
+                        "Y": 8.400001
+                    },
+                    "Mobility": 0.9,
+                    "Delay": 1.0,
+                    "Acceleration": 1.2,
+                    "Radius": 8.400001
                 }
             ],
             "Normalization": {
@@ -9377,310 +9614,6 @@
                     "Minimum": -10.0,
                     "Default": 0.0,
                     "Maximum": 10.0
-                }
-            }
-        },
-        {
-            "Id": "modifier:m32:706879736963733a30",
-            "Input": [
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleX"
-                    },
-                    "Weight": 24.959734,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleZ"
-                    },
-                    "Weight": 0.9953085,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Output": [
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamSimpresetskirt1"
-                    },
-                    "VertexIndex": 1,
-                    "Scale": 92.399254,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                },
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamSimpresetskirt2"
-                    },
-                    "VertexIndex": 2,
-                    "Scale": 99.84278,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Vertices": [
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 0.0
-                    },
-                    "Mobility": 1.0,
-                    "Delay": 1.0,
-                    "Acceleration": 1.0,
-                    "Radius": 0.0
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 9.418525
-                    },
-                    "Mobility": 0.9536666,
-                    "Delay": 0.8640881,
-                    "Acceleration": 1.1470941,
-                    "Radius": 9.418525
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 12.50458
-                    },
-                    "Mobility": 0.9246072,
-                    "Delay": 0.4207945,
-                    "Acceleration": 6.186134,
-                    "Radius": 3.086055
-                }
-            ],
-            "Normalization": {
-                "Position": {
-                    "Minimum": -10.0,
-                    "Default": 0.0,
-                    "Maximum": 10.0
-                },
-                "Angle": {
-                    "Minimum": -30.0,
-                    "Default": 0.0,
-                    "Maximum": 30.0
-                }
-            }
-        },
-        {
-            "Id": "modifier:m32:706879736963733a31",
-            "Input": [
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleY"
-                    },
-                    "Weight": 19.250042,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Output": [
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamSimpresetskirtY"
-                    },
-                    "VertexIndex": 1,
-                    "Scale": 128.49037,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Vertices": [
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 0.0
-                    },
-                    "Mobility": 1.0,
-                    "Delay": 1.0,
-                    "Acceleration": 1.0,
-                    "Radius": 0.0
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 3.3091776
-                    },
-                    "Mobility": 0.9741049,
-                    "Delay": 0.44257233,
-                    "Acceleration": 2.007098,
-                    "Radius": 3.3091776
-                }
-            ],
-            "Normalization": {
-                "Position": {
-                    "Minimum": -10.0,
-                    "Default": 0.0,
-                    "Maximum": 10.0
-                },
-                "Angle": {
-                    "Minimum": -30.0,
-                    "Default": 0.0,
-                    "Maximum": 30.0
-                }
-            }
-        },
-        {
-            "Id": "modifier:m33:706879736963733a30",
-            "Input": [
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleX"
-                    },
-                    "Weight": 33.01855,
-                    "Type": "X",
-                    "Reflect": false
-                },
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleZ"
-                    },
-                    "Weight": 1.0091484,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Output": [
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamSimpresettop1"
-                    },
-                    "VertexIndex": 1,
-                    "Scale": 56.238483,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                },
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamSimpresettop2"
-                    },
-                    "VertexIndex": 2,
-                    "Scale": 75.62207,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Vertices": [
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 0.0
-                    },
-                    "Mobility": 1.0,
-                    "Delay": 1.0,
-                    "Acceleration": 1.0,
-                    "Radius": 0.0
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 10.010799
-                    },
-                    "Mobility": 0.96352607,
-                    "Delay": 1.776536,
-                    "Acceleration": 0.1793482,
-                    "Radius": 10.010799
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 12.574289
-                    },
-                    "Mobility": 0.9410553,
-                    "Delay": 2.0504081,
-                    "Acceleration": 0.1663456,
-                    "Radius": 2.5634897
-                }
-            ],
-            "Normalization": {
-                "Position": {
-                    "Minimum": -10.0,
-                    "Default": 0.0,
-                    "Maximum": 10.0
-                },
-                "Angle": {
-                    "Minimum": -30.0,
-                    "Default": 0.0,
-                    "Maximum": 30.0
-                }
-            }
-        },
-        {
-            "Id": "modifier:m33:706879736963733a31",
-            "Input": [
-                {
-                    "Source": {
-                        "Target": "Parameter",
-                        "Id": "ParamBodyAngleY"
-                    },
-                    "Weight": 11.170334,
-                    "Type": "X",
-                    "Reflect": false
-                }
-            ],
-            "Output": [
-                {
-                    "Destination": {
-                        "Target": "Parameter",
-                        "Id": "ParamSimpresettopY"
-                    },
-                    "VertexIndex": 1,
-                    "Scale": 99.41533,
-                    "Weight": 100.0,
-                    "Type": "Angle",
-                    "Reflect": false
-                }
-            ],
-            "Vertices": [
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 0.0
-                    },
-                    "Mobility": 1.0,
-                    "Delay": 1.0,
-                    "Acceleration": 1.0,
-                    "Radius": 0.0
-                },
-                {
-                    "Position": {
-                        "X": 0,
-                        "Y": 4.8809013
-                    },
-                    "Mobility": 0.9580659,
-                    "Delay": 0.5128306,
-                    "Acceleration": 3.0078254,
-                    "Radius": 4.8809013
-                }
-            ],
-            "Normalization": {
-                "Position": {
-                    "Minimum": -10.0,
-                    "Default": 0.0,
-                    "Maximum": 10.0
-                },
-                "Angle": {
-                    "Minimum": -30.0,
-                    "Default": 0.0,
-                    "Maximum": 30.0
                 }
             }
         }

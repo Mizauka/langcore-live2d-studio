@@ -404,8 +404,9 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
     const float earR = getParam("ParamEarR", 0.0f);
     const float effTwitchL = 1.2f * std::tanh(earTwitchL / 1.2f);
     const float effTwitchR = 1.2f * std::tanh(earTwitchR / 1.2f);
-    applyParam("ParamEarL", earL);
-    applyParam("ParamEarR", earR);
+    const bool hasDedicatedEars = knownParams_.count("ParamEarL") && knownParams_.count("ParamEarR");
+    applyParam("ParamEarL", std::clamp(earL - effTwitchL * 0.62f, -1.0f, 1.0f));
+    applyParam("ParamEarR", std::clamp(earR - effTwitchR * 0.62f, -1.0f, 1.0f));
     applyParam("ParamEarTwitchL", effTwitchL);
     applyParam("ParamEarTwitchR", effTwitchR);
 
@@ -415,13 +416,23 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
     if (knownParams_.count("ParamEarAngleL")) applyParam("ParamEarAngleL", std::clamp(earL + effTwitchL * 0.8f, -1.0f, 1.0f));
     if (knownParams_.count("ParamEarAngleR")) applyParam("ParamEarAngleR", std::clamp(earR + effTwitchR * 0.8f, -1.0f, 1.0f));
 
-    const float tailSide = getParam("ParamTailSide", 0.0f);
-    const float tailPos = getParam("ParamTailPos", 0.0f);
-    const float tailHeight = getParam("ParamTailHeight", 0.0f);
-    applyParam("ParamTailSide", tailSide);
+    const float tailSideTarget = std::clamp(getParam("ParamTailSide", 0.0f), -1.0f, 1.0f);
+    const float tailSideAlpha = 1.0f - std::exp(-9.0f * std::clamp(dt, 0.001f, 0.05f));
+    tailSideSmooth_ += (tailSideTarget - tailSideSmooth_) * tailSideAlpha;
+    if (std::fabs(tailSideTarget - tailSideSmooth_) < 1e-3f) tailSideSmooth_ = tailSideTarget;
+
+    const float tailPos = std::clamp(getParam("ParamTailPos", 0.0f), -1.0f, 1.0f);
+    const float tailHeight = std::clamp(getParam("ParamTailHeight", 0.0f), -1.0f, 1.0f);
+    const bool hasDedicatedTail =
+        knownParams_.count("ParamTailSide") &&
+        knownParams_.count("ParamTailPos") &&
+        knownParams_.count("ParamTailHeight") &&
+        knownParams_.count("ParamTailSway");
+    applyParam("ParamTailSide", tailSideSmooth_);
     applyParam("ParamTailPos", tailPos);
     applyParam("ParamTailHeight", tailHeight);
-    const float combinedTail = std::clamp(tailPos * 0.55f + tailSwayAdd, -1.25f, 1.25f);
+    const float swayOnly = std::clamp(tailSwayAdd, -1.2f, 1.2f);
+    const float combinedTail = hasDedicatedTail ? swayOnly : std::clamp(tailPos * 0.55f + tailSwayAdd, -1.25f, 1.25f);
     applyParam("ParamTailSway", combinedTail);
     if (knownParams_.count("ParamTail")) applyParam("ParamTail", std::clamp(combinedTail, -1.0f, 1.0f));
     if (knownParams_.count("ParamTailAngle")) applyParam("ParamTailAngle", std::clamp(combinedTail * 30.0f, -30.0f, 30.0f));
@@ -485,19 +496,19 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
       _breath->UpdateParameters(_model, dt * std::clamp(physCfg.breathSpeed, 0.2f, 3.0f));
     }
 
-    // 8. Native CubismPhysics3 C++ Evaluation + subtle studio breeze
+    // 8. Native CubismPhysics3 C++ Evaluation (keep idle wind ultra-subtle so garments never drift sideways)
     if (physCfg.enabled && _physics) {
       Csm::CubismPhysics::Options opts;
-      const float breeze = std::sin(elapsedSec * 1.45f) * 0.08f + std::sin(elapsedSec * 2.7f) * 0.03f;
+      const float breeze = std::sin(elapsedSec * 1.35f) * 0.012f + std::sin(elapsedSec * 2.4f) * 0.005f;
       opts.Gravity.X = 0.0f;
       opts.Gravity.Y = -1.0f;
-      opts.Wind.X = breeze * std::clamp(physCfg.clothIntensity, 0.0f, 2.5f);
+      opts.Wind.X = breeze * std::clamp(physCfg.clothIntensity, 0.0f, 1.5f);
       opts.Wind.Y = 0.0f;
       _physics->SetOptions(opts);
       _physics->Evaluate(_model, dt);
     }
 
-    // 8b. Layer independent Ear & Tail manual controls / impulses additively on top of physics chains
+    // 8b. Secondary tip-jiggle / fallback for models without dedicated ParamEarL/R or ParamTail* warps
     auto addClampedByIndex = [&](int idx, float delta) {
       if (std::fabs(delta) < 1e-4f) return;
       const float cur = _model->GetParameterValue(idx);
@@ -505,20 +516,26 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
       const float hi = _model->GetParameterMaximumValue(idx);
       _model->SetParameterValue(idx, std::clamp(cur + delta, lo, hi));
     };
-    const float earBendAddL = earL * 0.75f + effTwitchL * 0.85f;
-    const float earBounceAddL = earL * 0.45f + std::fabs(effTwitchL) * 0.40f;
+    const float earBendScale = hasDedicatedEars ? 0.20f : 0.75f;
+    const float earTwitchTipScale = hasDedicatedEars ? 0.35f : 0.85f;
+    const float earBendAddL = earL * earBendScale + effTwitchL * earTwitchTipScale;
+    const float earBounceAddL = (hasDedicatedEars ? 0.15f : 0.45f) * earL + std::fabs(effTwitchL) * 0.30f;
     for (int idx : earLeftBendIndices_) addClampedByIndex(idx, earBendAddL);
     for (int idx : earLeftBounceIndices_) addClampedByIndex(idx, earBounceAddL);
 
-    const float earBendAddR = earR * 0.75f + effTwitchR * 0.85f;
-    const float earBounceAddR = earR * 0.45f + std::fabs(effTwitchR) * 0.40f;
+    const float earBendAddR = earR * earBendScale + effTwitchR * earTwitchTipScale;
+    const float earBounceAddR = (hasDedicatedEars ? 0.15f : 0.45f) * earR + std::fabs(effTwitchR) * 0.30f;
     for (int idx : earRightBendIndices_) addClampedByIndex(idx, earBendAddR);
     for (int idx : earRightBounceIndices_) addClampedByIndex(idx, earBounceAddR);
 
-    const float tailBendAdd = combinedTail * 0.90f + tailSide * 0.65f;
-    const float tailBounceAdd = tailHeight * 0.85f;
-    for (int idx : tailBendIndices_) addClampedByIndex(idx, tailBendAdd);
-    for (int idx : tailBounceIndices_) addClampedByIndex(idx, tailBounceAdd);
+    if (!hasDedicatedTail) {
+      const float tailBendAdd = combinedTail * 0.90f + tailSideSmooth_ * 0.65f;
+      const float tailBounceAdd = tailHeight * 0.85f;
+      for (int idx : tailBendIndices_) addClampedByIndex(idx, tailBendAdd);
+      for (int idx : tailBounceIndices_) addClampedByIndex(idx, tailBounceAdd);
+    } else if (std::fabs(swayOnly) > 1e-3f) {
+      for (int idx : tailBendIndices_) addClampedByIndex(idx, swayOnly * 0.25f);
+    }
 
     // 9. Pose & Core csmUpdateModel()
     if (_pose) {
@@ -626,6 +643,7 @@ class QiTideCubismModel final : public Csm::CubismUserModel {
   std::vector<int> earRightBounceIndices_;
   std::vector<int> tailBendIndices_;
   std::vector<int> tailBounceIndices_;
+  float tailSideSmooth_ = 0.0f;
 };
 
 // ===========================================================================

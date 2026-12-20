@@ -32,7 +32,7 @@ const STANDARD_CUBISM_PARAMS = new Set([
 ]);
 
 const ALTERNATE_STATE_PART =
-  /^(eye_[LR]_closed|eye_[LR]_starry|mouth_pout|mouth_cavity|mouth_teeth|mouth_tongue|mouth_lip_open)/;
+  /^(eye_[LR]_closed|eye_[LR]_starry|mouth_pout|mouth_cavity|mouth_teeth|mouth_tongue|mouth_lip_open|tail_left)/;
 
 /** Synthetic WebGL angleOpacity duplicate clones (e.g. hair_side_R_wing_far132) must not be duplicated in Cubism PSDs. */
 const SYNTHETIC_FAR_CLONE_PART = /_far\d+$/;
@@ -516,6 +516,40 @@ function main() {
       height,
       rgba
     );
+
+    // 3. Emit a horizontally mirrored `tail_left` companion layer across the pelvis centerline so Cubism
+    // `ParamTailSide` switches smoothly between right and left sides behind the legs with zero inverted quads.
+    if (part.id === 'tail' && !parts.some((p) => p.id === 'tail_left')) {
+      const centerX = Math.round((rig.neckPivot?.[0] ?? rig.canvasWidth * 0.5) * scale);
+      const mirLeft = Math.max(0, Math.min(docWidth - width, 2 * centerX - (left + width)));
+      const mirRgba = new Uint8Array(width * height * 4);
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const si = (y * width + (width - 1 - x)) * 4;
+          const di = (y * width + x) * 4;
+          mirRgba[di] = rgba[si];
+          mirRgba[di + 1] = rgba[si + 1];
+          mirRgba[di + 2] = rgba[si + 2];
+          mirRgba[di + 3] = rgba[si + 3];
+        }
+      }
+      const mirPivotX = round(2 * centerX - part.pivot[0] * scale, 1);
+      pushExportedLayer(
+        {
+          ...part,
+          id: 'tail_left',
+          name: 'Mirrored Left Tail',
+          nameZh: '毛绒大尾巴（左侧镜像）',
+          scaledPivot: [mirPivotX, round(part.pivot[1] * scale, 1)],
+        },
+        mirLeft,
+        top,
+        width,
+        height,
+        mirRgba
+      );
+      console.log(`[export-cubism-cli] Added mirrored tail_left (x=${mirLeft}, pivotX=${mirPivotX})`);
+    }
   }
 
   const stem = packId.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'character';
