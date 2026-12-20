@@ -164,6 +164,12 @@ bool Spout2Sender::CreateSharedTexture(ID3D11Device* device,
     return false;
   }
 
+  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> next_srv;
+  if (FAILED(device->CreateShaderResourceView(next_tex.Get(), nullptr, &next_srv)) ||
+      !next_srv) {
+    return false;
+  }
+
   Microsoft::WRL::ComPtr<IDXGIResource> dxgi_res;
   if (FAILED(next_tex.As(&dxgi_res)) || !dxgi_res) return false;
 
@@ -172,6 +178,7 @@ bool Spout2Sender::CreateSharedTexture(ID3D11Device* device,
 
   texture_ = std::move(next_tex);
   rtv_ = std::move(next_rtv);
+  srv_ = std::move(next_srv);
   shared_handle_ = h_shared;
   width_ = width;
   height_ = height;
@@ -342,6 +349,7 @@ void Spout2Sender::Stop() {
   sender_info_mem_.Close();
   active_sender_mem_.Close();
   sender_names_mem_.Close();
+  srv_.Reset();
   rtv_.Reset();
   texture_.Reset();
   shared_handle_ = nullptr;

@@ -75,7 +75,7 @@ void ApplyBackdropToView(const std::string& backdrop, langrig::ViewConfig& cfg) 
   } else if (backdrop == "chromaBlue") {
     ParseHexColorRgb("#0047BB", cfg.bgR, cfg.bgG, cfg.bgB);
   } else if (backdrop == "dark") {
-    ParseHexColorRgb("#0B1018", cfg.bgR, cfg.bgG, cfg.bgB);
+    ParseHexColorRgb("#0E1526", cfg.bgR, cfg.bgG, cfg.bgB);
   } else if (!ParseHexColorRgb(backdrop, cfg.bgR, cfg.bgG, cfg.bgB)) {
     cfg.transparentBg = true;
     cfg.bgR = cfg.bgG = cfg.bgB = 0.0f;
@@ -431,49 +431,83 @@ struct LangRigFlutterBridge::Impl {
     }
     if (!stage_rtv || stage_w == 0 || stage_h == 0) return;
 
-    // 1. Primary Studio Stage pass (steps physics + deforms vertices once)
-    rig.UpdateAndRender(dt, stage_rtv.Get(), stage_w, stage_h);
-
-    // 2. OBS Clean-Feed pass(es) reusing ALREADY-DEFORMED meshes (~0.25ms GPU!)
     const bool need_spout = obs_cfg.spoutEnabled && spout_sender.IsActive();
     const bool need_obs_win = obs_window.IsOpen();
-    if (need_spout || need_obs_win) {
-      const langrig::ViewConfig obs_view = BuildObsViewConfigLocked();
-      bool spout_rendered = false;
+    bool stage_rendered_via_shared_blit = false;
+    bool spout_rendered = false;
+    langrig::ViewConfig obs_view;
 
-      if (need_spout) {
-        spout_sender.EnsureSize(d3d_device.Get(), obs_cfg.width, obs_cfg.height);
+    if (need_spout || need_obs_win) {
+      obs_view = BuildObsViewConfigLocked();
+    }
+
+    // Tier 3 Single-Render Dual-Output: when 4K/HD Spout2 is active with matching camera/FX,
+    // render ONCE onto Spout2 RT and downsample-blit (~0.06ms) to Flutter Stage Preview!
+    if (need_spout) {
+      spout_sender.EnsureSize(d3d_device.Get(), obs_cfg.width, obs_cfg.height);
+      if (spout_sender.Srv() &&
+          rig.CanBlitObsToStage(obs_view, spout_sender.Width(), spout_sender.Height(),
+                                view_cfg, stage_w, stage_h) &&
+          spout_sender.LockAccess(8)) {
+        if (rig.StepAndDeform(dt)) {
+          if (auto* sp_rtv = spout_sender.Rtv()) {
+            rig.RenderCleanFeed(obs_view, sp_rtv, spout_sender.Width(),
+                                spout_sender.Height());
+            spout_rendered = true;
+          }
+          ID3D11RenderTargetView* null_rtv = nullptr;
+          d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
+          if (spout_rendered && spout_sender.Srv()) {
+            rig.BlitResampledView(spout_sender.Srv(), spout_sender.Width(),
+                                  spout_sender.Height(), stage_rtv.Get(),
+                                  stage_w, stage_h, obs_view, view_cfg);
+            stage_rendered_via_shared_blit = true;
+          }
+        }
+        spout_sender.UnlockAndSignal(d3d_context.Get());
+      }
+    }
+
+    if (!stage_rendered_via_shared_blit) {
+      // Standard Stage pass (steps physics + deforms vertices once)
+      rig.UpdateAndRender(dt, stage_rtv.Get(), stage_w, stage_h);
+
+      if (need_spout && !spout_rendered) {
         if (spout_sender.LockAccess(8)) {
           if (auto* sp_rtv = spout_sender.Rtv()) {
             rig.RenderCleanFeed(obs_view, sp_rtv, spout_sender.Width(),
                                 spout_sender.Height());
             spout_rendered = true;
           }
-          // Unbind RTV cleanly before Flush / receiver access
           ID3D11RenderTargetView* null_rtv = nullptr;
           d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
           spout_sender.UnlockAndSignal(d3d_context.Get());
         }
       }
+    }
 
-      if (need_obs_win) {
-        obs_window.RenderAndPresent(
-            [&](ID3D11RenderTargetView* win_rtv,
-                ID3D11Texture2D* win_backbuf,
-                uint32_t win_w,
-                uint32_t win_h) {
-              if (spout_rendered && spout_sender.Texture() &&
-                  spout_sender.Width() == win_w &&
-                  spout_sender.Height() == win_h) {
-                // Zero-cost GPU blit from the already-rendered Spout2 clean feed!
-                d3d_context->CopyResource(win_backbuf, spout_sender.Texture());
-              } else {
-                rig.RenderCleanFeed(obs_view, win_rtv, win_w, win_h);
-              }
-              ID3D11RenderTargetView* null_rtv = nullptr;
-              d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
-            });
-      }
+    if (need_obs_win) {
+      obs_window.RenderAndPresent(
+          [&](ID3D11RenderTargetView* win_rtv,
+              ID3D11Texture2D* win_backbuf,
+              uint32_t win_w,
+              uint32_t win_h) {
+            if (spout_rendered && spout_sender.Texture() &&
+                spout_sender.Width() == win_w &&
+                spout_sender.Height() == win_h) {
+              // Zero-cost GPU blit from the already-rendered Spout2 clean feed!
+              d3d_context->CopyResource(win_backbuf, spout_sender.Texture());
+            } else if (spout_rendered && spout_sender.Srv() &&
+                       rig.CanBlitObsToStage(obs_view, spout_sender.Width(), spout_sender.Height(),
+                                             obs_view, win_w, win_h)) {
+              rig.BlitResampledView(spout_sender.Srv(), spout_sender.Width(), spout_sender.Height(),
+                                    win_rtv, win_w, win_h, obs_view, obs_view);
+            } else {
+              rig.RenderCleanFeed(obs_view, win_rtv, win_w, win_h);
+            }
+            ID3D11RenderTargetView* null_rtv = nullptr;
+            d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
+          });
     }
 
     // Flush D3D11 queue so the shared DXGI surface is immediately visible to Flutter's ANGLE/D3D11 rasterizer
@@ -1035,6 +1069,8 @@ struct LangRigFlutterBridge::Impl {
         view_cfg.head9AxisEnabled =
             j.value("head9AxisEnabled", view_cfg.head9AxisEnabled);
         view_cfg.renderPaused = j.value("renderPaused", view_cfg.renderPaused);
+        view_cfg.bakeCoMovingStacks =
+            j.value("bakeCoMovingStacks", view_cfg.bakeCoMovingStacks);
         render_paused.store(view_cfg.renderPaused, std::memory_order_relaxed);
         if (j.contains("bgHex") && j["bgHex"].is_string()) {
           ParseHexColorRgb(j["bgHex"].get<std::string>(), view_cfg.bgR,

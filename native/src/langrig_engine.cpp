@@ -288,7 +288,7 @@ float4 EvalMainSample(PSIn input) {
   }
 
   float4 outColor = float4(c.rgb * u_opacity, c.a * u_opacity);
-  if (u_useClip > 0.5) {
+  if (u_useClip > 0.5 && u_mode != 6) {
     float maskA = u_clipMask.Load(int3(int2(input.svPos.xy), 0)).a;
     outColor *= maskA;
   }
@@ -407,12 +407,56 @@ float4 PSBlendMain(PSIn input) : SV_Target {
   float da = saturate(dst.a);
   float3 Cs = saturate(src.rgb / sa);
   float3 Cb = da > 1e-4 ? saturate(dst.rgb / da) : float3(0.0, 0.0, 0.0);
-  float3 B = ApplyPsBlend(Cb, Cs, u_blendMode);
+  float3 B = (u_blendMode == 0) ? Cs : ApplyPsBlend(Cb, Cs, u_blendMode);
+  if (u_mode == 6) {
+    // Exact Photoshop Clipping Mask / Alpha-Locked Group Composite (SrcAtop):
+    // Prevents raw unblended darkening/burn tints from leaking into feathered AA edges or bloating alpha.
+    if (da <= 1e-4) return dst;
+    float effSa = sa;
+    if (u_useClip > 0.5) {
+      float maskA = u_clipMask.Load(int3(int2(input.svPos.xy), 0)).a;
+      effSa *= saturate(maskA / max(da, 1e-4));
+    }
+    float3 outRgb = (1.0 - effSa) * dst.rgb + effSa * da * B;
+    return float4(saturate(outRgb), da);
+  }
   float outA = saturate(sa + da * (1.0 - sa));
   float3 outRgb = (1.0 - da) * src.rgb + (1.0 - sa) * dst.rgb + sa * da * B;
-  return float4(saturate(outRgb), outA);
+  float4 outA_final = float4(saturate(outRgb), outA);
+  return outA_final;
+}
+
+// Tier 3: Ultra-fast Single-Render Dual-Output Blit (4K OBS Clean-Feed -> Flutter Stage Preview)
+cbuffer BlitCB : register(b0) {
+  float4 u_uvScaleOffset;  // xy = scale, zw = offset
+  float4 u_blitFlags;      // x = srcIsTransparent (0/1)
+};
+
+struct BlitPSIn {
+  float4 svPos : SV_Position;
+  float2 uv : TEXCOORD0;
+};
+
+BlitPSIn BlitVSMain(uint id : SV_VertexID) {
+  BlitPSIn o;
+  o.uv = float2((id << 1) & 2, id & 2);
+  o.svPos = float4(o.uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+  return o;
+}
+
+float4 BlitPSMain(BlitPSIn input) : SV_Target {
+  float2 suv = input.uv * u_uvScaleOffset.xy + u_uvScaleOffset.zw;
+  if (u_blitFlags.x > 0.5 && (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0)) {
+    return float4(0.0, 0.0, 0.0, 0.0);
+  }
+  return u_tex.Sample(u_samp, saturate(suv));
 }
 )HLSL";
+
+struct alignas(16) BlitCBData {
+  float uvScaleOffset[4];
+  float blitFlags[4];
+};
 
 std::vector<float> BuildAxisBreaks(
     float start, float len, int baseCount, float bandLo, float bandHi, float fineStep) {
@@ -523,7 +567,11 @@ void LangRigEngine::Shutdown() {
   rastState_.Reset();
   psCb_.Reset();
   vsCb_.Reset();
+  blitCb_.Reset();
+  bakeQuadVb_.Reset();
   inputLayout_.Reset();
+  blitPs_.Reset();
+  blitVs_.Reset();
   psBlend_.Reset();
   ps_.Reset();
   vs_.Reset();
@@ -544,7 +592,7 @@ void LangRigEngine::OnResize(uint32_t width, uint32_t height) {
 
 bool LangRigEngine::InitD3DResources() {
   if (!device_) return false;
-  ComPtr<ID3DBlob> vsBlob, psBlob, psBlendBlob, errBlob;
+  ComPtr<ID3DBlob> vsBlob, psBlob, psBlendBlob, blitVsBlob, blitPsBlob, errBlob;
   const UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
   HRESULT hr = D3DCompile(
       kHlslShaderSource, std::strlen(kHlslShaderSource), "langrig.hlsl",
@@ -561,6 +609,16 @@ bool LangRigEngine::InitD3DResources() {
       nullptr, nullptr, "PSBlendMain", "ps_5_0", flags, 0, &psBlendBlob, &errBlob);
   if (FAILED(hr) || !psBlendBlob) return false;
 
+  hr = D3DCompile(
+      kHlslShaderSource, std::strlen(kHlslShaderSource), "langrig.hlsl",
+      nullptr, nullptr, "BlitVSMain", "vs_5_0", flags, 0, &blitVsBlob, &errBlob);
+  if (FAILED(hr) || !blitVsBlob) return false;
+
+  hr = D3DCompile(
+      kHlslShaderSource, std::strlen(kHlslShaderSource), "langrig.hlsl",
+      nullptr, nullptr, "BlitPSMain", "ps_5_0", flags, 0, &blitPsBlob, &errBlob);
+  if (FAILED(hr) || !blitPsBlob) return false;
+
   if (FAILED(device_->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, &vs_))) {
     return false;
   }
@@ -568,6 +626,12 @@ bool LangRigEngine::InitD3DResources() {
     return false;
   }
   if (FAILED(device_->CreatePixelShader(psBlendBlob->GetBufferPointer(), psBlendBlob->GetBufferSize(), nullptr, &psBlend_))) {
+    return false;
+  }
+  if (FAILED(device_->CreateVertexShader(blitVsBlob->GetBufferPointer(), blitVsBlob->GetBufferSize(), nullptr, &blitVs_))) {
+    return false;
+  }
+  if (FAILED(device_->CreatePixelShader(blitPsBlob->GetBufferPointer(), blitPsBlob->GetBufferSize(), nullptr, &blitPs_))) {
     return false;
   }
 
@@ -587,6 +651,15 @@ bool LangRigEngine::InitD3DResources() {
   if (FAILED(device_->CreateBuffer(&cbDesc, nullptr, &vsCb_))) return false;
   cbDesc.ByteWidth = sizeof(PSConstants);
   if (FAILED(device_->CreateBuffer(&cbDesc, nullptr, &psCb_))) return false;
+  cbDesc.ByteWidth = sizeof(BlitCBData);
+  if (FAILED(device_->CreateBuffer(&cbDesc, nullptr, &blitCb_))) return false;
+
+  D3D11_BUFFER_DESC qbd = {};
+  qbd.Usage = D3D11_USAGE_DYNAMIC;
+  qbd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+  qbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+  qbd.ByteWidth = sizeof(SharedMeshVertex) * 6;
+  if (FAILED(device_->CreateBuffer(&qbd, nullptr, &bakeQuadVb_))) return false;
 
   D3D11_RASTERIZER_DESC rd = {};
   rd.FillMode = D3D11_FILL_SOLID;
@@ -744,6 +817,11 @@ bool LangRigEngine::EnsureRenderTargets(uint32_t width, uint32_t height) {
 
 void LangRigEngine::ReleaseParts() {
   const bool hadParts = !parts_.empty();
+  bakedStacks_.clear();
+  bakedStackCount_ = 0;
+  bakedPartCount_ = 0;
+  savedVramBakeBytes_ = 0;
+  anyBakedStackDirty_ = false;
   parts_.clear();
   sharedVertexBuffer_.Reset();
   sharedIndexBuffer_.Reset();
@@ -1110,6 +1188,10 @@ bool LangRigEngine::LoadModelInternal(
         ReleaseParts();
         return false;
       }
+      lp.texPath = pl.texPath;
+      lp.texRect = pl.texRect;
+      lp.maxTexEdge = maxTexEdge;
+      lp.needAlpha = pl.needAlpha;
 
       // Immediately free decoded CPU RGBA payload right after D3D11 submission
       img.pixels.clear();
@@ -1312,8 +1394,466 @@ bool LangRigEngine::LoadModelInternal(
   physics_.ConfigureFromSpec(manifest_.physics);
   physics_.Reset();
   BuildDerivedCaches();
+  BuildCoMovingBakedStacks();
   modelLoaded_ = true;
   return true;
+}
+
+void LangRigEngine::ReleaseBakedStacks(bool reloadEvictedTextures) {
+  for (auto& st : bakedStacks_) {
+    if (st.evictedMemberVramBytes > 0) {
+      vramEstimateBytes_ += st.evictedMemberVramBytes;
+      st.evictedMemberVramBytes = 0;
+    }
+    if (reloadEvictedTextures) {
+      for (size_t m : st.memberIndices) {
+        if (m < parts_.size()) {
+          EnsurePartTextureLoaded(parts_[m]);
+        }
+      }
+    }
+  }
+  for (auto& p : parts_) {
+    p.bakedStackIndex = -1;
+  }
+  bakedStacks_.clear();
+  bakedStackCount_ = 0;
+  bakedPartCount_ = 0;
+  savedVramBakeBytes_ = 0;
+  anyBakedStackDirty_ = false;
+}
+
+bool LangRigEngine::EnsurePartTextureLoaded(LoadedPart& part) {
+  if (part.texture.srv && part.texture.texture) return true;
+  if (!device_ || !context_ || part.texPath.empty()) return false;
+  ComPtr<IWICImagingFactory> wicFactory;
+  if (FAILED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wicFactory))) ||
+      !wicFactory) {
+    return false;
+  }
+  qitide::DecodedPremulImage img;
+  if (!qitide::DecodePremultipliedImageWic(wicFactory.Get(), part.texPath, part.maxTexEdge, false, img)) {
+    return false;
+  }
+  const bool ok = qitide::UploadPremultipliedTextureD3D11(device_, context_, img, part.texture);
+  img.pixels.clear();
+  img.pixels.shrink_to_fit();
+  return ok;
+}
+
+void LangRigEngine::MarkPartBakedStackDirty(size_t partIdx) {
+  if (partIdx >= parts_.size()) return;
+  const int sIdx = parts_[partIdx].bakedStackIndex;
+  if (sIdx < 0 || static_cast<size_t>(sIdx) >= bakedStacks_.size()) return;
+  auto& st = bakedStacks_[static_cast<size_t>(sIdx)];
+  st.dirty = true;
+  st.keepMemberTextures = true;
+  anyBakedStackDirty_ = true;
+}
+
+bool LangRigEngine::BakeCoMovingStack(CoMovingBakedStack& stack, bool evictMemberTextures) {
+  if (!device_ || !context_ || !vs_ || !ps_ || !psBlend_ || !bakeQuadVb_ || stack.memberIndices.size() < 2) {
+    stack.active = false;
+    return false;
+  }
+  auto& base = parts_[stack.basePartIndex];
+  if (base.meta.blendMode != LayerBlendMode::Normal) {
+    // Base layer changed to a non-normal blend mode against layers below the stack -> render live!
+    for (size_t m : stack.memberIndices) EnsurePartTextureLoaded(parts_[m]);
+    if (stack.evictedMemberVramBytes > 0) {
+      vramEstimateBytes_ += stack.evictedMemberVramBytes;
+      savedVramBakeBytes_ = (savedVramBakeBytes_ >= stack.evictedMemberVramBytes)
+                                ? (savedVramBakeBytes_ - stack.evictedMemberVramBytes)
+                                : 0;
+      stack.evictedMemberVramBytes = 0;
+    }
+    stack.active = false;
+    stack.dirty = false;
+    return false;
+  }
+
+  for (size_t m : stack.memberIndices) {
+    if (!EnsurePartTextureLoaded(parts_[m])) {
+      stack.active = false;
+      stack.dirty = false;
+      return false;
+    }
+  }
+
+  const uint32_t bw = std::max(1u, base.texture.width);
+  const uint32_t bh = std::max(1u, base.texture.height);
+  if (!stack.bakedTex || !stack.bakedRtv || !stack.bakedSrv || stack.texW != bw || stack.texH != bh) {
+    stack.bakedSrv.Reset();
+    stack.bakedRtv.Reset();
+    stack.bakedTex.Reset();
+    D3D11_TEXTURE2D_DESC td = {};
+    td.Width = bw;
+    td.Height = bh;
+    td.MipLevels = 0;  // Full mip chain via GenerateMips for crisp downsampling at any zoom!
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    td.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+    if (FAILED(device_->CreateTexture2D(&td, nullptr, &stack.bakedTex))) return false;
+
+    D3D11_RENDER_TARGET_VIEW_DESC rtvd = {};
+    rtvd.Format = td.Format;
+    rtvd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    rtvd.Texture2D.MipSlice = 0;
+    if (FAILED(device_->CreateRenderTargetView(stack.bakedTex.Get(), &rtvd, &stack.bakedRtv))) return false;
+    if (FAILED(device_->CreateShaderResourceView(stack.bakedTex.Get(), nullptr, &stack.bakedSrv))) return false;
+    stack.texW = bw;
+    stack.texH = bh;
+    stack.bakeRect = base.texRect;
+  }
+
+  auto isAdditiveLightenMode = [](LayerBlendMode bm) -> bool {
+    switch (bm) {
+      case LayerBlendMode::Lighten:
+      case LayerBlendMode::Screen:
+      case LayerBlendMode::ColorDodge:
+      case LayerBlendMode::LinearDodge:
+      case LayerBlendMode::LighterColor:
+      case LayerBlendMode::Glow:
+        return true;
+      default:
+        return false;
+    }
+  };
+
+  // Lazy temporary mip-0 backdrop texture if any visible member uses programmable blend or SrcAtop clipping
+  bool needTempBackdrop = false;
+  for (size_t k = 1; k < stack.memberIndices.size(); ++k) {
+    const auto& mem = parts_[stack.memberIndices[k]];
+    const bool clipped = (mem.clipByIndex == static_cast<int>(stack.basePartIndex));
+    if (mem.meta.visible && mem.meta.opacity > 0.002f &&
+        (clipped || (mem.meta.blendMode != LayerBlendMode::Normal && mem.meta.blendMode != LayerBlendMode::Screen))) {
+      needTempBackdrop = true;
+      break;
+    }
+  }
+  ComPtr<ID3D11Texture2D> tmpBdTex;
+  ComPtr<ID3D11ShaderResourceView> tmpBdSrv;
+  if (needTempBackdrop) {
+    D3D11_TEXTURE2D_DESC btd = {};
+    btd.Width = bw;
+    btd.Height = bh;
+    btd.MipLevels = 1;
+    btd.ArraySize = 1;
+    btd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    btd.SampleDesc.Count = 1;
+    btd.Usage = D3D11_USAGE_DEFAULT;
+    btd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(device_->CreateTexture2D(&btd, nullptr, &tmpBdTex)) ||
+        FAILED(device_->CreateShaderResourceView(tmpBdTex.Get(), nullptr, &tmpBdSrv))) {
+      return false;
+    }
+  }
+
+  ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
+  context_->PSSetShaderResources(0, 3, nullSrvs);
+  ID3D11RenderTargetView* rtv = stack.bakedRtv.Get();
+  context_->OMSetRenderTargets(1, &rtv, nullptr);
+  const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  context_->ClearRenderTargetView(rtv, zero);
+
+  D3D11_VIEWPORT vp = {0.0f, 0.0f, static_cast<float>(bw), static_cast<float>(bh), 0.0f, 1.0f};
+  context_->RSSetViewports(1, &vp);
+  context_->RSSetState(rastState_.Get());
+  context_->OMSetDepthStencilState(dsDisabled_.Get(), 0);
+  context_->IASetInputLayout(inputLayout_.Get());
+  ID3D11Buffer* vbPtr = bakeQuadVb_.Get();
+  UINT stride = sizeof(SharedMeshVertex);
+  UINT offset = 0;
+  context_->IASetVertexBuffers(0, 1, &vbPtr, &stride, &offset);
+  context_->IASetIndexBuffer(nullptr, DXGI_FORMAT_R32_UINT, 0);
+  context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  context_->VSSetShader(vs_.Get(), nullptr, 0);
+  ID3D11Buffer* vsCbPtr = vsCb_.Get();
+  ID3D11Buffer* psCbPtr = psCb_.Get();
+  context_->VSSetConstantBuffers(0, 1, &vsCbPtr);
+  context_->PSSetConstantBuffers(1, 1, &psCbPtr);
+  ID3D11SamplerState* samp = samplerLinear_.Get();
+  context_->PSSetSamplers(0, 1, &samp);
+
+  // 1:1 pixel-locked projection of stack.bakeRect onto [0..bw] x [0..bh]
+  {
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (SUCCEEDED(context_->Map(vsCb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+      VSConstants cb = {};
+      cb.canvasSize[0] = std::max(1.0f, stack.bakeRect.w);
+      cb.canvasSize[1] = std::max(1.0f, stack.bakeRect.h);
+      cb.viewportSize[0] = cb.canvasSize[0];
+      cb.viewportSize[1] = cb.canvasSize[1];
+      cb.pan[0] = 0.0f;
+      cb.pan[1] = 0.0f;
+      cb.offsetPx[0] = -stack.bakeRect.x;
+      cb.offsetPx[1] = -stack.bakeRect.y;
+      cb.zoom = 1.0f;
+      std::memcpy(mapped.pData, &cb, sizeof(cb));
+      context_->Unmap(vsCb_.Get(), 0);
+    }
+  }
+
+  const float bf[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+  bool anyVis = false;
+  const bool baseVisForClip = base.meta.visible && base.meta.opacity > 0.01f;
+
+  for (size_t k = 0; k < stack.memberIndices.size(); ++k) {
+    const size_t mIdx = stack.memberIndices[k];
+    auto& mem = parts_[mIdx];
+    if (!mem.meta.visible || mem.meta.opacity <= 0.002f) continue;
+    const bool clippedToBase = (k > 0 && mem.clipByIndex == static_cast<int>(stack.basePartIndex));
+    if (clippedToBase && !baseVisForClip) continue;
+
+    // Write member's exact texRect quad (6 verts = 2 tris)
+    {
+      D3D11_MAPPED_SUBRESOURCE mapped = {};
+      if (SUCCEEDED(context_->Map(bakeQuadVb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        const float x0 = mem.texRect.x;
+        const float y0 = mem.texRect.y;
+        const float x1 = mem.texRect.x + mem.texRect.w;
+        const float y1 = mem.texRect.y + mem.texRect.h;
+        const SharedMeshVertex q[6] = {
+            {x0, y0, 0.0f, 0.0f}, {x1, y0, 1.0f, 0.0f}, {x0, y1, 0.0f, 1.0f},
+            {x1, y0, 1.0f, 0.0f}, {x1, y1, 1.0f, 1.0f}, {x0, y1, 0.0f, 1.0f},
+        };
+        std::memcpy(mapped.pData, q, sizeof(q));
+        context_->Unmap(bakeQuadVb_.Get(), 0);
+      }
+    }
+
+    const auto bm = mem.meta.blendMode;
+    // Use exact Photoshop SrcAtop (mode=6) for clipped layers and darkening/contrast/color blends inside the group
+    // so semi-transparent AA feather edges never emit bright unblended tint halos or bloat alpha.
+    const bool useAtop = (k > 0) && (clippedToBase || (bm != LayerBlendMode::Normal && !isAdditiveLightenMode(bm)));
+    const bool useProgrammable = useAtop || (bm != LayerBlendMode::Normal && bm != LayerBlendMode::Screen);
+    {
+      D3D11_MAPPED_SUBRESOURCE mapped = {};
+      if (SUCCEEDED(context_->Map(psCb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        PSConstants cb = {};
+        cb.opacity = mem.meta.opacity;
+        cb.alphaCutoff = 0.32f;
+        cb.useClip = clippedToBase ? 1.0f : 0.0f;
+        cb.mode = useAtop ? 6 : 0;
+        cb.blendMode = useProgrammable ? static_cast<int>(bm) : 0;
+        std::memcpy(mapped.pData, &cb, sizeof(cb));
+        context_->Unmap(psCb_.Get(), 0);
+      }
+    }
+
+    ID3D11ShaderResourceView* srvs[3] = {
+        mem.texture.srv.Get(),
+        clippedToBase ? base.texture.srv.Get() : nullptr,
+        nullptr,
+    };
+
+    if (useProgrammable && tmpBdTex && tmpBdSrv) {
+      context_->PSSetShaderResources(0, 3, nullSrvs);
+      context_->CopySubresourceRegion(tmpBdTex.Get(), 0, 0, 0, 0, stack.bakedTex.Get(), 0, nullptr);
+      srvs[2] = tmpBdSrv.Get();
+      context_->PSSetShader(psBlend_.Get(), nullptr, 0);
+      context_->OMSetBlendState(blendReplace_.Get(), bf, 0xFFFFFFFF);
+    } else if (bm == LayerBlendMode::Screen && blendScreen_) {
+      context_->PSSetShader(ps_.Get(), nullptr, 0);
+      context_->OMSetBlendState(blendScreen_.Get(), bf, 0xFFFFFFFF);
+    } else {
+      context_->PSSetShader(ps_.Get(), nullptr, 0);
+      context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
+    }
+
+    context_->PSSetShaderResources(0, 3, srvs);
+    context_->Draw(6, 0);
+    context_->PSSetShaderResources(0, 3, nullSrvs);
+    anyVis = true;
+  }
+
+  ID3D11RenderTargetView* nullRtv = nullptr;
+  context_->OMSetRenderTargets(1, &nullRtv, nullptr);
+  context_->GenerateMips(stack.bakedSrv.Get());
+
+  // Invalidate cached VS/PS state so main render loop re-uploads cleanly
+  vsCbValid_ = false;
+  psCbValid_ = false;
+  lastBoundSrv0_ = nullptr;
+
+  stack.hasVisibleMember = anyVis;
+  stack.active = true;
+  stack.dirty = false;
+
+  // Immediately evict individual source textures on initial bake to slash 4K GPU VRAM by ~65-80%!
+  if (evictMemberTextures && !stack.keepMemberTextures) {
+    uint64_t memberBytes = 0;
+    for (size_t m : stack.memberIndices) {
+      auto& mp = parts_[m];
+      if (mp.texture.texture) {
+        memberBytes += (static_cast<uint64_t>(mp.texture.width) * mp.texture.height * 4ull * 4ull) / 3ull;
+        mp.texture.srv.Reset();
+        mp.texture.texture.Reset();
+      }
+    }
+    const uint64_t bakedBytes = (static_cast<uint64_t>(bw) * bh * 4ull * 4ull) / 3ull;
+    const uint64_t netSaved = (memberBytes > bakedBytes) ? (memberBytes - bakedBytes) : 0;
+    stack.evictedMemberVramBytes = netSaved;
+    if (vramEstimateBytes_ >= netSaved) vramEstimateBytes_ -= netSaved;
+    savedVramBakeBytes_ += netSaved;
+  }
+  return true;
+}
+
+void LangRigEngine::BuildCoMovingBakedStacks() {
+  ReleaseBakedStacks(/*reloadEvictedTextures=*/true);
+  if (!viewCfg_.bakeCoMovingStacks || !device_ || !context_ || parts_.size() < 2) return;
+
+  auto isRoleBakeEligible = [](PartRole r) -> bool {
+    switch (r) {
+      case PartRole::FACE_BASE:
+      case PartRole::BLUSH:
+      case PartRole::NOSE:
+      case PartRole::NECK_SHADOW:
+      case PartRole::HAIR_BANGS:
+      case PartRole::EYE_SCLERA:
+      case PartRole::EYE_IRIS:
+      case PartRole::EYE_PUPIL:
+      case PartRole::EYE_HIGHLIGHT_MAIN:
+      case PartRole::EYE_HIGHLIGHT_SUB:
+      case PartRole::EYE_STARRY:
+      case PartRole::EYE_LASHES_UPPER:
+      case PartRole::EYE_LASHES_LOWER:
+      case PartRole::EYE_CREASE:
+      case PartRole::EYE_CLOSED:
+      case PartRole::EYE_GENERIC:
+      case PartRole::BROW:
+      case PartRole::MOUTH_CLOSED:
+      case PartRole::MOUTH_POUT:
+      case PartRole::MOUTH_CAVITY:
+      case PartRole::MOUTH_TEETH:
+      case PartRole::MOUTH_TONGUE:
+      case PartRole::MOUTH_TONGUE_OUT:
+      case PartRole::MOUTH_GENERIC:
+      case PartRole::BUTTERFLY:
+      case PartRole::CAT_EAR:
+        return false;
+      default:
+        return true;
+    }
+  };
+
+  auto canPartJoin = [&](const LoadedPart& p) -> bool {
+    if (!isRoleBakeEligible(p.role)) return false;
+    if (p.meta.zShiftByAngleX.has_value() || p.meta.angleOpacity.has_value() || p.meta.grip.has_value()) return false;
+    if (p.isGlowOverlay || p.isIrisGlow || p.isTailGlow || p.hasPairedGlowOverlay) return false;
+    if (p.alpha.valid()) return false;
+    return true;
+  };
+
+  // Find parts referenced by clipBy or grip from OTHER parts so non-base members are never externally depended on
+  std::vector<int> externalRefCount(parts_.size(), 0);
+  for (size_t i = 0; i < parts_.size(); ++i) {
+    if (parts_[i].gripTargetIndex >= 0) {
+      externalRefCount[static_cast<size_t>(parts_[i].gripTargetIndex)]++;
+    }
+  }
+
+  auto isRectContained = [](const PartRect& inner, const PartRect& outer, float tol) -> bool {
+    return inner.x >= outer.x - tol &&
+           inner.y >= outer.y - tol &&
+           (inner.x + inner.w) <= (outer.x + outer.w) + tol &&
+           (inner.y + inner.h) <= (outer.y + outer.h) + tol;
+  };
+
+  bool bakedAny = false;
+  size_t i = 0;
+  while (i < parts_.size()) {
+    auto& base = parts_[i];
+    if (!canPartJoin(base) || base.meta.blendMode != LayerBlendMode::Normal || base.clipByIndex >= 0 ||
+        !base.texture.srv) {
+      ++i;
+      continue;
+    }
+
+    std::vector<size_t> group = {i};
+    size_t j = i + 1;
+    while (j < parts_.size()) {
+      auto& mem = parts_[j];
+      if (!canPartJoin(mem) || !mem.texture.srv) break;
+      if (externalRefCount[j] > 0) break;
+      if (mem.clipByIndex >= 0 && mem.clipByIndex != static_cast<int>(i)) break;
+      // Check if any OTHER part outside [i..j] clips to mem
+      bool memIsClipTarget = false;
+      for (size_t k = 0; k < parts_.size(); ++k) {
+        if (parts_[k].clipByIndex == static_cast<int>(j)) {
+          memIsClipTarget = true;
+          break;
+        }
+      }
+      if (memIsClipTarget) break;
+
+      // Exact co-moving deformation invariance check
+      if (mem.role != base.role ||
+          mem.meta.group != base.meta.group ||
+          std::fabs(mem.sideSign - base.sideSign) > 1e-4f ||
+          mem.bustMode != base.bustMode ||
+          std::fabs(mem.rootX - base.rootX) > 0.5f ||
+          std::fabs(mem.rootY - base.rootY) > 0.5f ||
+          std::fabs(mem.meta.physicsScale - base.meta.physicsScale) > 1e-4f ||
+          mem.head9AxisPartGrid != nullptr || base.head9AxisPartGrid != nullptr ||
+          mem.head9AxisGroupIndex != base.head9AxisGroupIndex) {
+        break;
+      }
+      if (mem.bustMode == BustMode::RIGID &&
+          (std::fabs(mem.bustAnchorX - base.bustAnchorX) > 0.5f ||
+           std::fabs(mem.bustAnchorY - base.bustAnchorY) > 0.5f)) {
+        break;
+      }
+      // Spatial containment: clipped children are strictly inside base, unclipped children must fit base.texRect
+      if (mem.clipByIndex < 0 && !isRectContained(mem.texRect, base.texRect, 1.5f)) {
+        break;
+      }
+      group.push_back(j);
+      ++j;
+    }
+
+    if (group.size() >= 2) {
+      // Harmonize strand hashPhase within the co-moving stack so shadows never lag behind their base layer
+      for (size_t k = 1; k < group.size(); ++k) {
+        parts_[group[k]].hashPhase = base.hashPhase;
+      }
+      const int stackIdx = static_cast<int>(bakedStacks_.size());
+      CoMovingBakedStack st;
+      st.basePartIndex = i;
+      st.memberIndices = group;
+      if (BakeCoMovingStack(st, /*evictMemberTextures=*/true)) {
+        for (size_t m : group) {
+          parts_[m].bakedStackIndex = stackIdx;
+        }
+        bakedPartCount_ += static_cast<uint32_t>(group.size());
+        bakedStacks_.push_back(std::move(st));
+        bakedAny = true;
+      }
+      i = j;
+    } else {
+      ++i;
+    }
+  }
+
+  bakedStackCount_ = static_cast<uint32_t>(bakedStacks_.size());
+  if (bakedAny && context_) {
+    // Reclaim evicted source textures immediately on WDDM right after baking!
+    context_->ClearState();
+    FlushAndSyncGpu(true);
+  }
+}
+
+void LangRigEngine::EnsureBakedStacksUpToDate() {
+  if (!anyBakedStackDirty_) return;
+  anyBakedStackDirty_ = false;
+  for (auto& st : bakedStacks_) {
+    if (!st.dirty) continue;
+    BakeCoMovingStack(st, /*evictMemberTextures=*/false);
+  }
 }
 
 void LangRigEngine::BuildDerivedCaches() {
@@ -1773,7 +2313,10 @@ void LangRigEngine::SetExpression(const std::string& expressionId) {
       if (!ep.partVisibility.empty()) {
         for (const auto& [partId, vis] : ep.partVisibility) {
           auto it = partIndexById_.find(partId);
-          if (it != partIndexById_.end()) parts_[it->second].meta.visible = vis;
+          if (it != partIndexById_.end()) {
+            parts_[it->second].meta.visible = vis;
+            MarkPartBakedStackDirty(it->second);
+          }
         }
       }
       break;
@@ -1814,6 +2357,7 @@ void LangRigEngine::SetPartPatch(const std::unordered_map<std::string, PartPatch
       pm.blendModeExplicit = (*st.blendMode != LayerBlendMode::Normal);
       anyJsonSync = true;
     }
+    MarkPartBakedStackDirty(it->second);
   }
   if (anyJsonSync && rawRigJson_.is_object() && rawRigJson_.contains("parts") && rawRigJson_["parts"].is_array()) {
     for (auto& pj : rawRigJson_["parts"]) {
@@ -1841,12 +2385,17 @@ void LangRigEngine::ResetPhysics() {
 
 void LangRigEngine::SetViewConfig(const ViewConfig& viewCfg) {
   const uint32_t prevMaxTex = viewCfg_.maxTextureSize;
+  const bool prevBake = viewCfg_.bakeCoMovingStacks;
   viewCfg_ = viewCfg;
   if (viewCfg_.maxTextureSize > 0) {
     viewCfg_.maxTextureSize = std::clamp<uint32_t>(viewCfg_.maxTextureSize, 256u, 16384u);
   }
   if (viewCfg_.maxTextureSize != prevMaxTex && modelLoaded_ && !currentModelPath_.empty()) {
     ReloadCurrentModel(nullptr);
+    return;
+  }
+  if (viewCfg_.bakeCoMovingStacks != prevBake && modelLoaded_) {
+    BuildCoMovingBakedStacks();
   }
 }
 
@@ -1873,6 +2422,7 @@ nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
   const std::string cacheStr(cacheU8.begin(), cacheU8.end());
   const double vramEstMB = std::round((static_cast<double>(vramEstimateBytes_) / (1024.0 * 1024.0)) * 10.0) / 10.0;
   const double savedCropMB = std::round((static_cast<double>(savedVramCropBytes_) / (1024.0 * 1024.0)) * 10.0) / 10.0;
+  const double savedBakeMB = std::round((static_cast<double>(savedVramBakeBytes_) / (1024.0 * 1024.0)) * 10.0) / 10.0;
   return {
       {"renderer", "LangRig Native (C++20 / Direct3D 11)"},
       {"engine", "LangRig v1"},
@@ -1899,6 +2449,11 @@ nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
       {"vramEstimateMB", vramEstMB},
       {"croppedPartCount", croppedPartCount_},
       {"savedVramCropMB", savedCropMB},
+      {"bakeCoMovingStacks", viewCfg_.bakeCoMovingStacks},
+      {"bakedStackCount", bakedStackCount_},
+      {"bakedPartCount", bakedPartCount_},
+      {"savedVramBakeMB", savedBakeMB},
+      {"dualOutputShared", lastFrameSharedDualOutput_},
       {"postFxActive", postFx_.IsActive(false)},
       {"postFxPreset", postFx_.GetConfig().preset},
       {"expressions", exprs},
@@ -3652,7 +4207,8 @@ void LangRigEngine::DrawPartMesh(
     float offsetX,
     float offsetY,
     bool useClip,
-    int blendMode) {
+    int blendMode,
+    ID3D11ShaderResourceView* srvOverride) {
   // VS constant buffer (cached across draws to eliminate redundant Map/Unmap stalls per frame)
   if (!vsCbValid_ ||
       lastVsCanvasW_ != curCanvasW_ || lastVsCanvasH_ != curCanvasH_ ||
@@ -3780,7 +4336,8 @@ void LangRigEngine::DrawPartMesh(
   if (mode == 1) {
     context_->DrawIndexed(part.wireIndexCount, part.startWireIndexLocation, static_cast<INT>(part.baseVertexLocation));
   } else {
-    ID3D11ShaderResourceView* texSrv = part.texture.srv.Get();
+    ID3D11ShaderResourceView* texSrv = srvOverride ? srvOverride : part.texture.srv.Get();
+    if (!texSrv) return;
     if (texSrv != lastBoundSrv0_) {
       context_->PSSetShaderResources(0, 1, &texSrv);
       lastBoundSrv0_ = texSrv;
@@ -3797,6 +4354,17 @@ void LangRigEngine::UpdateFrameDeformation(
   }
 
   PrepareFrameKinematics(params, timeSec, active9Axis);
+
+  auto shouldDeformPart = [&](size_t idx) -> bool {
+    const auto& part = parts_[idx];
+    if (part.bakedStackIndex >= 0 && static_cast<size_t>(part.bakedStackIndex) < bakedStacks_.size()) {
+      const auto& st = bakedStacks_[static_cast<size_t>(part.bakedStackIndex)];
+      if (st.active) {
+        return idx == st.basePartIndex && st.hasVisibleMember;
+      }
+    }
+    return part.meta.visible;
+  };
 
   if (totalVertices_ >= 10000 && parts_.size() >= 16) {
     EnsureDeformWorkers();
@@ -3820,9 +4388,8 @@ void LangRigEngine::UpdateFrameDeformation(
         if (start >= nParts) break;
         const size_t end = std::min(nParts, start + kChunk);
         for (size_t idx = start; idx < end; ++idx) {
-          auto& part = parts_[idx];
-          if (!part.meta.visible) continue;
-          DeformPart(part, params);
+          if (!shouldDeformPart(idx)) continue;
+          DeformPart(parts_[idx], params);
         }
       }
     }
@@ -3833,9 +4400,9 @@ void LangRigEngine::UpdateFrameDeformation(
   } else {
     SkullSurface localSkull = skull_;
     ScopedThreadSkull skullScope(&localSkull, PartRole::FACE_BASE);
-    for (auto& part : parts_) {
-      if (!part.meta.visible) continue;
-      DeformPart(part, params);
+    for (size_t idx = 0; idx < parts_.size(); ++idx) {
+      if (!shouldDeformPart(idx)) continue;
+      DeformPart(parts_[idx], params);
     }
   }
 
@@ -3942,6 +4509,9 @@ void LangRigEngine::RenderDeformed(
     context_->ClearDepthStencilView(dsv_, D3D11_CLEAR_STENCIL, 1.0f, 0);
     return;
   }
+
+  // Re-bake any co-moving stack whose visibility/opacity/blendMode was live-edited
+  EnsureBakedStacksUpToDate();
 
   // Zero-overhead Post-FX capture: when disabled, fxPass.active == false and we draw straight to targetRtv!
   // When active, we ALWAYS render the character onto a pure-transparent sceneRtv so alpha-edge outlines,
@@ -4082,6 +4652,21 @@ void LangRigEngine::RenderDeformed(
 
   for (size_t idx : drawOrder_) {
     auto& part = parts_[idx];
+
+    // Tier 1 Co-Moving Baked Stack fast path: 5-layer blended/clipped group renders in 1 normal draw call!
+    if (part.bakedStackIndex >= 0 && static_cast<size_t>(part.bakedStackIndex) < bakedStacks_.size()) {
+      const auto& st = bakedStacks_[static_cast<size_t>(part.bakedStackIndex)];
+      if (st.active) {
+        if (idx != st.basePartIndex || !st.hasVisibleMember || !st.bakedSrv) {
+          continue;
+        }
+        unbindClipMaskSrv();
+        ensureNormalPipeline();
+        DrawPartMesh(part, 1.0f, 0.0f, 0.0f, 0.0f, 0, 0.0f, 0.0f, false, 0, st.bakedSrv.Get());
+        continue;
+      }
+    }
+
     if (!part.meta.visible || part.liveOpacity <= kMainPassMinOpacity) continue;
 
     if (part.clipByIndex >= 0 && part.role != PartRole::MOUTH_TONGUE_OUT) {
@@ -4287,14 +4872,10 @@ void LangRigEngine::RenderCleanFeed(
   RenderDeformed(clean, targetRtv, width, height, true, true);
 }
 
-void LangRigEngine::UpdateAndRender(
-    float dt,
-    ID3D11RenderTargetView* targetRtv,
-    uint32_t width,
-    uint32_t height) {
+bool LangRigEngine::StepAndDeform(float dt) {
   CheckHotReload();
-
-  if (viewCfg_.renderPaused) return;
+  if (viewCfg_.renderPaused) return false;
+  if (!modelLoaded_ || parts_.empty()) return false;
 
   const float safeDt = ClampF(dt, 1e-5f, 0.05f);
   elapsedSec_ += static_cast<double>(safeDt);
@@ -4311,7 +4892,139 @@ void LangRigEngine::UpdateAndRender(
   ParamValues solved;
   // Disable autoBlink when live VTS face tracking is driving the eyes
   physics_.Update(safeDt, input, physicsCfg_, !vtsActive_, solved);
-  RenderInternal(solved, viewCfg_, targetRtv, width, height, static_cast<float>(elapsedSec_));
+  const bool active9Axis = viewCfg_.head9AxisEnabled && manifest_.head9Axis.present;
+  UpdateFrameDeformation(solved, static_cast<float>(elapsedSec_), active9Axis);
+  return true;
+}
+
+bool LangRigEngine::CanBlitObsToStage(
+    const ViewConfig& obsView,
+    uint32_t obsW,
+    uint32_t obsH,
+    const ViewConfig& stageView,
+    uint32_t stageW,
+    uint32_t stageH) const {
+  if (!modelLoaded_ || !blitVs_ || !blitPs_ || !blitCb_) return false;
+  if (obsW == 0 || obsH == 0 || stageW == 0 || stageH == 0) return false;
+  if (stageView.showMeshWireframe) return false;
+  if (obsView.head9AxisEnabled != stageView.head9AxisEnabled) return false;
+  if (std::fabs(obsView.zoom - stageView.zoom) > 1e-4f ||
+      std::fabs(obsView.panX - stageView.panX) > 1e-4f ||
+      std::fabs(obsView.panY - stageView.panY) > 1e-4f) {
+    return false;
+  }
+  // Post-FX parity: if Post-FX is active on Stage, OBS must also have it applied
+  if (postFx_.IsActive(false) && !postFx_.GetConfig().applyToObs) return false;
+
+  // Backdrop compatibility: either OBS is transparent (can alpha-over onto any Stage bg!),
+  // or both are opaque with identical background RGB.
+  if (!obsView.transparentBg) {
+    if (stageView.transparentBg) return false;
+    if (std::fabs(obsView.bgR - stageView.bgR) > 0.005f ||
+        std::fabs(obsView.bgG - stageView.bgG) > 0.005f ||
+        std::fabs(obsView.bgB - stageView.bgB) > 0.005f) {
+      return false;
+    }
+  }
+
+  // FOV superset & crisp resolution check (OBS FOV must cover Stage FOV with >= 85% pixel density)
+  const float modelAspect = manifest_.canvasWidth / std::max(1.0f, manifest_.canvasHeight);
+  const float obsAspect = static_cast<float>(obsW) / static_cast<float>(obsH);
+  const float stAspect = static_cast<float>(stageW) / static_cast<float>(stageH);
+  const float obsSX = (obsAspect > modelAspect) ? (modelAspect / obsAspect) : 1.0f;
+  const float obsSY = (obsAspect > modelAspect) ? 1.0f : (obsAspect / modelAspect);
+  const float stSX = (stAspect > modelAspect) ? (modelAspect / stAspect) : 1.0f;
+  const float stSY = (stAspect > modelAspect) ? 1.0f : (stAspect / modelAspect);
+
+  if (obsSX > stSX + 1e-3f || obsSY > stSY + 1e-3f) return false;
+  if (static_cast<float>(obsW) * obsSX < static_cast<float>(stageW) * stSX * 0.85f) return false;
+  if (static_cast<float>(obsH) * obsSY < static_cast<float>(stageH) * stSY * 0.85f) return false;
+  return true;
+}
+
+void LangRigEngine::BlitResampledView(
+    ID3D11ShaderResourceView* srcSrv,
+    uint32_t srcW,
+    uint32_t srcH,
+    ID3D11RenderTargetView* dstRtv,
+    uint32_t dstW,
+    uint32_t dstH,
+    const ViewConfig& srcView,
+    const ViewConfig& dstView) {
+  if (!device_ || !context_ || !srcSrv || !dstRtv || !blitVs_ || !blitPs_ || !blitCb_) return;
+  if (srcW == 0 || srcH == 0 || dstW == 0 || dstH == 0) return;
+
+  const float modelAspect = manifest_.canvasWidth / std::max(1.0f, manifest_.canvasHeight);
+  const float srcAspect = static_cast<float>(srcW) / static_cast<float>(srcH);
+  const float dstAspect = static_cast<float>(dstW) / static_cast<float>(dstH);
+  const float srcSX = (srcAspect > modelAspect) ? (modelAspect / srcAspect) : 1.0f;
+  const float srcSY = (srcAspect > modelAspect) ? 1.0f : (srcAspect / modelAspect);
+  const float dstSX = (dstAspect > modelAspect) ? (modelAspect / dstAspect) : 1.0f;
+  const float dstSY = (dstAspect > modelAspect) ? 1.0f : (dstAspect / modelAspect);
+
+  const float scaleX = srcSX / std::max(1e-5f, dstSX);
+  const float scaleY = srcSY / std::max(1e-5f, dstSY);
+  const float offsetX = (1.0f - scaleX) * (0.5f + dstView.panX * 0.5f);
+  const float offsetY = (1.0f - scaleY) * (0.5f - dstView.panY * 0.5f);
+
+  ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
+  context_->PSSetShaderResources(0, 3, nullSrvs);
+  context_->OMSetRenderTargets(1, &dstRtv, nullptr);
+
+  const float bf[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+  if (!dstView.transparentBg && srcView.transparentBg) {
+    const float bgClear[4] = {dstView.bgR, dstView.bgG, dstView.bgB, 1.0f};
+    context_->ClearRenderTargetView(dstRtv, bgClear);
+    context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
+  } else {
+    context_->OMSetBlendState(blendReplace_.Get(), bf, 0xFFFFFFFF);
+  }
+
+  D3D11_VIEWPORT vp = {0.0f, 0.0f, static_cast<float>(dstW), static_cast<float>(dstH), 0.0f, 1.0f};
+  context_->RSSetViewports(1, &vp);
+  context_->RSSetState(rastState_.Get());
+  context_->OMSetDepthStencilState(dsDisabled_.Get(), 0);
+  context_->IASetInputLayout(nullptr);
+  context_->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
+  context_->IASetIndexBuffer(nullptr, DXGI_FORMAT_R32_UINT, 0);
+  context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+  D3D11_MAPPED_SUBRESOURCE mapped = {};
+  if (SUCCEEDED(context_->Map(blitCb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+    BlitCBData cb = {};
+    cb.uvScaleOffset[0] = scaleX;
+    cb.uvScaleOffset[1] = scaleY;
+    cb.uvScaleOffset[2] = offsetX;
+    cb.uvScaleOffset[3] = offsetY;
+    cb.blitFlags[0] = srcView.transparentBg ? 1.0f : 0.0f;
+    std::memcpy(mapped.pData, &cb, sizeof(cb));
+    context_->Unmap(blitCb_.Get(), 0);
+  }
+
+  context_->VSSetShader(blitVs_.Get(), nullptr, 0);
+  context_->PSSetShader(blitPs_.Get(), nullptr, 0);
+  ID3D11Buffer* bcb = blitCb_.Get();
+  context_->PSSetConstantBuffers(0, 1, &bcb);
+  ID3D11SamplerState* samp = samplerLinear_.Get();
+  context_->PSSetSamplers(0, 1, &samp);
+  context_->PSSetShaderResources(0, 1, &srcSrv);
+  context_->Draw(3, 0);
+
+  context_->PSSetShaderResources(0, 1, nullSrvs);
+  ID3D11RenderTargetView* nullRtv = nullptr;
+  context_->OMSetRenderTargets(1, &nullRtv, nullptr);
+  lastBoundSrv0_ = nullptr;
+  lastFrameSharedDualOutput_ = true;
+}
+
+void LangRigEngine::UpdateAndRender(
+    float dt,
+    ID3D11RenderTargetView* targetRtv,
+    uint32_t width,
+    uint32_t height) {
+  lastFrameSharedDualOutput_ = false;
+  if (!StepAndDeform(dt)) return;
+  RenderDeformed(viewCfg_, targetRtv, width, height, true, false);
 }
 
 }  // namespace langrig

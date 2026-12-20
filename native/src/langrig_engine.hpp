@@ -74,11 +74,30 @@ class LangRigEngine {
   nlohmann::json GetPostFxStatusJson() const;
 
   // Per-frame physics + D3D11 multi-pass render
+  bool StepAndDeform(float dt);
   void UpdateAndRender(
       float dt,
       ID3D11RenderTargetView* targetRtv,
       uint32_t width,
       uint32_t height);
+
+  // Single-Render Dual-Output Blit (Tier 3: reuse 4K OBS Clean-Feed for main Stage preview!)
+  bool CanBlitObsToStage(
+      const ViewConfig& obsView,
+      uint32_t obsW,
+      uint32_t obsH,
+      const ViewConfig& stageView,
+      uint32_t stageW,
+      uint32_t stageH) const;
+  void BlitResampledView(
+      ID3D11ShaderResourceView* srcSrv,
+      uint32_t srcW,
+      uint32_t srcH,
+      ID3D11RenderTargetView* dstRtv,
+      uint32_t dstW,
+      uint32_t dstH,
+      const ViewConfig& srcView,
+      const ViewConfig& dstView);
 
   // Zero-redeformation clean-feed pass for OBS Spout2 / OBS Output Window (reuses already-deformed meshes!)
   void RenderCleanFeed(
@@ -202,6 +221,11 @@ class LangRigEngine {
     float rootY = 0.0f;
 
     qitide::LoadedTextureD3D11 texture;
+    std::filesystem::path texPath;
+    PartRect texRect;
+    uint32_t maxTexEdge = 0;
+    bool needAlpha = false;
+    int bakedStackIndex = -1;
     UINT baseVertexLocation = 0;
     UINT startIndexLocation = 0;
     UINT startWireIndexLocation = 0;
@@ -251,6 +275,22 @@ class LangRigEngine {
     std::vector<float> ys;
   };
 
+  struct CoMovingBakedStack {
+    size_t basePartIndex = 0;
+    std::vector<size_t> memberIndices;
+    uint32_t texW = 0;
+    uint32_t texH = 0;
+    PartRect bakeRect;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> bakedTex;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> bakedRtv;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> bakedSrv;
+    bool dirty = true;
+    bool active = false;
+    bool hasVisibleMember = false;
+    bool keepMemberTextures = false;
+    uint64_t evictedMemberVramBytes = 0;
+  };
+
   struct AuxRenderTargets {
     uint32_t w = 0;
     uint32_t h = 0;
@@ -281,6 +321,12 @@ class LangRigEngine {
       std::string* outError);
   void ApplyHotReloadableFields(const RigManifest& next);
   void BuildDerivedCaches();
+  void ReleaseBakedStacks(bool reloadEvictedTextures);
+  bool EnsurePartTextureLoaded(LoadedPart& part);
+  void BuildCoMovingBakedStacks();
+  bool BakeCoMovingStack(CoMovingBakedStack& stack, bool evictMemberTextures);
+  void EnsureBakedStacksUpToDate();
+  void MarkPartBakedStackDirty(size_t partIdx);
   void ComputeUnifiedAnchors();
   void MeasureMouthLines();
   void BuildJawCache();
@@ -357,7 +403,8 @@ class LangRigEngine {
       float offsetX = 0.0f,
       float offsetY = 0.0f,
       bool useClip = false,
-      int blendMode = 0);
+      int blendMode = 0,
+      ID3D11ShaderResourceView* srvOverride = nullptr);
 
   ID3D11Device* device_ = nullptr;
   ID3D11DeviceContext* context_ = nullptr;
@@ -375,6 +422,11 @@ class LangRigEngine {
   uint64_t vramEstimateBytes_ = 0;
   uint32_t croppedPartCount_ = 0;
   uint64_t savedVramCropBytes_ = 0;
+  uint32_t bakedStackCount_ = 0;
+  uint32_t bakedPartCount_ = 0;
+  uint64_t savedVramBakeBytes_ = 0;
+  bool anyBakedStackDirty_ = false;
+  bool lastFrameSharedDualOutput_ = false;
 
   nlohmann::json rawRigJson_;
   RigManifest manifest_;
@@ -386,6 +438,10 @@ class LangRigEngine {
   Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
   Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
   Microsoft::WRL::ComPtr<ID3D11PixelShader> psBlend_;
+  Microsoft::WRL::ComPtr<ID3D11VertexShader> blitVs_;
+  Microsoft::WRL::ComPtr<ID3D11PixelShader> blitPs_;
+  Microsoft::WRL::ComPtr<ID3D11Buffer> blitCb_;
+  Microsoft::WRL::ComPtr<ID3D11Buffer> bakeQuadVb_;
   Microsoft::WRL::ComPtr<ID3D11InputLayout> inputLayout_;
   Microsoft::WRL::ComPtr<ID3D11Buffer> vsCb_;
   Microsoft::WRL::ComPtr<ID3D11Buffer> psCb_;
@@ -469,6 +525,7 @@ class LangRigEngine {
 
   // Loaded parts & indices
   std::vector<LoadedPart> parts_;
+  std::vector<CoMovingBakedStack> bakedStacks_;
   std::unordered_map<std::string, size_t> partIndexById_;
   std::vector<size_t> allBangsIndices_;
   int exactBangsIndex_ = -1;

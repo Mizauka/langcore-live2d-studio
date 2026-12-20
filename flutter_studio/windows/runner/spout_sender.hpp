@@ -38,6 +38,7 @@ class Spout2Sender {
 
   ID3D11Texture2D* Texture() const { return texture_.Get(); }
   ID3D11RenderTargetView* Rtv() const { return rtv_.Get(); }
+  ID3D11ShaderResourceView* Srv() const { return srv_.Get(); }
 
   // Acquire the Spout2 per-sender texture access mutex before rendering/copying.
   bool LockAccess(DWORD timeout_ms = 16);
@@ -69,6 +70,7 @@ class Spout2Sender {
 
   Microsoft::WRL::ComPtr<ID3D11Texture2D> texture_;
   Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv_;
+  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv_;
   HANDLE shared_handle_ = nullptr;
 
   SharedMem sender_names_mem_;

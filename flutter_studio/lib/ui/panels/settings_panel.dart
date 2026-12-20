@@ -164,6 +164,31 @@ class SettingsPanel extends StatelessWidget {
                       ),
                   ],
                 ),
+                const SizedBox(height: 12),
+                VlSwitch(
+                  value: ctrl.view.bakeCoMovingStacks,
+                  label: ctrl.tr('共动堆叠自动烘焙 (4K 混色加速 & 省显存)', 'Co-Moving Stack Baking (4K Blend & VRAM)'),
+                  onChanged: (v) => unawaited(ctrl.setBakeCoMovingStacks(v)),
+                ),
+                if (ctrl.engineStatus.bakedStackCount > 0 || ctrl.engineStatus.dualOutputShared) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    [
+                      if (ctrl.engineStatus.bakedStackCount > 0)
+                        ctrl.tr(
+                          '已烘焙 ${ctrl.engineStatus.bakedStackCount} 组 (${ctrl.engineStatus.bakedPartCount} 层) · 省 ${ctrl.engineStatus.savedVramBakeMB.toStringAsFixed(1)} MB 显存',
+                          'Baked ${ctrl.engineStatus.bakedStackCount} stacks (${ctrl.engineStatus.bakedPartCount} layers) · -${ctrl.engineStatus.savedVramBakeMB.toStringAsFixed(1)} MB VRAM',
+                        ),
+                      if (ctrl.engineStatus.dualOutputShared)
+                        ctrl.tr('4K 双输出共享渲染已启用', '4K Dual-Output Shared Blit Active'),
+                    ].join(' · '),
+                    style: TextStyle(
+                      color: t.textMuted,
+                      fontSize: scale.fontXs,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 const VlDivider(),
                 const SizedBox(height: 12),

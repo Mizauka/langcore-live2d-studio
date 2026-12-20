@@ -570,6 +570,7 @@ void LangRigEngine::ApplyHotReloadableFields(const RigManifest& next) {
 
   physics_.ConfigureFromSpec(manifest_.physics);
   BuildDerivedCaches();
+  BuildCoMovingBakedStacks();
 }
 
 bool LangRigEngine::CheckHotReload() {

@@ -357,6 +357,16 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     await _savePrefsNow();
   }
 
+  Future<void> setBakeCoMovingStacks(bool enabled) async {
+    if (view.bakeCoMovingStacks == enabled) return;
+    view.bakeCoMovingStacks = enabled;
+    notifyListeners();
+    await syncViewToEngine();
+    final status = await bridge.getStatus();
+    _applyStatusMap(status);
+    notifyListeners();
+  }
+
   Future<void> setMaxTextureSize(int maxSize) async {
     final clean = maxSize <= 0 ? 0 : maxSize.clamp(256, 16384);
     if (view.maxTextureSize == clean) return;
@@ -874,6 +884,9 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     }
     if (patch['renderPaused'] is bool) {
       view.renderPaused = patch['renderPaused'] as bool;
+    }
+    if (patch['bakeCoMovingStacks'] is bool) {
+      view.bakeCoMovingStacks = patch['bakeCoMovingStacks'] as bool;
     }
     final fpsRaw = patch['targetFps'] ?? patch['fps'];
     if (fpsRaw is num) {

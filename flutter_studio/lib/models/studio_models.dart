@@ -129,6 +129,10 @@ class EngineStatus {
     this.vramEstimateMB = 0.0,
     this.croppedPartCount = 0,
     this.savedVramCropMB = 0.0,
+    this.bakedStackCount = 0,
+    this.bakedPartCount = 0,
+    this.savedVramBakeMB = 0.0,
+    this.dualOutputShared = false,
     this.hotReloadCount = 0,
     this.message = '',
   });
@@ -153,6 +157,10 @@ class EngineStatus {
   final double vramEstimateMB;
   final int croppedPartCount;
   final double savedVramCropMB;
+  final int bakedStackCount;
+  final int bakedPartCount;
+  final double savedVramBakeMB;
+  final bool dualOutputShared;
   final int hotReloadCount;
   final String message;
 
@@ -196,6 +204,10 @@ class EngineStatus {
       vramEstimateMB: (j['vramEstimateMB'] as num?)?.toDouble() ?? 0.0,
       croppedPartCount: (j['croppedPartCount'] as num?)?.toInt() ?? 0,
       savedVramCropMB: (j['savedVramCropMB'] as num?)?.toDouble() ?? 0.0,
+      bakedStackCount: (j['bakedStackCount'] as num?)?.toInt() ?? 0,
+      bakedPartCount: (j['bakedPartCount'] as num?)?.toInt() ?? 0,
+      savedVramBakeMB: (j['savedVramBakeMB'] as num?)?.toDouble() ?? 0.0,
+      dualOutputShared: j['dualOutputShared'] == true,
       hotReloadCount: (j['hotReloadCount'] as num?)?.toInt() ?? 0,
       message: (j['message'] ?? '').toString(),
     );
@@ -222,6 +234,10 @@ class EngineStatus {
     'vramEstimateMB': double.parse(vramEstimateMB.toStringAsFixed(1)),
     'croppedPartCount': croppedPartCount,
     'savedVramCropMB': double.parse(savedVramCropMB.toStringAsFixed(1)),
+    'bakedStackCount': bakedStackCount,
+    'bakedPartCount': bakedPartCount,
+    'savedVramBakeMB': double.parse(savedVramBakeMB.toStringAsFixed(1)),
+    'dualOutputShared': dualOutputShared,
     'hotReloadCount': hotReloadCount,
     'message': message,
   };
@@ -469,6 +485,7 @@ class ViewSettings {
     this.head9AxisEnabled = true,
     this.gazeFollowCursor = true,
     this.renderPaused = false,
+    this.bakeCoMovingStacks = true,
     this.targetFps = 60,
     this.maxTextureSize = 0,
   });
@@ -481,6 +498,7 @@ class ViewSettings {
   bool head9AxisEnabled;
   bool gazeFollowCursor;
   bool renderPaused;
+  bool bakeCoMovingStacks;
   int targetFps;
   int maxTextureSize;
 
@@ -503,6 +521,7 @@ class ViewSettings {
       'showMeshWireframe': showMeshWireframe,
       'head9AxisEnabled': head9AxisEnabled,
       'renderPaused': renderPaused,
+      'bakeCoMovingStacks': bakeCoMovingStacks,
       'targetFps': targetFps,
       'maxTextureSize': maxTextureSize,
     };
@@ -517,6 +536,7 @@ class ViewSettings {
     'head9AxisEnabled': head9AxisEnabled,
     'gazeFollowCursor': gazeFollowCursor,
     'renderPaused': renderPaused,
+    'bakeCoMovingStacks': bakeCoMovingStacks,
     'targetFps': targetFps,
     'maxTextureSize': maxTextureSize,
   };
