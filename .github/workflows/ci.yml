@@ -2,9 +2,9 @@ name: Native CI Checks
 
 on:
   push:
-    branches: [main, native-langrig]
+    branches: [main]
   pull_request:
-    branches: [main, native-langrig]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
