@@ -1,17 +1,14 @@
 #!/usr/bin/env node
 /**
  * Zero-dependency stdio MCP (Model Context Protocol) server for
- * LangCore / QiTide LangRig Native Studio (Flutter + Valance UI + C++20 D3D11)
- * and WebGL Agent Driver.
+ * QiTide LangRig Native Studio (Flutter + Valance UI + C++20 Direct3D 11).
  *
  * Environment:
- *   AGENT_DRIVER_URL    Explicit bridge URL override (highest priority)
  *   LANGRIG_STUDIO_URL  Flutter Studio loopback control URL (default: http://127.0.0.1:17355)
+ *   AGENT_DRIVER_URL    Optional legacy alias for LANGRIG_STUDIO_URL
  */
 
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -21,14 +18,12 @@ import {
   setByDotPath,
   validateLangRig,
 } from './l2rig-core.mjs';
-import { exportWebglPackToLangRig, importLangRigToWebglPack } from './l2rig-convert.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 const EXPLICIT_URL = (process.env.AGENT_DRIVER_URL || process.env.LANGRIG_STUDIO_URL || '').replace(/\/+$/, '');
 const DEFAULT_STUDIO_URL = 'http://127.0.0.1:17355';
-const FALLBACK_WEB_URL = 'http://127.0.0.1:5173';
 
 const SERVER_INFO = {
   name: 'langcore-live2d-agent-driver',
@@ -334,7 +329,7 @@ export const TOOLS = [
   {
     name: 'rig_render_pose',
     description:
-      'Render a lossless Direct3D 11 PNG snapshot of any pose/expression using the running Studio GPU or offline headless renderer.',
+      'Render a lossless Direct3D 11 PNG snapshot of any pose/expression using the running Flutter Studio GPU.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -351,7 +346,6 @@ export const TOOLS = [
         bgHex: { type: 'string' },
         transparent: { type: 'boolean' },
         outPath: { type: 'string' },
-        modelPath: { type: 'string' },
       },
     },
   },
@@ -369,26 +363,13 @@ export const TOOLS = [
   },
   {
     name: 'rig_validate',
-    description: 'Validate a LangRig v1 (.l2rig.json) manifest and its referenced textures/head9axis.',
+    description: 'Validate a LangRig v1 (.l2rig.json) manifest and its referenced PSD layers/head9axis.',
     inputSchema: {
       type: 'object',
       properties: {
         filePath: { type: 'string' },
         checkFiles: { type: 'boolean' },
       },
-    },
-  },
-  {
-    name: 'rig_convert',
-    description: 'Lossless bidirectional conversion between WebGL pack.json+rig.json and LangRig v1 (.l2rig.json).',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        direction: { type: 'string', enum: ['export', 'import'] },
-        characterId: { type: 'string' },
-        modelPath: { type: 'string' },
-      },
-      required: ['direction'],
     },
   },
 ];
@@ -399,7 +380,7 @@ function writeResponse(obj) {
 
 function getCandidateBaseUrls() {
   if (EXPLICIT_URL) return [EXPLICIT_URL];
-  return [DEFAULT_STUDIO_URL, FALLBACK_WEB_URL];
+  return [DEFAULT_STUDIO_URL];
 }
 
 async function callBridge(method, pathname, body) {
@@ -425,16 +406,6 @@ async function callBridge(method, pathname, body) {
     }
   }
   throw lastErr || new Error(`Bridge unreachable at ${candidates.join(', ')}`);
-}
-
-function findOfflineRendererExe() {
-  const candidates = [
-    path.join(REPO_ROOT, 'native', 'build', 'bin', 'QiTideNativeStudio.exe'),
-  ];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
-  }
-  return null;
 }
 
 function resolveDefaultModelPath(explicitPath) {
@@ -610,51 +581,8 @@ export async function executeTool(name, args) {
       }
       return callBridge('POST', '/api/studio/obs', safeArgs);
 
-    case 'rig_render_pose': {
-      try {
-        return await callBridge('POST', '/api/studio/render', safeArgs);
-      } catch {
-        // Fallback to offline headless C++20 D3D11 CLI renderer if Studio isn't open
-        const exe = findOfflineRendererExe();
-        if (!exe) {
-          return {
-            ok: false,
-            status: 503,
-            data: { ok: false, error: 'STUDIO_UNREACHABLE_AND_NO_HEADLESS_EXE' },
-          };
-        }
-        const modelFile = resolveDefaultModelPath(safeArgs.modelPath);
-        const outPath = safeArgs.outPath
-          ? path.resolve(safeArgs.outPath)
-          : path.join(os.tmpdir(), `langrig_mcp_pose_${Date.now()}.png`);
-        const tmpPose = path.join(os.tmpdir(), `langrig_mcp_spec_${Date.now()}.json`);
-        const poseObj = {
-          ...(safeArgs.expression ? { expression: safeArgs.expression } : {}),
-          ...(safeArgs.params && typeof safeArgs.params === 'object' ? safeArgs.params : {}),
-        };
-        fs.writeFileSync(tmpPose, JSON.stringify(poseObj), 'utf8');
-        const cliArgs = [
-          `--model=${modelFile}`,
-          `--render-pose-file=${tmpPose}`,
-          `--out=${outPath}`,
-          `--width=${Math.round(safeArgs.width || 960)}`,
-          `--height=${Math.round(safeArgs.height || 1200)}`,
-        ];
-        if (safeArgs.zoom != null) cliArgs.push(`--zoom=${safeArgs.zoom}`);
-        if (safeArgs.panX != null) cliArgs.push(`--pan-x=${safeArgs.panX}`);
-        if (safeArgs.panY != null) cliArgs.push(`--pan-y=${safeArgs.panY}`);
-        if (safeArgs.bgHex) cliArgs.push(`--bg=${safeArgs.bgHex}`);
-        if (safeArgs.transparent) cliArgs.push('--transparent');
-        const proc = spawnSync(exe, cliArgs, { encoding: 'utf8' });
-        try { fs.unlinkSync(tmpPose); } catch { /* ignore */ }
-        const ok = proc.status === 0 && fs.existsSync(outPath);
-        return {
-          ok,
-          status: ok ? 200 : 500,
-          data: { ok, source: 'headless-d3d11', path: outPath, exitCode: proc.status },
-        };
-      }
-    }
+    case 'rig_render_pose':
+      return callBridge('POST', '/api/studio/render', safeArgs);
 
     case 'rig_screenshot':
       return callBridge('POST', '/api/studio/screenshot', safeArgs);
@@ -678,18 +606,6 @@ export async function executeTool(name, args) {
           expressions: (langRig.expressions || []).length,
         },
       };
-    }
-
-    case 'rig_convert': {
-      if (safeArgs.direction === 'export') {
-        const res = exportWebglPackToLangRig(safeArgs.characterId || 'qitide');
-        return { ok: true, status: 200, data: { ok: true, direction: 'export', ...res } };
-      }
-      if (safeArgs.direction === 'import') {
-        const res = importLangRigToWebglPack(resolveDefaultModelPath(safeArgs.modelPath));
-        return { ok: true, status: 200, data: { ok: true, direction: 'import', ...res } };
-      }
-      return { ok: false, status: 400, data: { ok: false, error: 'INVALID_DIRECTION' } };
     }
 
     default:

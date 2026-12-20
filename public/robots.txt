@@ -1,5 +1,0 @@
-User-agent: *
-Allow: /
-Disallow: /api/
-
-Sitemap: https://mizauka.github.io/langcore-live2d-studio/sitemap.xml

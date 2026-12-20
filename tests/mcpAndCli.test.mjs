@@ -137,7 +137,6 @@ test('MCP stdio server exposes all legacy avatar_* and LangRig native rig_* tool
       'rig_set_obs',
       'rig_render_pose',
       'rig_validate',
-      'rig_convert',
     ]) {
       assert.ok(tools.includes(required), `Missing MCP tool ${required}`);
     }
