@@ -235,7 +235,8 @@ export const TOOLS = [
   },
   {
     name: 'rig_set_parts',
-    description: 'Update visibility and opacity for one or more of the 83 LangRig parts.',
+    description:
+      'Update visibility, opacity, and Photoshop layer blendMode (normal, darken, multiply, color_burn, linear_burn, darker_color, lighten, screen, color_dodge, linear_dodge, lighter_color, glow, overlay, soft_light, hard_light, vivid_light, linear_light, pin_light, hard_mix, difference, exclusion, subtract, divide, hue, saturation, color, luminosity) for one or more LangRig parts.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -246,6 +247,7 @@ export const TOOLS = [
             properties: {
               visible: { type: 'boolean' },
               opacity: { type: 'number' },
+              blendMode: { type: 'string' },
             },
           },
         },

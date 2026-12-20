@@ -37,6 +37,8 @@ struct PsdCacheResult {
   std::unordered_map<std::string, PsdLayerRect> resolvedBounds;
   // Actual canvas rect covered by the cached PNG (equals resolvedBounds unless tight-alpha-cropped)
   std::unordered_map<std::string, PsdLayerRect> textureRects;
+  // Original Photoshop 4-byte ASCII blend mode key per layer (e.g. "norm", "mul ", "lddg", "over")
+  std::unordered_map<std::string, std::string> layerBlendKeys;
 };
 
 /**

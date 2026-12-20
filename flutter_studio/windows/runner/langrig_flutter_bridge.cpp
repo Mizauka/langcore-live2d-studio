@@ -957,14 +957,25 @@ struct LangRigFlutterBridge::Impl {
       const std::string parts_str = GetMapString(args, "partsJson", "{}");
       json pj = json::parse(parts_str, nullptr, false);
       if (pj.is_object()) {
-        std::unordered_map<std::string, std::pair<bool, float>> patch;
+        std::unordered_map<std::string, langrig::PartPatch> patch;
         for (auto it = pj.begin(); it != pj.end(); ++it) {
           if (!it.value().is_object()) continue;
-          patch[it.key()] = {it.value().value("visible", true),
-                             it.value().value("opacity", 1.0f)};
+          langrig::PartPatch pp;
+          if (it.value().contains("visible") && it.value()["visible"].is_boolean()) {
+            pp.visible = it.value()["visible"].get<bool>();
+          }
+          if (it.value().contains("opacity") && it.value()["opacity"].is_number()) {
+            pp.opacity = it.value()["opacity"].get<float>();
+          }
+          if (it.value().contains("blendMode") && it.value()["blendMode"].is_string()) {
+            if (auto bm = langrig::LayerBlendModeFromString(it.value()["blendMode"].get<std::string>())) {
+              pp.blendMode = *bm;
+            }
+          }
+          patch[it.key()] = pp;
         }
         std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
-        rig.SetPartVisibilityPatch(patch);
+        rig.SetPartPatch(patch);
       }
       result->Success(flutter::EncodableValue(true));
       return;

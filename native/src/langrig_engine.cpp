@@ -69,7 +69,7 @@ struct alignas(16) PSConstants {
   float sparkleBoost;
   float useClip;
   int mode;
-  float _pad0;
+  int blendMode;
   float headAngles[2];
   float faceOrigin[2];
   float faceAxis[4];  // xyz = faceAxis, w = enableFaceTurnPlaneShade
@@ -97,7 +97,7 @@ cbuffer PSCB : register(b1) {
   float u_sparkleBoost;
   float u_useClip;
   int u_mode;
-  float _psPad0;
+  int u_blendMode;
   float2 u_headAngles;
   float2 u_faceOrigin;
   float4 u_faceAxis;
@@ -109,6 +109,7 @@ cbuffer PSCB : register(b1) {
 
 Texture2D u_tex : register(t0);
 Texture2D u_clipMask : register(t1);
+Texture2D u_backdrop : register(t2);
 SamplerState u_samp : register(s0);
 
 struct VSIn {
@@ -147,7 +148,7 @@ float2 GetFaceEdge(int idx) {
   return ((idx & 1) == 0) ? v.xy : v.zw;
 }
 
-float4 PSMain(PSIn input) : SV_Target {
+float4 EvalMainSample(PSIn input) {
   if (u_mode == 1) {
     return float4(0.32, 0.78, 1.0, 0.44);
   }
@@ -293,6 +294,124 @@ float4 PSMain(PSIn input) : SV_Target {
   }
   return outColor;
 }
+
+float4 PSMain(PSIn input) : SV_Target {
+  return EvalMainSample(input);
+}
+
+// ---------------------------------------------------------------------------
+// Complete Photoshop / CSP Layer Blend Modes (Exact W3C / Adobe PDF Spec)
+// ---------------------------------------------------------------------------
+
+float PsColorBurnCh(float b, float s) {
+  if (b >= 1.0 - 1e-5) return 1.0;
+  if (s <= 1e-5) return 0.0;
+  return 1.0 - min(1.0, (1.0 - b) / s);
+}
+
+float PsColorDodgeCh(float b, float s) {
+  if (b <= 1e-5) return 0.0;
+  if (s >= 1.0 - 1e-5) return 1.0;
+  return min(1.0, b / (1.0 - s));
+}
+
+float PsOverlayCh(float b, float s) {
+  return (b <= 0.5) ? (2.0 * b * s) : (1.0 - 2.0 * (1.0 - b) * (1.0 - s));
+}
+
+float PsSoftLightCh(float b, float s) {
+  if (s <= 0.5) {
+    return b - (1.0 - 2.0 * s) * b * (1.0 - b);
+  }
+  float d = (b <= 0.25) ? (((16.0 * b - 12.0) * b + 4.0) * b) : sqrt(max(0.0, b));
+  return b + (2.0 * s - 1.0) * (d - b);
+}
+
+float PsVividLightCh(float b, float s) {
+  return (s <= 0.5) ? PsColorBurnCh(b, 2.0 * s) : PsColorDodgeCh(b, 2.0 * s - 1.0);
+}
+
+float PsPinLightCh(float b, float s) {
+  return (s <= 0.5) ? min(b, 2.0 * s) : max(b, 2.0 * s - 1.0);
+}
+
+float PsDivideCh(float b, float s) {
+  if (s <= 1e-5) return (b <= 1e-5) ? 0.0 : 1.0;
+  return saturate(b / s);
+}
+
+float PsLum(float3 c) {
+  return dot(c, float3(0.30, 0.59, 0.11));
+}
+
+float3 PsClipColor(float3 c) {
+  float l = PsLum(c);
+  float n = min(c.r, min(c.g, c.b));
+  float x = max(c.r, max(c.g, c.b));
+  if (n < 0.0) c = l + ((c - l) * l) / max(l - n, 1e-5);
+  if (x > 1.0) c = l + ((c - l) * (1.0 - l)) / max(x - l, 1e-5);
+  return saturate(c);
+}
+
+float3 PsSetLum(float3 c, float l) {
+  return PsClipColor(c + (l - PsLum(c)));
+}
+
+float PsSat(float3 c) {
+  return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+}
+
+float3 PsSetSat(float3 c, float s) {
+  float cMin = min(c.r, min(c.g, c.b));
+  float cMax = max(c.r, max(c.g, c.b));
+  float delta = cMax - cMin;
+  if (delta <= 1e-5) return float3(0.0, 0.0, 0.0);
+  return ((c - cMin) * s) / delta;
+}
+
+float3 ApplyPsBlend(float3 b, float3 s, int mode) {
+  if (mode == 1) return min(b, s);                                           // Darken
+  if (mode == 2) return b * s;                                               // Multiply
+  if (mode == 3) return float3(PsColorBurnCh(b.r, s.r), PsColorBurnCh(b.g, s.g), PsColorBurnCh(b.b, s.b));
+  if (mode == 4) return saturate(b + s - 1.0);                               // Linear Burn
+  if (mode == 5) return (PsLum(s) < PsLum(b)) ? s : b;                       // Darker Color
+  if (mode == 6) return max(b, s);                                           // Lighten
+  if (mode == 7) return b + s - b * s;                                       // Screen
+  if (mode == 8) return float3(PsColorDodgeCh(b.r, s.r), PsColorDodgeCh(b.g, s.g), PsColorDodgeCh(b.b, s.b));
+  if (mode == 9) return saturate(b + s);                                     // Linear Dodge (Add)
+  if (mode == 10) return (PsLum(s) > PsLum(b)) ? s : b;                      // Lighter Color
+  if (mode == 11) return saturate(b + s * (1.0 + 0.5 * b));                  // Glow (Add Glow)
+  if (mode == 12) return float3(PsOverlayCh(b.r, s.r), PsOverlayCh(b.g, s.g), PsOverlayCh(b.b, s.b));
+  if (mode == 13) return float3(PsSoftLightCh(b.r, s.r), PsSoftLightCh(b.g, s.g), PsSoftLightCh(b.b, s.b));
+  if (mode == 14) return float3(PsOverlayCh(s.r, b.r), PsOverlayCh(s.g, b.g), PsOverlayCh(s.b, b.b));
+  if (mode == 15) return float3(PsVividLightCh(b.r, s.r), PsVividLightCh(b.g, s.g), PsVividLightCh(b.b, s.b));
+  if (mode == 16) return saturate(b + 2.0 * s - 1.0);                        // Linear Light
+  if (mode == 17) return float3(PsPinLightCh(b.r, s.r), PsPinLightCh(b.g, s.g), PsPinLightCh(b.b, s.b));
+  if (mode == 18) return step(1.0, b + s);                                   // Hard Mix
+  if (mode == 19) return abs(b - s);                                         // Difference
+  if (mode == 20) return b + s - 2.0 * b * s;                                // Exclusion
+  if (mode == 21) return saturate(b - s);                                    // Subtract
+  if (mode == 22) return float3(PsDivideCh(b.r, s.r), PsDivideCh(b.g, s.g), PsDivideCh(b.b, s.b));
+  if (mode == 23) return PsSetLum(PsSetSat(s, PsSat(b)), PsLum(b));          // Hue
+  if (mode == 24) return PsSetLum(PsSetSat(b, PsSat(s)), PsLum(b));          // Saturation
+  if (mode == 25) return PsSetLum(s, PsLum(b));                              // Color
+  if (mode == 26) return PsSetLum(b, PsLum(s));                              // Luminosity
+  return s;
+}
+
+float4 PSBlendMain(PSIn input) : SV_Target {
+  float4 src = EvalMainSample(input);
+  if (src.a <= 0.002) discard;
+  float4 dst = u_backdrop.Load(int3(int2(input.svPos.xy), 0));
+  float sa = saturate(src.a);
+  float da = saturate(dst.a);
+  float3 Cs = saturate(src.rgb / sa);
+  float3 Cb = da > 1e-4 ? saturate(dst.rgb / da) : float3(0.0, 0.0, 0.0);
+  float3 B = ApplyPsBlend(Cb, Cs, u_blendMode);
+  float outA = saturate(sa + da * (1.0 - sa));
+  float3 outRgb = (1.0 - da) * src.rgb + (1.0 - sa) * dst.rgb + sa * da * B;
+  return float4(saturate(outRgb), outA);
+}
 )HLSL";
 
 std::vector<float> BuildAxisBreaks(
@@ -381,6 +500,11 @@ void LangRigEngine::Shutdown() {
   obsCapRtTex_.Reset();
   obsCapW_ = 0;
   obsCapH_ = 0;
+  for (auto& slot : auxTargets_) {
+    slot.backdropSrv.Reset();
+    slot.backdropTex.Reset();
+    slot.backdropFormat = DXGI_FORMAT_UNKNOWN;
+  }
   hasDeformedFrame_ = false;
   vsCbValid_ = false;
   psCbValid_ = false;
@@ -391,6 +515,7 @@ void LangRigEngine::Shutdown() {
   gpuSyncQuery_.Reset();
   blendNoColor_.Reset();
   blendWire_.Reset();
+  blendReplace_.Reset();
   blendMultiply_.Reset();
   blendPremul_.Reset();
   samplerLinear_.Reset();
@@ -398,6 +523,7 @@ void LangRigEngine::Shutdown() {
   psCb_.Reset();
   vsCb_.Reset();
   inputLayout_.Reset();
+  psBlend_.Reset();
   ps_.Reset();
   vs_.Reset();
   if (context_) {
@@ -417,7 +543,7 @@ void LangRigEngine::OnResize(uint32_t width, uint32_t height) {
 
 bool LangRigEngine::InitD3DResources() {
   if (!device_) return false;
-  ComPtr<ID3DBlob> vsBlob, psBlob, errBlob;
+  ComPtr<ID3DBlob> vsBlob, psBlob, psBlendBlob, errBlob;
   const UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
   HRESULT hr = D3DCompile(
       kHlslShaderSource, std::strlen(kHlslShaderSource), "langrig.hlsl",
@@ -429,10 +555,18 @@ bool LangRigEngine::InitD3DResources() {
       nullptr, nullptr, "PSMain", "ps_5_0", flags, 0, &psBlob, &errBlob);
   if (FAILED(hr) || !psBlob) return false;
 
+  hr = D3DCompile(
+      kHlslShaderSource, std::strlen(kHlslShaderSource), "langrig.hlsl",
+      nullptr, nullptr, "PSBlendMain", "ps_5_0", flags, 0, &psBlendBlob, &errBlob);
+  if (FAILED(hr) || !psBlendBlob) return false;
+
   if (FAILED(device_->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, &vs_))) {
     return false;
   }
   if (FAILED(device_->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, &ps_))) {
+    return false;
+  }
+  if (FAILED(device_->CreatePixelShader(psBlendBlob->GetBufferPointer(), psBlendBlob->GetBufferSize(), nullptr, &psBlend_))) {
     return false;
   }
 
@@ -485,6 +619,8 @@ bool LangRigEngine::InitD3DResources() {
                  D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_COLOR_WRITE_ENABLE_ALL, blendPremul_)) return false;
   if (!makeBlend(true, D3D11_BLEND_DEST_COLOR, D3D11_BLEND_INV_SRC_ALPHA,
                  D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_COLOR_WRITE_ENABLE_ALL, blendMultiply_)) return false;
+  if (!makeBlend(false, D3D11_BLEND_ONE, D3D11_BLEND_ZERO,
+                 D3D11_BLEND_ONE, D3D11_BLEND_ZERO, D3D11_COLOR_WRITE_ENABLE_ALL, blendReplace_)) return false;
   if (!makeBlend(true, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA,
                  D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_COLOR_WRITE_ENABLE_ALL, blendWire_)) return false;
   if (!makeBlend(false, D3D11_BLEND_ONE, D3D11_BLEND_ZERO,
@@ -616,6 +752,11 @@ void LangRigEngine::ReleaseParts() {
   allBangsIndices_.clear();
   drawOrder_.clear();
   activeBangs_.clear();
+  for (auto& slot : auxTargets_) {
+    slot.backdropSrv.Reset();
+    slot.backdropTex.Reset();
+    slot.backdropFormat = DXGI_FORMAT_UNKNOWN;
+  }
   hasDeformedFrame_ = false;
   exactBangsIndex_ = -1;
   faceBaseIndex_ = -1;
@@ -733,6 +874,7 @@ bool LangRigEngine::LoadModelInternal(
     }
     usePsdCache = true;
     // Sync bounds if artist painted outside old layer bounds in Photoshop/CSP/Krita
+    // and inherit original Photoshop layer blend modes whenever not overridden in .l2rig.json
     for (auto& pm : sorted) {
       auto bit = psdCache.resolvedBounds.find(pm.id);
       if (bit != psdCache.resolvedBounds.end() && bit->second.w > 0 && bit->second.h > 0) {
@@ -740,6 +882,12 @@ bool LangRigEngine::LoadModelInternal(
         pm.bounds.y = static_cast<float>(bit->second.y);
         pm.bounds.w = static_cast<float>(bit->second.w);
         pm.bounds.h = static_cast<float>(bit->second.h);
+      }
+      if (!pm.blendModeExplicit) {
+        auto bkit = psdCache.layerBlendKeys.find(pm.id);
+        if (bkit != psdCache.layerBlendKeys.end()) {
+          pm.blendMode = LayerBlendModeFromPsdKey(bkit->second);
+        }
       }
     }
   }
@@ -1638,11 +1786,43 @@ void LangRigEngine::TriggerTailWag(float strength) {
 }
 
 void LangRigEngine::SetPartVisibilityPatch(const std::unordered_map<std::string, std::pair<bool, float>>& patch) {
+  std::unordered_map<std::string, PartPatch> full;
+  full.reserve(patch.size());
+  for (const auto& [id, st] : patch) {
+    PartPatch pp;
+    pp.visible = st.first;
+    pp.opacity = st.second;
+    full.emplace(id, pp);
+  }
+  SetPartPatch(full);
+}
+
+void LangRigEngine::SetPartPatch(const std::unordered_map<std::string, PartPatch>& patch) {
+  bool anyJsonSync = false;
   for (const auto& [id, st] : patch) {
     auto it = partIndexById_.find(id);
-    if (it != partIndexById_.end()) {
-      parts_[it->second].meta.visible = st.first;
-      parts_[it->second].meta.opacity = Clamp01(st.second);
+    if (it == partIndexById_.end()) continue;
+    auto& pm = parts_[it->second].meta;
+    if (st.visible.has_value()) pm.visible = *st.visible;
+    if (st.opacity.has_value()) pm.opacity = Clamp01(*st.opacity);
+    if (st.blendMode.has_value()) {
+      pm.blendMode = *st.blendMode;
+      pm.blendModeExplicit = (*st.blendMode != LayerBlendMode::Normal);
+      anyJsonSync = true;
+    }
+  }
+  if (anyJsonSync && rawRigJson_.is_object() && rawRigJson_.contains("parts") && rawRigJson_["parts"].is_array()) {
+    for (auto& pj : rawRigJson_["parts"]) {
+      if (!pj.is_object()) continue;
+      const std::string id = pj.value("id", "");
+      auto pit = patch.find(id);
+      if (pit == patch.end() || !pit->second.blendMode.has_value()) continue;
+      const auto bm = *pit->second.blendMode;
+      if (bm == LayerBlendMode::Normal) {
+        pj.erase("blendMode");
+      } else {
+        pj["blendMode"] = LayerBlendModeToString(bm);
+      }
     }
   }
 }
@@ -3316,6 +3496,128 @@ void LangRigEngine::DrawClipMask(
   (void)height;
 }
 
+bool LangRigEngine::EnsureBackdropTarget(
+    AuxRenderTargets& aux, uint32_t width, uint32_t height, DXGI_FORMAT fmt) {
+  if (!device_ || width == 0 || height == 0 || fmt == DXGI_FORMAT_UNKNOWN) return false;
+  if (aux.backdropTex && aux.backdropSrv &&
+      aux.w == width && aux.h == height && aux.backdropFormat == fmt) {
+    return true;
+  }
+  aux.backdropSrv.Reset();
+  aux.backdropTex.Reset();
+  aux.backdropFormat = DXGI_FORMAT_UNKNOWN;
+
+  D3D11_TEXTURE2D_DESC td = {};
+  td.Width = width;
+  td.Height = height;
+  td.MipLevels = 1;
+  td.ArraySize = 1;
+  td.Format = fmt;
+  td.SampleDesc.Count = 1;
+  td.Usage = D3D11_USAGE_DEFAULT;
+  td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+  if (FAILED(device_->CreateTexture2D(&td, nullptr, &aux.backdropTex))) return false;
+  if (FAILED(device_->CreateShaderResourceView(aux.backdropTex.Get(), nullptr, &aux.backdropSrv))) {
+    aux.backdropTex.Reset();
+    return false;
+  }
+  aux.backdropFormat = fmt;
+  return true;
+}
+
+void LangRigEngine::DrawPartWithBlend(
+    LoadedPart& part,
+    ID3D11RenderTargetView* sceneRtv,
+    AuxRenderTargets& activeAux,
+    float opacity,
+    float ledGlow,
+    float cheekBlush,
+    float sparkleBoost,
+    float offsetX,
+    float offsetY,
+    bool useClip) {
+  const auto blendMode = part.meta.blendMode;
+  if (blendMode == LayerBlendMode::Normal || !psBlend_ || !blendReplace_ || !sceneRtv) {
+    DrawPartMesh(part, opacity, ledGlow, cheekBlush, sparkleBoost, 0, offsetX, offsetY, useClip, 0);
+    return;
+  }
+
+  ComPtr<ID3D11Resource> sceneRes;
+  sceneRtv->GetResource(&sceneRes);
+  ComPtr<ID3D11Texture2D> sceneTex;
+  if (!sceneRes || FAILED(sceneRes.As(&sceneTex)) || !sceneTex) {
+    DrawPartMesh(part, opacity, ledGlow, cheekBlush, sparkleBoost, 0, offsetX, offsetY, useClip, 0);
+    return;
+  }
+  D3D11_TEXTURE2D_DESC sDesc = {};
+  sceneTex->GetDesc(&sDesc);
+  if (sDesc.SampleDesc.Count != 1 || !EnsureBackdropTarget(activeAux, sDesc.Width, sDesc.Height, sDesc.Format)) {
+    DrawPartMesh(part, opacity, ledGlow, cheekBlush, sparkleBoost, 0, offsetX, offsetY, useClip, 0);
+    return;
+  }
+
+  // Compute tight screen-space pixel bounding box of this part's deformed vertices (+4px safety pad)
+  // so CopySubresourceRegion copies only the small region covered by this layer!
+  const auto& dp = part.deformedPositions;
+  if (dp.size() < 2) return;
+  float minX = dp[0], maxX = dp[0];
+  float minY = dp[1], maxY = dp[1];
+  for (size_t i = 2; i + 1 < dp.size(); i += 2) {
+    if (dp[i] < minX) minX = dp[i];
+    if (dp[i] > maxX) maxX = dp[i];
+    if (dp[i + 1] < minY) minY = dp[i + 1];
+    if (dp[i + 1] > maxY) maxY = dp[i + 1];
+  }
+  const float modelAspect = curCanvasW_ / std::max(1.0f, curCanvasH_);
+  const float viewAspect = curViewportW_ / std::max(1.0f, curViewportH_);
+  const float scaleX = (viewAspect > modelAspect) ? (modelAspect / viewAspect) : 1.0f;
+  const float scaleY = (viewAspect > modelAspect) ? 1.0f : (viewAspect / modelAspect);
+  auto toPxX = [&](float cx) {
+    const float nx = ((cx + offsetX) / curCanvasW_) * 2.0f - 1.0f;
+    return ((nx * scaleX * curZoom_ + curPanX_) * 0.5f + 0.5f) * curViewportW_;
+  };
+  auto toPxY = [&](float cy) {
+    const float ny = 1.0f - ((cy + offsetY) / curCanvasH_) * 2.0f;
+    return (0.5f - (ny * scaleY * curZoom_ + curPanY_) * 0.5f) * curViewportH_;
+  };
+  const float fPx0 = std::min(toPxX(minX), toPxX(maxX)) - 4.0f;
+  const float fPx1 = std::max(toPxX(minX), toPxX(maxX)) + 4.0f;
+  const float fPy0 = std::min(toPxY(minY), toPxY(maxY)) - 4.0f;
+  const float fPy1 = std::max(toPxY(minY), toPxY(maxY)) + 4.0f;
+  const int iPx0 = std::clamp(static_cast<int>(std::floor(fPx0)), 0, static_cast<int>(sDesc.Width));
+  const int iPx1 = std::clamp(static_cast<int>(std::ceil(fPx1)), 0, static_cast<int>(sDesc.Width));
+  const int iPy0 = std::clamp(static_cast<int>(std::floor(fPy0)), 0, static_cast<int>(sDesc.Height));
+  const int iPy1 = std::clamp(static_cast<int>(std::ceil(fPy1)), 0, static_cast<int>(sDesc.Height));
+  if (iPx0 >= iPx1 || iPy0 >= iPy1) return;
+
+  ID3D11ShaderResourceView* nullSrv = nullptr;
+  context_->PSSetShaderResources(2, 1, &nullSrv);
+
+  D3D11_BOX box = {};
+  box.left = static_cast<UINT>(iPx0);
+  box.top = static_cast<UINT>(iPy0);
+  box.front = 0;
+  box.right = static_cast<UINT>(iPx1);
+  box.bottom = static_cast<UINT>(iPy1);
+  box.back = 1;
+  context_->CopySubresourceRegion(
+      activeAux.backdropTex.Get(), 0, box.left, box.top, 0, sceneTex.Get(), 0, &box);
+
+  const float bf[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+  ID3D11ShaderResourceView* bdSrv = activeAux.backdropSrv.Get();
+  context_->PSSetShader(psBlend_.Get(), nullptr, 0);
+  context_->OMSetBlendState(blendReplace_.Get(), bf, 0xFFFFFFFF);
+  context_->PSSetShaderResources(2, 1, &bdSrv);
+
+  DrawPartMesh(
+      part, opacity, ledGlow, cheekBlush, sparkleBoost, 0,
+      offsetX, offsetY, useClip, static_cast<int>(blendMode));
+
+  context_->PSSetShaderResources(2, 1, &nullSrv);
+  context_->PSSetShader(ps_.Get(), nullptr, 0);
+  context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
+}
+
 void LangRigEngine::DrawPartMesh(
     LoadedPart& part,
     float opacity,
@@ -3325,7 +3627,8 @@ void LangRigEngine::DrawPartMesh(
     int mode,
     float offsetX,
     float offsetY,
-    bool useClip) {
+    bool useClip,
+    int blendMode) {
   // VS constant buffer (cached across draws to eliminate redundant Map/Unmap stalls per frame)
   if (!vsCbValid_ ||
       lastVsCanvasW_ != curCanvasW_ || lastVsCanvasH_ != curCanvasH_ ||
@@ -3365,6 +3668,7 @@ void LangRigEngine::DrawPartMesh(
   const bool psDirty =
       !psCbValid_ || isFace || lastPsIsFace_ ||
       lastPsMode_ != mode ||
+      lastPsBlendMode_ != blendMode ||
       lastPsOpacity_ != opacity ||
       lastPsLedGlow_ != ledGlow ||
       lastPsCheekBlush_ != cheekBlush ||
@@ -3382,6 +3686,7 @@ void LangRigEngine::DrawPartMesh(
       cb.sparkleBoost = sparkleBoost;
       cb.useClip = useClip ? 1.0f : 0.0f;
       cb.mode = mode;
+      cb.blendMode = blendMode;
 
       if (isFace) {
         const auto& b = part.meta.bounds;
@@ -3442,6 +3747,7 @@ void LangRigEngine::DrawPartMesh(
       lastPsSparkleBoost_ = sparkleBoost;
       lastPsUseClip_ = useClip;
       lastPsMode_ = mode;
+      lastPsBlendMode_ = blendMode;
       lastPsIsFace_ = isFace;
       psCbValid_ = true;
     }
@@ -3462,7 +3768,12 @@ void LangRigEngine::DrawPartMesh(
 void LangRigEngine::UpdateFrameDeformation(
     const ParamValues& params, float timeSec, bool active9Axis) {
   if (!modelLoaded_ || parts_.empty()) {
-    hasDeformedFrame_ = false;
+    for (auto& slot : auxTargets_) {
+    slot.backdropSrv.Reset();
+    slot.backdropTex.Reset();
+    slot.backdropFormat = DXGI_FORMAT_UNKNOWN;
+  }
+  hasDeformedFrame_ = false;
     return;
   }
 
@@ -3547,6 +3858,7 @@ void LangRigEngine::RenderDeformed(
   if (!device_ || !context_ || !targetRtv || width == 0 || height == 0) return;
 
   AuxRenderTargets transientAux;
+  AuxRenderTargets* activeAuxPtr = nullptr;
   ID3D11DepthStencilView* prevDsv = dsv_;
   ID3D11RenderTargetView* prevClipRtv = clipRtv_;
   ID3D11ShaderResourceView* prevClipSrv = clipSrv_;
@@ -3554,13 +3866,15 @@ void LangRigEngine::RenderDeformed(
 
   if (cacheAuxTargets) {
     if (!EnsureRenderTargets(width, height)) return;
+    activeAuxPtr = &auxTargets_[activeAuxSlot_];
   } else {
     bool foundCached = false;
-    for (const auto& slot : auxTargets_) {
+    for (auto& slot : auxTargets_) {
       if (slot.w == width && slot.h == height && slot.dsv && slot.clipRtv && slot.clipSrv) {
         dsv_ = slot.dsv.Get();
         clipRtv_ = slot.clipRtv.Get();
         clipSrv_ = slot.clipSrv.Get();
+        activeAuxPtr = &slot;
         foundCached = true;
         break;
       }
@@ -3570,6 +3884,7 @@ void LangRigEngine::RenderDeformed(
       dsv_ = transientAux.dsv.Get();
       clipRtv_ = transientAux.clipRtv.Get();
       clipSrv_ = transientAux.clipSrv.Get();
+      activeAuxPtr = &transientAux;
       usedTransientAux = true;
     }
   }
@@ -3585,8 +3900,8 @@ void LangRigEngine::RenderDeformed(
       if (eng->context_) {
         ID3D11RenderTargetView* nullRtv = nullptr;
         eng->context_->OMSetRenderTargets(1, &nullRtv, nullptr);
-        ID3D11ShaderResourceView* nullSrvs[2] = {nullptr, nullptr};
-        eng->context_->PSSetShaderResources(0, 2, nullSrvs);
+        ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
+        eng->context_->PSSetShaderResources(0, 3, nullSrvs);
       }
       eng->dsv_ = prevDsv;
       eng->clipRtv_ = prevClipRtv;
@@ -3720,18 +4035,28 @@ void LangRigEngine::RenderDeformed(
 
           context_->OMSetDepthStencilState(dsStencilTestEq_.Get(), 1);
           context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
-          DrawPartMesh(part, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0);
+          if (part.meta.blendMode != LayerBlendMode::Normal) {
+            DrawPartWithBlend(part, sceneRtv, *activeAuxPtr, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0.0f, 0.0f, false);
+          } else {
+            DrawPartMesh(part, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0);
+          }
           context_->OMSetDepthStencilState(dsDisabled_.Get(), 0);
         } else {
           DrawClipMask(maskPart, sceneRtv, width, height);
-          const bool multiply = (part.role == PartRole::NECK_SHADOW && fCollarPinned_);
-          if (multiply) context_->OMSetBlendState(blendMultiply_.Get(), bf, 0xFFFFFFFF);
-          DrawPartMesh(part, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0, 0.0f, 0.0f, true);
-          if (multiply) context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
+          if (part.meta.blendMode != LayerBlendMode::Normal) {
+            DrawPartWithBlend(part, sceneRtv, *activeAuxPtr, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0.0f, 0.0f, true);
+          } else {
+            const bool multiply = (part.role == PartRole::NECK_SHADOW && fCollarPinned_);
+            if (multiply) context_->OMSetBlendState(blendMultiply_.Get(), bf, 0xFFFFFFFF);
+            DrawPartMesh(part, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0, 0.0f, 0.0f, true);
+            if (multiply) context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
+          }
           ID3D11ShaderResourceView* nullSrv = nullptr;
           context_->PSSetShaderResources(1, 1, &nullSrv);
         }
       }
+    } else if (part.meta.blendMode != LayerBlendMode::Normal) {
+      DrawPartWithBlend(part, sceneRtv, *activeAuxPtr, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0.0f, 0.0f, false);
     } else {
       DrawPartMesh(part, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0);
     }
@@ -3817,8 +4142,8 @@ void LangRigEngine::RenderDeformed(
   }
 
   // Unbind SRVs cleanly
-  ID3D11ShaderResourceView* nullSrvs[2] = {nullptr, nullptr};
-  context_->PSSetShaderResources(0, 2, nullSrvs);
+  ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
+  context_->PSSetShaderResources(0, 3, nullSrvs);
   lastBoundSrv0_ = nullptr;
 
   if (fxPass.active) {

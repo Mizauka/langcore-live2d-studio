@@ -13,6 +13,75 @@
 
 import zlib from 'node:zlib';
 
+// Standard Photoshop 4-byte ASCII blend mode key <-> LangRig blendMode name mapping
+const PSD_KEY_TO_BLEND_MODE = Object.freeze({
+  norm: 'normal',
+  pass: 'normal',
+  dark: 'darken',
+  'mul ': 'multiply',
+  idiv: 'color_burn',
+  lbrn: 'linear_burn',
+  dkCl: 'darker_color',
+  lite: 'lighten',
+  scrn: 'screen',
+  'div ': 'color_dodge',
+  lddg: 'linear_dodge',
+  lgCl: 'lighter_color',
+  over: 'overlay',
+  sLit: 'soft_light',
+  hLit: 'hard_light',
+  vLit: 'vivid_light',
+  lLit: 'linear_light',
+  pLit: 'pin_light',
+  hMix: 'hard_mix',
+  diff: 'difference',
+  smud: 'exclusion',
+  fsub: 'subtract',
+  fdiv: 'divide',
+  'hue ': 'hue',
+  'sat ': 'saturation',
+  colr: 'color',
+  'lum ': 'luminosity',
+});
+
+const BLEND_MODE_TO_PSD_KEY = Object.freeze({
+  normal: 'norm',
+  darken: 'dark',
+  multiply: 'mul ',
+  color_burn: 'idiv',
+  linear_burn: 'lbrn',
+  darker_color: 'dkCl',
+  lighten: 'lite',
+  screen: 'scrn',
+  color_dodge: 'div ',
+  linear_dodge: 'lddg',
+  glow: 'lddg',
+  lighter_color: 'lgCl',
+  overlay: 'over',
+  soft_light: 'sLit',
+  hard_light: 'hLit',
+  vivid_light: 'vLit',
+  linear_light: 'lLit',
+  pin_light: 'pLit',
+  hard_mix: 'hMix',
+  difference: 'diff',
+  exclusion: 'smud',
+  subtract: 'fsub',
+  divide: 'fdiv',
+  hue: 'hue ',
+  saturation: 'sat ',
+  color: 'colr',
+  luminosity: 'lum ',
+});
+
+export function psdKeyToBlendMode(key4) {
+  return PSD_KEY_TO_BLEND_MODE[key4] || 'normal';
+}
+
+export function blendModeToPsdKey(mode) {
+  return BLEND_MODE_TO_PSD_KEY[mode] || 'norm';
+}
+
 // ---------------------------------------------------------------------------
 // PackBits RLE Codec (Adobe PSD Compression = 1)
 // ---------------------------------------------------------------------------
@@ -281,7 +350,7 @@ export function writePsdFromLayers({ width, height, layers }) {
       chOff += 6;
     }
     recHead.write('8BIM', 42, 'latin1');
-    recHead.write('norm', 46, 'latin1');
+    recHead.write(blendModeToPsdKey(layer.blendMode), 46, 'latin1');
     const opacityByte = Math.min(
       255,
       Math.max(0, Math.round((typeof layer.opacity === 'number' ? layer.opacity : 1) * 255))
@@ -490,6 +559,8 @@ export function readPsdLayers(buffer) {
     }
 
     // Blend signature (4) + key (4) + opacity (1) + clipping (1) + flags (1) + filler (1)
+    const blendKey = buf.toString('latin1', off + 4, off + 8);
+    const blendMode = psdKeyToBlendMode(blendKey);
     const opacity = buf[off + 8] / 255;
     const flags = buf[off + 10];
     const visible = (flags & 0x02) === 0;
@@ -563,6 +634,8 @@ export function readPsdLayers(buffer) {
       height: Math.max(0, bottom - top),
       opacity,
       visible,
+      blendMode,
+      blendKey,
       isGroupDivider,
       channels,
     });
@@ -612,6 +685,8 @@ export function readPsdLayers(buffer) {
       height: rec.height,
       opacity: rec.opacity,
       visible: rec.visible,
+      blendMode: rec.blendMode,
+      blendKey: rec.blendKey,
       isGroupDivider: rec.isGroupDivider,
       rgba,
     });

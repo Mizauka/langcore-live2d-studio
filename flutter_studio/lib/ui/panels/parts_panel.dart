@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:valance_ui/valance_ui.dart';
 
+import '../../models/studio_models.dart';
 import '../../state/studio_controller.dart';
 
 class PartsPanel extends StatefulWidget {
@@ -15,6 +16,7 @@ class PartsPanel extends StatefulWidget {
 class _PartsPanelState extends State<PartsPanel> {
   String _query = '';
   String _group = 'all';
+  bool _blendedOnly = false;
 
   @override
   Widget build(BuildContext context) {
@@ -23,17 +25,32 @@ class _PartsPanelState extends State<PartsPanel> {
     final scale = context.vlScale;
 
     final groups = <String>{'all'};
+    int blendedCount = 0;
     for (final p in ctrl.parts) {
       groups.add(p.group);
+      if (p.blendMode != 'normal') blendedCount++;
     }
+
+    final blendOptions = [
+      for (final b in kLayerBlendModes)
+        VlSelectOption<String>(
+          value: b.id,
+          label: ctrl.isZh ? '${b.labelZh} (${b.labelEn})' : b.labelEn,
+          badge: ctrl.isZh ? b.groupZh : b.groupEn,
+        ),
+    ];
 
     final q = _query.trim().toLowerCase();
     final filtered = ctrl.parts.where((p) {
+      if (_blendedOnly && p.blendMode == 'normal') return false;
       if (_group != 'all' && p.group != _group) return false;
       if (q.isEmpty) return true;
+      final bmSpec = findBlendModeSpec(p.blendMode);
       return p.id.toLowerCase().contains(q) ||
           p.name.toLowerCase().contains(q) ||
-          p.nameZh.toLowerCase().contains(q);
+          p.nameZh.toLowerCase().contains(q) ||
+          p.blendMode.toLowerCase().contains(q) ||
+          bmSpec.labelZh.toLowerCase().contains(q);
     }).toList(growable: false);
 
     return Column(
@@ -60,7 +77,7 @@ class _PartsPanelState extends State<PartsPanel> {
                 shape: VlInputShape.pill,
                 prefixIcon: 'search',
                 clearable: true,
-                placeholder: ctrl.tr('搜索部件 ID 或名称…', 'Search part ID or name…'),
+                placeholder: ctrl.tr('搜索部件 ID、名称或混色模式…', 'Search part ID, name or blend…'),
                 onChanged: (v) => setState(() => _query = v),
                 onClear: () => setState(() => _query = ''),
               ),
@@ -77,6 +94,18 @@ class _PartsPanelState extends State<PartsPanel> {
                       onTap: () => setState(() => _group = g),
                       child: Text(g == 'all' ? ctrl.tr('全部', 'All') : g),
                     ),
+                  VlTag(
+                    clickable: true,
+                    active: _blendedOnly,
+                    tone: VlTone.secondary,
+                    size: VlTagSize.sm,
+                    onTap: () => setState(() => _blendedOnly = !_blendedOnly),
+                    child: Text(
+                      blendedCount > 0
+                          ? ctrl.tr('混色 ($blendedCount)', 'Blended ($blendedCount)')
+                          : ctrl.tr('仅混色', 'Blended'),
+                    ),
+                  ),
                 ],
               ),
             ],
@@ -97,8 +126,13 @@ class _PartsPanelState extends State<PartsPanel> {
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, index) {
                     final part = filtered[index];
+                    final isBlended = part.blendMode != 'normal';
+                    final bmSpec = findBlendModeSpec(part.blendMode);
                     return VlCard(
                       padding: VlCardPadding.sm,
+                      accentSide: isBlended && part.visible
+                          ? VlCardAccentSide.left
+                          : VlCardAccentSide.none,
                       surface: part.visible
                           ? VlCardSurface.surface
                           : VlCardSurface.activity,
@@ -111,17 +145,33 @@ class _PartsPanelState extends State<PartsPanel> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      ctrl.isZh ? part.nameZh : part.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: part.visible
-                                            ? t.textPrimary
-                                            : t.textMuted,
-                                        fontSize: scale.fontSm,
-                                        fontWeight: FontWeight.w700,
-                                      ),
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            ctrl.isZh ? part.nameZh : part.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: part.visible
+                                                  ? t.textPrimary
+                                                  : t.textMuted,
+                                              fontSize: scale.fontSm,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                        if (isBlended) ...[
+                                          const SizedBox(width: 6),
+                                          VlBadge(
+                                            size: VlBadgeSize.xs,
+                                            tone: VlTone.secondary,
+                                            child: Text(
+                                              ctrl.isZh ? bmSpec.labelZh : bmSpec.labelEn,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
                                     ),
                                     Text(
                                       '${part.id} · z=${part.zIndex.toStringAsFixed(0)}',
@@ -153,6 +203,39 @@ class _PartsPanelState extends State<PartsPanel> {
                               step: 0.05,
                               onChanged: (v) =>
                                   unawaited(ctrl.setPartOpacity(part.id, v)),
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Expanded(
+                                  child: VlSelect<String>(
+                                    label: ctrl.tr('混合模式 (PS)', 'Blend Mode'),
+                                    value: part.blendMode,
+                                    options: blendOptions,
+                                    searchable: true,
+                                    searchPlaceholder: ctrl.tr(
+                                      '搜索正片叠底、发光、柔光…',
+                                      'Search Multiply, Glow, Overlay…',
+                                    ),
+                                    onChanged: (bm) => unawaited(
+                                      ctrl.setPartBlendMode(part.id, bm),
+                                    ),
+                                  ),
+                                ),
+                                if (isBlended) ...[
+                                  const SizedBox(width: 6),
+                                  VlIconButton(
+                                    icon: 'reset',
+                                    size: VlIconButtonSize.sm,
+                                    tone: VlIconButtonTone.neutral,
+                                    tooltip: ctrl.tr('恢复正常混合', 'Reset to Normal'),
+                                    onPressed: () => unawaited(
+                                      ctrl.setPartBlendMode(part.id, 'normal'),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                           ],
                         ],

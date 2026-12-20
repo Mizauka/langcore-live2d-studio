@@ -45,6 +45,7 @@ test('LangRig v1 validator rejects broken clipBy, out-of-range kinematics, missi
   broken.sourcePsd = 'does_not_exist.psd';
   broken.kinematics.neck.rollFollow = 1.5;
   broken.parts[0].clipBy = 'non_existent_part';
+  broken.parts[1].blendMode = 'not_a_real_blend_mode';
   const brokenH9 = cloneJson(externalHead9Axis);
   brokenH9.parts.face_base.right.dx = [0, 1, 2];
 
@@ -57,6 +58,7 @@ test('LangRig v1 validator rejects broken clipBy, out-of-range kinematics, missi
   assert.ok(res.errors.some((e) => e.includes('sourcePsd')));
   assert.ok(res.errors.some((e) => e.includes('rollFollow')));
   assert.ok(res.errors.some((e) => e.includes('clipBy')));
+  assert.ok(res.errors.some((e) => e.includes('blendMode')));
   assert.ok(res.errors.some((e) => e.includes('16-element')));
 });
 
@@ -92,6 +94,7 @@ test('PSD codec preserves exact RGBA pixels, long/Unicode layer names, opacity, 
         height: 2,
         opacity: 1.0,
         visible: true,
+        blendMode: 'multiply',
         rgba: rgba1,
       },
       {
@@ -102,6 +105,7 @@ test('PSD codec preserves exact RGBA pixels, long/Unicode layer names, opacity, 
         height: 1,
         opacity: 0.5,
         visible: false,
+        blendMode: 'linear_dodge',
         rgba: rgba2,
       },
     ],
@@ -112,8 +116,10 @@ test('PSD codec preserves exact RGBA pixels, long/Unicode layer names, opacity, 
   assert.equal(parsed.layers.length, 2);
   assert.equal(parsed.layers[0].name, 'very_long_part_layer_name_exceeding_31_chars_face_base');
   assert.equal(parsed.layers[0].visible, true);
+  assert.equal(parsed.layers[0].blendMode, 'multiply');
   assert.deepEqual(Array.from(parsed.layers[0].rgba), Array.from(rgba1));
   assert.equal(parsed.layers[1].name, '中文图层_hair_bangs');
   assert.equal(parsed.layers[1].visible, false);
+  assert.equal(parsed.layers[1].blendMode, 'linear_dodge');
   assert.deepEqual(Array.from(parsed.layers[1].rgba), Array.from(rgba2));
 });

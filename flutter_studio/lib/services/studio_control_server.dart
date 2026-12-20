@@ -386,6 +386,7 @@ class StudioControlServer {
             parts[k.toString()] = {
               if (v.containsKey('visible')) 'visible': v['visible'] == true,
               if (v['opacity'] is num) 'opacity': (v['opacity'] as num).toDouble(),
+              if (v['blendMode'] is String) 'blendMode': v['blendMode'] as String,
             };
           } else if (v is bool) {
             parts[k.toString()] = {'visible': v};

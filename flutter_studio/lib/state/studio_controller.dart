@@ -528,32 +528,41 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
   // --- Parts ---
   Future<void> setPartVisibility(String id, bool visible) async {
-    double opacity = 1.0;
     for (final p in parts) {
       if (p.id == id) {
         p.visible = visible;
-        opacity = p.opacity;
         break;
       }
     }
     notifyListeners();
     await bridge.setParts({
-      id: {'visible': visible, 'opacity': opacity},
+      id: {'visible': visible},
     });
   }
 
   Future<void> setPartOpacity(String id, double opacity) async {
-    bool visible = true;
     for (final p in parts) {
       if (p.id == id) {
         p.opacity = opacity;
-        visible = p.visible;
         break;
       }
     }
     notifyListeners();
     await bridge.setParts({
-      id: {'visible': visible, 'opacity': opacity},
+      id: {'opacity': opacity},
+    });
+  }
+
+  Future<void> setPartBlendMode(String id, String blendMode) async {
+    for (final p in parts) {
+      if (p.id == id) {
+        p.blendMode = blendMode;
+        break;
+      }
+    }
+    notifyListeners();
+    await bridge.setParts({
+      id: {'blendMode': blendMode},
     });
   }
 
@@ -698,6 +707,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
         'langRigV1': true,
         'postFx': true,
         'customHlslShaders': true,
+        'layerBlendModes': true,
         'spout2': true,
         'obsCleanWindow': true,
         'obsBrowserSource': true,
@@ -826,6 +836,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       if (upd != null) {
         if (upd['visible'] is bool) p.visible = upd['visible'] as bool;
         if (upd['opacity'] is num) p.opacity = (upd['opacity'] as num).toDouble();
+        if (upd['blendMode'] is String) p.blendMode = upd['blendMode'] as String;
       }
     }
     notifyListeners();

@@ -82,8 +82,13 @@ class _MockDelegate implements StudioControlDelegate {
     actions.add('tail:$strength');
   }
 
+  final Map<String, Map<String, dynamic>> partsState = {};
+
   @override
   Future<void> applyPartsPatch(Map<String, Map<String, dynamic>> parts) async {
+    parts.forEach((k, v) {
+      partsState[k] = {...?partsState[k], ...v};
+    });
     actions.add('parts:${parts.keys.join(',')}');
   }
 
@@ -303,6 +308,18 @@ void main() {
     expect(pfxPatch['ok'], isTrue);
     expect(pfxPatch['postFx']['active'], isTrue);
     expect(pfxPatch['postFx']['customShaderLoaded'], isTrue);
+
+    // Layer blendMode patch via /api/rig/parts
+    final (s14, partBlendRes) = await _httpJson('POST', '$base/api/rig/parts', {
+      'parts': {
+        'neck_shadow': {'visible': true, 'opacity': 0.85, 'blendMode': 'linear_burn'},
+        'eye_L_highlight_main': {'blendMode': 'glow'},
+      },
+    });
+    expect(s14, 200);
+    expect(partBlendRes['ok'], isTrue);
+    expect(delegate.partsState['neck_shadow']?['blendMode'], 'linear_burn');
+    expect(delegate.partsState['eye_L_highlight_main']?['blendMode'], 'glow');
 
     final client = HttpClient();
     try {

@@ -63,6 +63,7 @@ class LangRigEngine {
   void TriggerEarTwitch(const std::string& side, float strength = 1.0f);
   void TriggerTailWag(float strength = 1.0f);
   void SetPartVisibilityPatch(const std::unordered_map<std::string, std::pair<bool, float>>& patch);
+  void SetPartPatch(const std::unordered_map<std::string, PartPatch>& patch);
   void SetPhysicsConfig(const PhysicsConfig& cfg);
   void ResetPhysics();
   void SetViewConfig(const ViewConfig& viewCfg);
@@ -258,6 +259,10 @@ class LangRigEngine {
     Microsoft::WRL::ComPtr<ID3D11Texture2D> clipTex;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> clipRtv;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> clipSrv;
+    // Lazy backdrop snapshot texture allocated ONLY when a part uses a non-normal PS blend mode
+    DXGI_FORMAT backdropFormat = DXGI_FORMAT_UNKNOWN;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> backdropTex;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> backdropSrv;
   };
 
   bool LoadModelInternal(
@@ -326,6 +331,18 @@ class LangRigEngine {
       float timeSec,
       bool cacheAuxTargets = true);
   void DrawClipMask(LoadedPart& maskPart, ID3D11RenderTargetView* mainRtv, uint32_t width, uint32_t height);
+  bool EnsureBackdropTarget(AuxRenderTargets& aux, uint32_t width, uint32_t height, DXGI_FORMAT fmt);
+  void DrawPartWithBlend(
+      LoadedPart& part,
+      ID3D11RenderTargetView* sceneRtv,
+      AuxRenderTargets& activeAux,
+      float opacity,
+      float ledGlow,
+      float cheekBlush,
+      float sparkleBoost,
+      float offsetX,
+      float offsetY,
+      bool useClip);
   void DrawPartMesh(
       LoadedPart& part,
       float opacity,
@@ -335,7 +352,8 @@ class LangRigEngine {
       int mode,
       float offsetX = 0.0f,
       float offsetY = 0.0f,
-      bool useClip = false);
+      bool useClip = false,
+      int blendMode = 0);
 
   ID3D11Device* device_ = nullptr;
   ID3D11DeviceContext* context_ = nullptr;
@@ -363,6 +381,7 @@ class LangRigEngine {
   // D3D11 pipeline objects
   Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
   Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
+  Microsoft::WRL::ComPtr<ID3D11PixelShader> psBlend_;
   Microsoft::WRL::ComPtr<ID3D11InputLayout> inputLayout_;
   Microsoft::WRL::ComPtr<ID3D11Buffer> vsCb_;
   Microsoft::WRL::ComPtr<ID3D11Buffer> psCb_;
@@ -370,6 +389,7 @@ class LangRigEngine {
   Microsoft::WRL::ComPtr<ID3D11SamplerState> samplerLinear_;
   Microsoft::WRL::ComPtr<ID3D11BlendState> blendPremul_;
   Microsoft::WRL::ComPtr<ID3D11BlendState> blendMultiply_;
+  Microsoft::WRL::ComPtr<ID3D11BlendState> blendReplace_;
   Microsoft::WRL::ComPtr<ID3D11BlendState> blendWire_;
   Microsoft::WRL::ComPtr<ID3D11BlendState> blendNoColor_;
   Microsoft::WRL::ComPtr<ID3D11DepthStencilState> dsDisabled_;
@@ -422,6 +442,7 @@ class LangRigEngine {
   float lastPsSparkleBoost_ = -1.0f;
   bool lastPsUseClip_ = false;
   int lastPsMode_ = -1;
+  int lastPsBlendMode_ = -1;
   bool lastPsIsFace_ = false;
   ID3D11ShaderResourceView* lastBoundSrv0_ = nullptr;
 

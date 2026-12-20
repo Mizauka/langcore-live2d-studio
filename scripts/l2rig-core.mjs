@@ -2,6 +2,37 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readPsdLayers } from './psd-codec.mjs';
 
+export const VALID_BLEND_MODES = Object.freeze([
+  'auto',
+  'normal',
+  'darken',
+  'multiply',
+  'color_burn',
+  'linear_burn',
+  'darker_color',
+  'lighten',
+  'screen',
+  'color_dodge',
+  'linear_dodge',
+  'lighter_color',
+  'glow',
+  'overlay',
+  'soft_light',
+  'hard_light',
+  'vivid_light',
+  'linear_light',
+  'pin_light',
+  'hard_mix',
+  'difference',
+  'exclusion',
+  'subtract',
+  'divide',
+  'hue',
+  'saturation',
+  'color',
+  'luminosity',
+]);
+
 export const DEFAULT_KINEMATICS = Object.freeze({
   neck: {
     rollFollow: 0.08,
@@ -286,6 +317,9 @@ export function validateLangRig(langRig, options = {}) {
       }
       if (typeof p.opacity !== 'number' || p.opacity < 0 || p.opacity > 1) {
         errors.push(`${prefix}: opacity must be in [0, 1]`);
+      }
+      if (p.blendMode !== undefined && !VALID_BLEND_MODES.includes(p.blendMode)) {
+        errors.push(`${prefix}: invalid blendMode "${p.blendMode}"`);
       }
       if (checkFiles) {
         if (hasSourcePsd) {

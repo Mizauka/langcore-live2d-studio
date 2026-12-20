@@ -29,7 +29,7 @@ namespace fs = std::filesystem;
 using json = nlohmann::json;
 using Microsoft::WRL::ComPtr;
 
-constexpr int kPsdCacheFormatVersion = 3;
+constexpr int kPsdCacheFormatVersion = 4;
 constexpr uint64_t kMaxParallelUnpackInFlightBytes = 768ull * 1024ull * 1024ull;
 
 // ---------------------------------------------------------------------------
@@ -549,6 +549,7 @@ struct ParsedPsdChannel {
 
 struct ParsedPsdLayer {
   std::string name;
+  std::string blendKey = "norm";
   int32_t top = 0;
   int32_t left = 0;
   int32_t bottom = 0;
@@ -651,6 +652,9 @@ bool ParsePsdLayerIndex(
     }
 
     // Blend sig(4) + key(4) + opacity(1) + clip(1) + flags(1) + filler(1) = 12 bytes
+    if (std::memcmp(buf + off, "8BIM", 4) == 0) {
+      layer.blendKey.assign(reinterpret_cast<const char*>(buf + off + 4), 4);
+    }
     off += 12;
     const uint32_t extraLen = ReadU32BE(buf + off);
     off += 4;
@@ -853,9 +857,11 @@ bool EnsurePsdPartsCached(
         meta.value("psdSize", static_cast<uint64_t>(0)) == psdSize &&
         meta.value("psdMtimeTicks", static_cast<int64_t>(-1)) == mtimeTicks &&
         meta.contains("layerBounds") && meta["layerBounds"].is_object() &&
-        meta.contains("textureRects") && meta["textureRects"].is_object()) {
+        meta.contains("textureRects") && meta["textureRects"].is_object() &&
+        meta.contains("layerBlendKeys") && meta["layerBlendKeys"].is_object()) {
       const auto& lb = meta["layerBounds"];
       const auto& tr = meta["textureRects"];
+      const auto& bk = meta["layerBlendKeys"];
       bool allPresent = true;
       uint32_t croppedCount = 0;
       for (const auto& req : requests) {
@@ -886,6 +892,7 @@ bool EnsurePsdPartsCached(
         outResult.partPngPaths[req.partId] = pngPath;
         outResult.resolvedBounds[req.partId] = resolved;
         outResult.textureRects[req.partId] = texRect;
+        outResult.layerBlendKeys[req.partId] = bk.value(req.partId, std::string("norm"));
         if (!RectsEqual(texRect, resolved)) croppedCount++;
       }
       if (allPresent) {
@@ -897,6 +904,7 @@ bool EnsurePsdPartsCached(
       outResult.partPngPaths.clear();
       outResult.resolvedBounds.clear();
       outResult.textureRects.clear();
+      outResult.layerBlendKeys.clear();
     }
   }
 
@@ -1158,6 +1166,7 @@ bool EnsurePsdPartsCached(
 
   json layerBoundsJson = json::object();
   json textureRectsJson = json::object();
+  json layerBlendKeysJson = json::object();
   uint32_t extracted = 0;
   uint32_t croppedCount = 0;
 
@@ -1169,11 +1178,14 @@ bool EnsurePsdPartsCached(
     const auto& id = requests[i].partId;
     const auto& rb = outputs[i].resolvedBounds;
     const auto& tr = outputs[i].textureRect;
+    const std::string& bkey = layers[reqLayerIdx[i]].blendKey;
     outResult.partPngPaths[id] = outputs[i].pngPath;
     outResult.resolvedBounds[id] = rb;
     outResult.textureRects[id] = tr;
+    outResult.layerBlendKeys[id] = bkey;
     layerBoundsJson[id] = {{"x", rb.x}, {"y", rb.y}, {"w", rb.w}, {"h", rb.h}};
     textureRectsJson[id] = {{"x", tr.x}, {"y", tr.y}, {"w", tr.w}, {"h", tr.h}};
+    layerBlendKeysJson[id] = bkey;
     extracted++;
     if (outputs[i].cropped) croppedCount++;
   }
@@ -1190,6 +1202,7 @@ bool EnsurePsdPartsCached(
       {"croppedCount", croppedCount},
       {"layerBounds", layerBoundsJson},
       {"textureRects", textureRectsJson},
+      {"layerBlendKeys", layerBlendKeysJson},
   };
   {
     std::ofstream ofs(metaPath, std::ios::binary | std::ios::trunc);

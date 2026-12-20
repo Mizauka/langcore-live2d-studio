@@ -280,6 +280,64 @@ class VtsStatus {
   };
 }
 
+class BlendModeSpec {
+  const BlendModeSpec({
+    required this.id,
+    required this.labelZh,
+    required this.labelEn,
+    required this.groupZh,
+    required this.groupEn,
+  });
+
+  final String id;
+  final String labelZh;
+  final String labelEn;
+  final String groupZh;
+  final String groupEn;
+}
+
+const List<BlendModeSpec> kLayerBlendModes = [
+  BlendModeSpec(id: 'normal', labelZh: '正常', labelEn: 'Normal', groupZh: '正常', groupEn: 'Normal'),
+  // Darken
+  BlendModeSpec(id: 'darken', labelZh: '变暗', labelEn: 'Darken', groupZh: '变暗', groupEn: 'Darken'),
+  BlendModeSpec(id: 'multiply', labelZh: '正片叠底', labelEn: 'Multiply', groupZh: '变暗', groupEn: 'Darken'),
+  BlendModeSpec(id: 'color_burn', labelZh: '颜色加深', labelEn: 'Color Burn', groupZh: '变暗', groupEn: 'Darken'),
+  BlendModeSpec(id: 'linear_burn', labelZh: '线性加深', labelEn: 'Linear Burn', groupZh: '变暗', groupEn: 'Darken'),
+  BlendModeSpec(id: 'darker_color', labelZh: '深色', labelEn: 'Darker Color', groupZh: '变暗', groupEn: 'Darken'),
+  // Lighten & Glow
+  BlendModeSpec(id: 'lighten', labelZh: '变亮', labelEn: 'Lighten', groupZh: '变亮', groupEn: 'Lighten'),
+  BlendModeSpec(id: 'screen', labelZh: '滤色', labelEn: 'Screen', groupZh: '变亮', groupEn: 'Lighten'),
+  BlendModeSpec(id: 'color_dodge', labelZh: '颜色减淡', labelEn: 'Color Dodge', groupZh: '变亮', groupEn: 'Lighten'),
+  BlendModeSpec(id: 'linear_dodge', labelZh: '线性减淡 (添加)', labelEn: 'Linear Dodge (Add)', groupZh: '发光', groupEn: 'Glow'),
+  BlendModeSpec(id: 'lighter_color', labelZh: '浅色', labelEn: 'Lighter Color', groupZh: '变亮', groupEn: 'Lighten'),
+  BlendModeSpec(id: 'glow', labelZh: '发光 (加算发光)', labelEn: 'Glow (Add Glow)', groupZh: '发光', groupEn: 'Glow'),
+  // Contrast
+  BlendModeSpec(id: 'overlay', labelZh: '叠加', labelEn: 'Overlay', groupZh: '对比', groupEn: 'Contrast'),
+  BlendModeSpec(id: 'soft_light', labelZh: '柔光', labelEn: 'Soft Light', groupZh: '对比', groupEn: 'Contrast'),
+  BlendModeSpec(id: 'hard_light', labelZh: '强光', labelEn: 'Hard Light', groupZh: '对比', groupEn: 'Contrast'),
+  BlendModeSpec(id: 'vivid_light', labelZh: '亮光', labelEn: 'Vivid Light', groupZh: '对比', groupEn: 'Contrast'),
+  BlendModeSpec(id: 'linear_light', labelZh: '线性光', labelEn: 'Linear Light', groupZh: '对比', groupEn: 'Contrast'),
+  BlendModeSpec(id: 'pin_light', labelZh: '点光', labelEn: 'Pin Light', groupZh: '对比', groupEn: 'Contrast'),
+  BlendModeSpec(id: 'hard_mix', labelZh: '实色混合', labelEn: 'Hard Mix', groupZh: '对比', groupEn: 'Contrast'),
+  // Inversion / Cancellation
+  BlendModeSpec(id: 'difference', labelZh: '差值', labelEn: 'Difference', groupZh: '差值', groupEn: 'Invert'),
+  BlendModeSpec(id: 'exclusion', labelZh: '排除', labelEn: 'Exclusion', groupZh: '差值', groupEn: 'Invert'),
+  BlendModeSpec(id: 'subtract', labelZh: '减去', labelEn: 'Subtract', groupZh: '差值', groupEn: 'Invert'),
+  BlendModeSpec(id: 'divide', labelZh: '划分', labelEn: 'Divide', groupZh: '差值', groupEn: 'Invert'),
+  // Component (HSL/HSY)
+  BlendModeSpec(id: 'hue', labelZh: '色相', labelEn: 'Hue', groupZh: '色彩', groupEn: 'Color'),
+  BlendModeSpec(id: 'saturation', labelZh: '饱和度', labelEn: 'Saturation', groupZh: '色彩', groupEn: 'Color'),
+  BlendModeSpec(id: 'color', labelZh: '颜色', labelEn: 'Color', groupZh: '色彩', groupEn: 'Color'),
+  BlendModeSpec(id: 'luminosity', labelZh: '明度', labelEn: 'Luminosity', groupZh: '色彩', groupEn: 'Color'),
+];
+
+BlendModeSpec findBlendModeSpec(String id) {
+  for (final s in kLayerBlendModes) {
+    if (s.id == id) return s;
+  }
+  return kLayerBlendModes.first;
+}
+
 class PartItem {
   PartItem({
     required this.id,
@@ -289,6 +347,7 @@ class PartItem {
     required this.zIndex,
     required this.visible,
     required this.opacity,
+    this.blendMode = 'normal',
     this.clipBy,
   });
 
@@ -299,6 +358,7 @@ class PartItem {
   final double zIndex;
   bool visible;
   double opacity;
+  String blendMode;
   final String? clipBy;
 
   factory PartItem.fromJson(Map<String, dynamic> j) => PartItem(
@@ -309,6 +369,9 @@ class PartItem {
     zIndex: (j['zIndex'] as num?)?.toDouble() ?? 0,
     visible: j['visible'] != false,
     opacity: (j['opacity'] as num?)?.toDouble() ?? 1.0,
+    blendMode: (j['blendMode'] is String && (j['blendMode'] as String).isNotEmpty)
+        ? j['blendMode'] as String
+        : 'normal',
     clipBy: j['clipBy']?.toString(),
   );
 
@@ -320,6 +383,7 @@ class PartItem {
     'zIndex': zIndex,
     'visible': visible,
     'opacity': opacity,
+    'blendMode': blendMode,
     if (clipBy != null) 'clipBy': clipBy,
   };
 }

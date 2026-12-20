@@ -444,6 +444,15 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
     pm.meshRows = std::max(1, pj.value("meshRows", 4));
     pm.visible = pj.value("visible", true);
     pm.opacity = NormalizeManifestPartOpacity(pm.id, pj.value("opacity", 1.0f));
+    if (pj.contains("blendMode") && pj["blendMode"].is_string()) {
+      const std::string bmStr = pj["blendMode"].get<std::string>();
+      if (!bmStr.empty() && bmStr != "auto") {
+        if (auto parsedBm = LayerBlendModeFromString(bmStr)) {
+          pm.blendMode = *parsedBm;
+          pm.blendModeExplicit = true;
+        }
+      }
+    }
     pm.clipBy = pj.value("clipBy", "");
     if (pj.contains("grip") && pj["grip"].is_object()) {
       PartGrip g;
@@ -540,6 +549,13 @@ void LangRigEngine::ApplyHotReloadableFields(const RigManifest& next) {
       const PartMeta& nm = *it->second;
       lp.meta.visible = nm.visible;
       lp.meta.opacity = nm.opacity;
+      if (nm.blendModeExplicit) {
+        lp.meta.blendMode = nm.blendMode;
+        lp.meta.blendModeExplicit = true;
+      } else if (lp.meta.blendModeExplicit) {
+        lp.meta.blendMode = LayerBlendMode::Normal;
+        lp.meta.blendModeExplicit = false;
+      }
       lp.meta.physicsScale = nm.physicsScale;
       lp.meta.angleOpacity = nm.angleOpacity;
       lp.meta.zShiftByAngleX = nm.zShiftByAngleX;
@@ -651,7 +667,21 @@ bool LangRigEngine::RebuildPartsCache(std::string* outError) {
 }
 
 json LangRigEngine::GetRigJson() const {
-  return rawRigJson_;
+  json out = rawRigJson_;
+  if (out.is_object() && out.contains("parts") && out["parts"].is_array()) {
+    for (auto& pj : out["parts"]) {
+      if (!pj.is_object()) continue;
+      const std::string id = pj.value("id", "");
+      auto it = partIndexById_.find(id);
+      if (it != partIndexById_.end()) {
+        const auto& pm = parts_[it->second].meta;
+        pj["visible"] = pm.visible;
+        pj["opacity"] = pm.opacity;
+        pj["blendMode"] = LayerBlendModeToString(pm.blendMode);
+      }
+    }
+  }
+  return out;
 }
 
 bool LangRigEngine::PatchRigDotPath(

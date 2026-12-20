@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cctype>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -9,6 +10,153 @@
 #include <vector>
 
 namespace langrig {
+
+// Complete Photoshop / Clip Studio Paint layer blend modes (27 modes).
+enum class LayerBlendMode : uint8_t {
+  Normal = 0,
+  // Darken group
+  Darken = 1,
+  Multiply = 2,
+  ColorBurn = 3,
+  LinearBurn = 4,
+  DarkerColor = 5,
+  // Lighten & Glow group
+  Lighten = 6,
+  Screen = 7,
+  ColorDodge = 8,
+  LinearDodge = 9,   // Photoshop Linear Dodge (Add)
+  LighterColor = 10,
+  Glow = 11,         // CSP/SAI Add (Glow) luminous highlight boost
+  // Contrast group
+  Overlay = 12,
+  SoftLight = 13,
+  HardLight = 14,
+  VividLight = 15,
+  LinearLight = 16,
+  PinLight = 17,
+  HardMix = 18,
+  // Inversion / Cancellation group
+  Difference = 19,
+  Exclusion = 20,
+  Subtract = 21,
+  Divide = 22,
+  // Component (HSL / HSY) group
+  Hue = 23,
+  Saturation = 24,
+  Color = 25,
+  Luminosity = 26,
+};
+
+inline const char* LayerBlendModeToString(LayerBlendMode mode) {
+  switch (mode) {
+    case LayerBlendMode::Normal: return "normal";
+    case LayerBlendMode::Darken: return "darken";
+    case LayerBlendMode::Multiply: return "multiply";
+    case LayerBlendMode::ColorBurn: return "color_burn";
+    case LayerBlendMode::LinearBurn: return "linear_burn";
+    case LayerBlendMode::DarkerColor: return "darker_color";
+    case LayerBlendMode::Lighten: return "lighten";
+    case LayerBlendMode::Screen: return "screen";
+    case LayerBlendMode::ColorDodge: return "color_dodge";
+    case LayerBlendMode::LinearDodge: return "linear_dodge";
+    case LayerBlendMode::LighterColor: return "lighter_color";
+    case LayerBlendMode::Glow: return "glow";
+    case LayerBlendMode::Overlay: return "overlay";
+    case LayerBlendMode::SoftLight: return "soft_light";
+    case LayerBlendMode::HardLight: return "hard_light";
+    case LayerBlendMode::VividLight: return "vivid_light";
+    case LayerBlendMode::LinearLight: return "linear_light";
+    case LayerBlendMode::PinLight: return "pin_light";
+    case LayerBlendMode::HardMix: return "hard_mix";
+    case LayerBlendMode::Difference: return "difference";
+    case LayerBlendMode::Exclusion: return "exclusion";
+    case LayerBlendMode::Subtract: return "subtract";
+    case LayerBlendMode::Divide: return "divide";
+    case LayerBlendMode::Hue: return "hue";
+    case LayerBlendMode::Saturation: return "saturation";
+    case LayerBlendMode::Color: return "color";
+    case LayerBlendMode::Luminosity: return "luminosity";
+  }
+  return "normal";
+}
+
+inline LayerBlendMode LayerBlendModeFromPsdKey(std::string_view key4) {
+  if (key4 == "dark") return LayerBlendMode::Darken;
+  if (key4 == "mul ") return LayerBlendMode::Multiply;
+  if (key4 == "idiv") return LayerBlendMode::ColorBurn;
+  if (key4 == "lbrn") return LayerBlendMode::LinearBurn;
+  if (key4 == "dkCl") return LayerBlendMode::DarkerColor;
+  if (key4 == "lite") return LayerBlendMode::Lighten;
+  if (key4 == "scrn") return LayerBlendMode::Screen;
+  if (key4 == "div ") return LayerBlendMode::ColorDodge;
+  if (key4 == "lddg") return LayerBlendMode::LinearDodge;
+  if (key4 == "lgCl") return LayerBlendMode::LighterColor;
+  if (key4 == "over") return LayerBlendMode::Overlay;
+  if (key4 == "sLit") return LayerBlendMode::SoftLight;
+  if (key4 == "hLit") return LayerBlendMode::HardLight;
+  if (key4 == "vLit") return LayerBlendMode::VividLight;
+  if (key4 == "lLit") return LayerBlendMode::LinearLight;
+  if (key4 == "pLit") return LayerBlendMode::PinLight;
+  if (key4 == "hMix") return LayerBlendMode::HardMix;
+  if (key4 == "diff") return LayerBlendMode::Difference;
+  if (key4 == "smud") return LayerBlendMode::Exclusion;
+  if (key4 == "fsub") return LayerBlendMode::Subtract;
+  if (key4 == "fdiv") return LayerBlendMode::Divide;
+  if (key4 == "hue ") return LayerBlendMode::Hue;
+  if (key4 == "sat ") return LayerBlendMode::Saturation;
+  if (key4 == "colr") return LayerBlendMode::Color;
+  if (key4 == "lum ") return LayerBlendMode::Luminosity;
+  return LayerBlendMode::Normal;
+}
+
+inline std::optional<LayerBlendMode> LayerBlendModeFromString(std::string_view raw) {
+  if (raw.size() == 4) {
+    const auto psdMode = LayerBlendModeFromPsdKey(raw);
+    if (psdMode != LayerBlendMode::Normal || raw == "norm" || raw == "pass") {
+      return psdMode;
+    }
+  }
+  std::string norm;
+  norm.reserve(raw.size());
+  for (unsigned char c : raw) {
+    if (c == '-' || c == ' ') norm.push_back('_');
+    else norm.push_back(static_cast<char>(std::tolower(c)));
+  }
+  if (norm == "normal" || norm == "norm" || norm == "pass" || norm == "pass_through") return LayerBlendMode::Normal;
+  if (norm == "darken") return LayerBlendMode::Darken;
+  if (norm == "multiply" || norm == "mul") return LayerBlendMode::Multiply;
+  if (norm == "color_burn" || norm == "colorburn") return LayerBlendMode::ColorBurn;
+  if (norm == "linear_burn" || norm == "linearburn") return LayerBlendMode::LinearBurn;
+  if (norm == "darker_color" || norm == "darkercolor") return LayerBlendMode::DarkerColor;
+  if (norm == "lighten") return LayerBlendMode::Lighten;
+  if (norm == "screen") return LayerBlendMode::Screen;
+  if (norm == "color_dodge" || norm == "colordodge") return LayerBlendMode::ColorDodge;
+  if (norm == "linear_dodge" || norm == "lineardodge" || norm == "add" || norm == "additive") return LayerBlendMode::LinearDodge;
+  if (norm == "lighter_color" || norm == "lightercolor") return LayerBlendMode::LighterColor;
+  if (norm == "glow" || norm == "add_glow" || norm == "addglow" || norm == "glow_dodge") return LayerBlendMode::Glow;
+  if (norm == "overlay") return LayerBlendMode::Overlay;
+  if (norm == "soft_light" || norm == "softlight") return LayerBlendMode::SoftLight;
+  if (norm == "hard_light" || norm == "hardlight") return LayerBlendMode::HardLight;
+  if (norm == "vivid_light" || norm == "vividlight") return LayerBlendMode::VividLight;
+  if (norm == "linear_light" || norm == "linearlight") return LayerBlendMode::LinearLight;
+  if (norm == "pin_light" || norm == "pinlight") return LayerBlendMode::PinLight;
+  if (norm == "hard_mix" || norm == "hardmix") return LayerBlendMode::HardMix;
+  if (norm == "difference" || norm == "diff") return LayerBlendMode::Difference;
+  if (norm == "exclusion") return LayerBlendMode::Exclusion;
+  if (norm == "subtract" || norm == "sub") return LayerBlendMode::Subtract;
+  if (norm == "divide" || norm == "div") return LayerBlendMode::Divide;
+  if (norm == "hue") return LayerBlendMode::Hue;
+  if (norm == "saturation" || norm == "sat") return LayerBlendMode::Saturation;
+  if (norm == "color") return LayerBlendMode::Color;
+  if (norm == "luminosity" || norm == "lum") return LayerBlendMode::Luminosity;
+  return std::nullopt;
+}
+
+struct PartPatch {
+  std::optional<bool> visible;
+  std::optional<float> opacity;
+  std::optional<LayerBlendMode> blendMode;
+};
 
 enum class PartRole : uint8_t {
   BODY_INNER = 0,
@@ -434,6 +582,8 @@ struct PartMeta {
   int meshRows = 4;
   bool visible = true;
   float opacity = 1.0f;
+  LayerBlendMode blendMode = LayerBlendMode::Normal;
+  bool blendModeExplicit = false;
   std::string clipBy;
   std::optional<PartGrip> grip;
   std::optional<PartAngleOpacity> angleOpacity;
