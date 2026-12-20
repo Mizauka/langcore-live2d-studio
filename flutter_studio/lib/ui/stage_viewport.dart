@@ -175,14 +175,16 @@ class _StageViewportState extends State<StageViewport> {
                       fit: StackFit.expand,
                       children: [
                         if (ctrl.view.backdrop == BackdropMode.transparent && !pure)
-                          CustomPaint(
-                            painter: _CheckerboardPainter(
-                              light: t.isDark
-                                  ? const Color(0xFF1F242D)
-                                  : const Color(0xFFEBEEF5),
-                              dark: t.isDark
-                                  ? const Color(0xFF151920)
-                                  : const Color(0xFFDCE1EC),
+                          RepaintBoundary(
+                            child: CustomPaint(
+                              painter: _CheckerboardPainter(
+                                light: t.isDark
+                                    ? const Color(0xFF1F242D)
+                                    : const Color(0xFFEBEEF5),
+                                dark: t.isDark
+                                    ? const Color(0xFF151920)
+                                    : const Color(0xFFDCE1EC),
+                              ),
                             ),
                           )
                         else
@@ -194,9 +196,11 @@ class _StageViewportState extends State<StageViewport> {
 
                         if (ctrl.textureId != null)
                           Positioned.fill(
-                            child: Texture(
-                              textureId: ctrl.textureId!,
-                              filterQuality: FilterQuality.medium,
+                            child: RepaintBoundary(
+                              child: Texture(
+                                textureId: ctrl.textureId!,
+                                filterQuality: FilterQuality.low,
+                              ),
                             ),
                           )
                         else
@@ -243,7 +247,8 @@ class _StageViewportState extends State<StageViewport> {
                           Positioned(
                             left: 12,
                             top: 12,
-                            child: Wrap(
+                            child: RepaintBoundary(
+                              child: Wrap(
                               spacing: 6,
                               runSpacing: 6,
                               children: [
@@ -283,6 +288,7 @@ class _StageViewportState extends State<StageViewport> {
                                     child: Text('MCP :${ctrl.controlServer.port}'),
                                   ),
                               ],
+                            ),
                             ),
                           ),
                         // Subtle hover-only top-right escape hatch in pure OBS mode

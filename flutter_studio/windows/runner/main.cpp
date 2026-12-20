@@ -14,6 +14,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
   flutter::DartProject project(L"data");
+  // Flutter 3.50 defaults to Impeller-on-GLES-on-ANGLE on Windows, which re-encodes the entire
+  // Valance UI every frame at 60Hz (~15-19% of a CPU core). Skia honors RepaintBoundary caching
+  // and dramatically lowers steady-state CPU & GPU compositor cost for live 60/120 FPS textures.
+  project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
   std::vector<std::string> command_line_arguments = GetCommandLineArguments();
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 

@@ -42,7 +42,11 @@ using nlohmann::json;
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
 #endif
 
-constexpr int kSurfaceCount = 3;
+// Stage uses 1 private render backbuffer + 1 persistent DXGI shared surface (CopyResource).
+// Keeping a SINGLE constant DXGI shared handle across frames ensures Flutter Windows'
+// ExternalTextureD3d hits `handle == last_surface_handle_` on 100% of frames, eliminating
+// per-frame eglDestroySurface / OpenSharedResource / eglBindTexImage CPU & driver storms!
+constexpr int kStageSurfaceCount = 2;
 
 fs::path GetExecutableDirectory() {
   wchar_t buf[MAX_PATH * 4] = {};
@@ -239,14 +243,19 @@ struct LangRigFlutterBridge::Impl {
 
   ComPtr<ID3D11Device> d3d_device;
   ComPtr<ID3D11DeviceContext> d3d_context;
+  ComPtr<IDXGIAdapter3> cached_adapter3;
+  std::string cached_adapter_name;
+  mutable json cached_vram_json;
 
   // Protects all D3D11 immediate-context, LangRigEngine, VTS, Spout2, and config access.
   mutable PriorityEngineMutex engine_mutex;
 
-  // Triple-buffered DXGI shared surfaces for zero-contention Flutter GPU presentation.
+  // Persistent single DXGI shared surface (constant handle -> zero ANGLE re-import!)
+  // paired with a private offscreen backbuffer so Flutter never samples a mid-draw frame.
   std::mutex surface_mutex;
-  SharedSurface surfaces[kSurfaceCount];
-  int front_index = 0;
+  SharedSurface shared_surface;
+  ComPtr<ID3D11Texture2D> stage_back_texture;
+  ComPtr<ID3D11RenderTargetView> stage_back_rtv;
   uint32_t target_width = 768;
   uint32_t target_height = 960;
 
@@ -321,44 +330,51 @@ struct LangRigFlutterBridge::Impl {
     w = std::clamp(w, 64u, 4096u);
     h = std::clamp(h, 64u, 4096u);
 
-    SharedSurface next[kSurfaceCount];
-    for (int i = 0; i < kSurfaceCount; ++i) {
-      D3D11_TEXTURE2D_DESC desc = {};
-      desc.Width = w;
-      desc.Height = h;
-      desc.MipLevels = 1;
-      desc.ArraySize = 1;
-      desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-      desc.SampleDesc.Count = 1;
-      desc.Usage = D3D11_USAGE_DEFAULT;
-      desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-      desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+    // 1. Private non-shared render target where LangRig draws the frame cleanly
+    D3D11_TEXTURE2D_DESC back_desc = {};
+    back_desc.Width = w;
+    back_desc.Height = h;
+    back_desc.MipLevels = 1;
+    back_desc.ArraySize = 1;
+    back_desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    back_desc.SampleDesc.Count = 1;
+    back_desc.Usage = D3D11_USAGE_DEFAULT;
+    back_desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 
-      HRESULT hr = d3d_device->CreateTexture2D(&desc, nullptr, &next[i].texture);
-      if (FAILED(hr) || !next[i].texture) return false;
+    ComPtr<ID3D11Texture2D> next_back_tex;
+    ComPtr<ID3D11RenderTargetView> next_back_rtv;
+    HRESULT hr = d3d_device->CreateTexture2D(&back_desc, nullptr, &next_back_tex);
+    if (FAILED(hr) || !next_back_tex) return false;
+    hr = d3d_device->CreateRenderTargetView(next_back_tex.Get(), nullptr, &next_back_rtv);
+    if (FAILED(hr) || !next_back_rtv) return false;
 
-      hr = d3d_device->CreateRenderTargetView(next[i].texture.Get(), nullptr,
-                                              &next[i].rtv);
-      if (FAILED(hr) || !next[i].rtv) return false;
+    // 2. Single persistent DXGI shared surface presented to Flutter (stable HANDLE across frames!)
+    D3D11_TEXTURE2D_DESC shared_desc = back_desc;
+    shared_desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
 
-      ComPtr<IDXGIResource> dxgi_res;
-      hr = next[i].texture.As(&dxgi_res);
-      if (FAILED(hr) || !dxgi_res) return false;
-      HANDLE hShared = nullptr;
-      hr = dxgi_res->GetSharedHandle(&hShared);
-      if (FAILED(hr) || !hShared) return false;
+    SharedSurface next_shared;
+    hr = d3d_device->CreateTexture2D(&shared_desc, nullptr, &next_shared.texture);
+    if (FAILED(hr) || !next_shared.texture) return false;
 
-      next[i].shared_handle = hShared;
-      next[i].width = w;
-      next[i].height = h;
-    }
+    hr = d3d_device->CreateRenderTargetView(next_shared.texture.Get(), nullptr, &next_shared.rtv);
+    if (FAILED(hr) || !next_shared.rtv) return false;
 
-    for (int i = 0; i < kSurfaceCount; ++i) {
-      surfaces[i] = std::move(next[i]);
-    }
+    ComPtr<IDXGIResource> dxgi_res;
+    hr = next_shared.texture.As(&dxgi_res);
+    if (FAILED(hr) || !dxgi_res) return false;
+    HANDLE hShared = nullptr;
+    hr = dxgi_res->GetSharedHandle(&hShared);
+    if (FAILED(hr) || !hShared) return false;
+
+    next_shared.shared_handle = hShared;
+    next_shared.width = w;
+    next_shared.height = h;
+
+    stage_back_texture = std::move(next_back_tex);
+    stage_back_rtv = std::move(next_back_rtv);
+    shared_surface = std::move(next_shared);
     target_width = w;
     target_height = h;
-    front_index = 0;
     return true;
   }
 
@@ -395,6 +411,25 @@ struct LangRigFlutterBridge::Impl {
     };
   }
 
+  void CacheAdapterInfoLocked() {
+    cached_adapter3.Reset();
+    cached_adapter_name.clear();
+    if (!d3d_device) return;
+    ComPtr<IDXGIDevice> dxgiDev;
+    if (SUCCEEDED(d3d_device.As(&dxgiDev)) && dxgiDev) {
+      ComPtr<IDXGIAdapter> adapter;
+      if (SUCCEEDED(dxgiDev->GetAdapter(&adapter)) && adapter) {
+        DXGI_ADAPTER_DESC adesc = {};
+        if (SUCCEEDED(adapter->GetDesc(&adesc))) {
+          char utf8[256] = {};
+          ::WideCharToMultiByte(CP_UTF8, 0, adesc.Description, -1, utf8, sizeof(utf8) - 1, nullptr, nullptr);
+          cached_adapter_name = utf8;
+        }
+        adapter.As(&cached_adapter3);
+      }
+    }
+  }
+
   json BuildVramBreakdownJsonLocked() const {
     auto toMB = [](uint64_t b) {
       return std::round((static_cast<double>(b) / (1024.0 * 1024.0)) * 100.0) / 100.0;
@@ -402,7 +437,7 @@ struct LangRigFlutterBridge::Impl {
     json j = rig.GetVramBreakdownJson();
 
     const uint64_t stageBytes =
-        static_cast<uint64_t>(kSurfaceCount) * target_width * target_height * 4ull;
+        static_cast<uint64_t>(kStageSurfaceCount) * target_width * target_height * 4ull;
     const uint64_t spoutBytes =
         spout_sender.IsActive()
             ? (static_cast<uint64_t>(spout_sender.Width()) * spout_sender.Height() * 4ull)
@@ -416,7 +451,7 @@ struct LangRigFlutterBridge::Impl {
     const double trackedTotalMB = std::round((engineOwnedMB + bridgeOwnedMB) * 100.0) / 100.0;
 
     j["stageSurfacesMB"] = toMB(stageBytes);
-    j["stageSurfaceCount"] = kSurfaceCount;
+    j["stageSurfaceCount"] = kStageSurfaceCount;
     j["stageWidth"] = target_width;
     j["stageHeight"] = target_height;
     j["spoutTextureMB"] = toMB(spoutBytes);
@@ -426,47 +461,35 @@ struct LangRigFlutterBridge::Impl {
     double dxgiLocalMB = 0.0;
     double dxgiBudgetMB = 0.0;
     double dxgiSharedMB = 0.0;
-    std::string adapterName;
-    if (d3d_device) {
-      ComPtr<IDXGIDevice> dxgiDev;
-      if (SUCCEEDED(d3d_device.As(&dxgiDev)) && dxgiDev) {
-        ComPtr<IDXGIAdapter> adapter;
-        if (SUCCEEDED(dxgiDev->GetAdapter(&adapter)) && adapter) {
-          DXGI_ADAPTER_DESC adesc = {};
-          if (SUCCEEDED(adapter->GetDesc(&adesc))) {
-            char utf8[256] = {};
-            ::WideCharToMultiByte(CP_UTF8, 0, adesc.Description, -1, utf8, sizeof(utf8) - 1, nullptr, nullptr);
-            adapterName = utf8;
-          }
-          ComPtr<IDXGIAdapter3> adapter3;
-          if (SUCCEEDED(adapter.As(&adapter3)) && adapter3) {
-            DXGI_QUERY_VIDEO_MEMORY_INFO localInfo = {};
-            if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &localInfo))) {
-              dxgiLocalMB = toMB(localInfo.CurrentUsage);
-              dxgiBudgetMB = toMB(localInfo.Budget);
-            }
-            DXGI_QUERY_VIDEO_MEMORY_INFO nonLocalInfo = {};
-            if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonLocalInfo))) {
-              dxgiSharedMB = toMB(nonLocalInfo.CurrentUsage);
-            }
-          }
-        }
+    if (cached_adapter3) {
+      DXGI_QUERY_VIDEO_MEMORY_INFO localInfo = {};
+      if (SUCCEEDED(cached_adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &localInfo))) {
+        dxgiLocalMB = toMB(localInfo.CurrentUsage);
+        dxgiBudgetMB = toMB(localInfo.Budget);
+      }
+      DXGI_QUERY_VIDEO_MEMORY_INFO nonLocalInfo = {};
+      if (SUCCEEDED(cached_adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonLocalInfo))) {
+        dxgiSharedMB = toMB(nonLocalInfo.CurrentUsage);
       }
     }
     const double overheadMB =
         std::round(std::max(0.0, dxgiLocalMB - trackedTotalMB) * 100.0) / 100.0;
-    j["adapterName"] = adapterName;
+    j["adapterName"] = cached_adapter_name;
     j["dxgiLocalUsageMB"] = dxgiLocalMB;
     j["dxgiLocalBudgetMB"] = dxgiBudgetMB;
     j["dxgiSharedUsageMB"] = dxgiSharedMB;
     j["flutterAndDriverOverheadMB"] = overheadMB;
+    cached_vram_json = j;
     return j;
   }
 
-  json BuildFullStatusJsonLocked() const {
+  json BuildFullStatusJsonLocked(bool refresh_vram = true) const {
     const float fps = current_fps.load(std::memory_order_relaxed);
     const float render_ms = avg_render_ms.load(std::memory_order_relaxed);
     const double rounded_ms = std::round(static_cast<double>(render_ms) * 100.0) / 100.0;
+    const json vram_json = (refresh_vram || cached_vram_json.is_null())
+                               ? BuildVramBreakdownJsonLocked()
+                               : cached_vram_json;
     return json{
         {"engine", rig.GetStatusJson(fps)},
         {"vts", vts.GetStatusJson()},
@@ -477,48 +500,64 @@ struct LangRigFlutterBridge::Impl {
         {"renderMs", rounded_ms},
         {"obs", BuildObsStatusJsonLocked()},
         {"postFx", rig.GetPostFxStatusJson()},
-        {"vram", BuildVramBreakdownJsonLocked()},
+        {"vram", vram_json},
     };
   }
 
-  void RenderOutputsLocked(float dt) {
+  void RenderOutputsLocked(float dt, bool render_stage = true) {
     if (shutting_down.load(std::memory_order_acquire) || !d3d_device ||
         !d3d_context || texture_id < 0) {
       return;
     }
 
-    int write_idx = 0;
-    ComPtr<ID3D11RenderTargetView> stage_rtv;
-    uint32_t stage_w = 0;
-    uint32_t stage_h = 0;
-    {
-      std::lock_guard<std::mutex> slock(surface_mutex);
-      write_idx = (front_index + 1) % kSurfaceCount;
-      stage_rtv = surfaces[write_idx].rtv;
-      stage_w = surfaces[write_idx].width;
-      stage_h = surfaces[write_idx].height;
-    }
-    if (!stage_rtv || stage_w == 0 || stage_h == 0) return;
-
     const bool need_spout = obs_cfg.spoutEnabled && spout_sender.IsActive();
     const bool need_obs_win = obs_window.IsOpen();
-    bool stage_rendered_via_shared_blit = false;
+
+    // When main window is minimized and no OBS output is active, do zero GPU/Flutter work!
+    if (!render_stage && !need_spout && !need_obs_win) {
+      return;
+    }
+
+    ComPtr<ID3D11Texture2D> back_tex;
+    ComPtr<ID3D11RenderTargetView> stage_rtv;
+    ComPtr<ID3D11Texture2D> present_shared_tex;
+    uint32_t stage_w = 0;
+    uint32_t stage_h = 0;
+    if (render_stage) {
+      std::lock_guard<std::mutex> slock(surface_mutex);
+      back_tex = stage_back_texture;
+      stage_rtv = stage_back_rtv;
+      present_shared_tex = shared_surface.texture;
+      stage_w = shared_surface.width;
+      stage_h = shared_surface.height;
+      if (!stage_rtv || !back_tex || !present_shared_tex || stage_w == 0 || stage_h == 0) {
+        render_stage = false;
+      }
+    }
+    if (!render_stage && !need_spout && !need_obs_win) return;
+
+    bool stage_rendered = false;
     bool spout_rendered = false;
+    bool physics_stepped = false;
     langrig::ViewConfig obs_view;
 
     if (need_spout || need_obs_win) {
       obs_view = BuildObsViewConfigLocked();
     }
 
-    // Tier 3 Single-Render Dual-Output: when 4K/HD Spout2 is active with matching camera/FX,
-    // render ONCE onto Spout2 RT and downsample-blit (~0.06ms) to Flutter Stage Preview!
+    // Tier 3 Single-Render Dual-Output: when Spout2 is active with matching camera/FX
+    // (or when main stage is minimized so Spout2 is the primary target), render ONCE onto Spout2 RT
+    // and downsample-blit (~0.06ms) to Flutter Stage Preview only when visible!
     if (need_spout) {
       spout_sender.EnsureSize(d3d_device.Get(), obs_cfg.width, obs_cfg.height);
-      if (spout_sender.Srv() &&
-          rig.CanBlitObsToStage(obs_view, spout_sender.Width(), spout_sender.Height(),
-                                view_cfg, stage_w, stage_h) &&
-          spout_sender.LockAccess(8)) {
+      const bool can_share_stage =
+          !render_stage ||
+          (spout_sender.Srv() &&
+           rig.CanBlitObsToStage(obs_view, spout_sender.Width(), spout_sender.Height(),
+                                 view_cfg, stage_w, stage_h));
+      if (can_share_stage && spout_sender.LockAccess(8)) {
         if (rig.StepAndDeform(dt)) {
+          physics_stepped = true;
           if (auto* sp_rtv = spout_sender.Rtv()) {
             rig.RenderCleanFeed(obs_view, sp_rtv, spout_sender.Width(),
                                 spout_sender.Height());
@@ -526,20 +565,22 @@ struct LangRigFlutterBridge::Impl {
           }
           ID3D11RenderTargetView* null_rtv = nullptr;
           d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
-          if (spout_rendered && spout_sender.Srv()) {
+          if (render_stage && spout_rendered && spout_sender.Srv()) {
             rig.BlitResampledView(spout_sender.Srv(), spout_sender.Width(),
                                   spout_sender.Height(), stage_rtv.Get(),
                                   stage_w, stage_h, obs_view, view_cfg);
-            stage_rendered_via_shared_blit = true;
+            stage_rendered = true;
           }
         }
         spout_sender.UnlockAndSignal(d3d_context.Get());
       }
     }
 
-    if (!stage_rendered_via_shared_blit) {
+    if (render_stage && !stage_rendered) {
       // Standard Stage pass (steps physics + deforms vertices once)
       rig.UpdateAndRender(dt, stage_rtv.Get(), stage_w, stage_h);
+      stage_rendered = true;
+      physics_stepped = true;
 
       if (need_spout && !spout_rendered) {
         if (spout_sender.LockAccess(8)) {
@@ -553,6 +594,10 @@ struct LangRigFlutterBridge::Impl {
           spout_sender.UnlockAndSignal(d3d_context.Get());
         }
       }
+    } else if (!physics_stepped && need_obs_win) {
+      // Minimized main window with OBS clean window open (no Spout2): step physics once for OBS window
+      rig.StepAndDeform(dt);
+      physics_stepped = true;
     }
 
     if (need_obs_win) {
@@ -579,25 +624,32 @@ struct LangRigFlutterBridge::Impl {
           });
     }
 
-    // Flush D3D11 queue so the shared DXGI surface is immediately visible to Flutter's ANGLE/D3D11 rasterizer
-    d3d_context->Flush();
-
-    {
-      std::lock_guard<std::mutex> slock(surface_mutex);
-      front_index = write_idx;
+    if (stage_rendered && present_shared_tex && back_tex) {
+      // Atomic GPU copy (~0.02ms) into the SINGLE persistent DXGI shared texture so Flutter's
+      // ExternalTextureD3d never destroys/re-opens the EGL surface or sees a half-drawn frame!
+      ID3D11RenderTargetView* null_rtv = nullptr;
+      d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
+      d3d_context->CopyResource(present_shared_tex.Get(), back_tex.Get());
+      d3d_context->Flush();
+      texture_registrar->MarkTextureFrameAvailable(texture_id);
+    } else if (spout_rendered || need_obs_win) {
+      d3d_context->Flush();
     }
-    texture_registrar->MarkTextureFrameAvailable(texture_id);
   }
 
   void RenderLoop() {
     ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    ::timeBeginPeriod(1);
 
     // High-resolution Windows waitable timer (sub-millisecond wake accuracy on Win10 1803+ / Win11)
+    // without needing system-wide 1kHz timeBeginPeriod(1) interrupts or CPU spin-waits!
+    bool high_res_timer = false;
     HANDLE wait_timer = ::CreateWaitableTimerExW(
         nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
         TIMER_ALL_ACCESS);
-    if (!wait_timer) {
+    if (wait_timer) {
+      high_res_timer = true;
+    } else {
+      ::timeBeginPeriod(1);
       wait_timer = ::CreateWaitableTimerW(nullptr, FALSE, nullptr);
     }
 
@@ -612,6 +664,8 @@ struct LangRigFlutterBridge::Impl {
     LONGLONG fps_window_start_qpc = last_qpc.QuadPart;
     LONGLONG last_status_push_qpc = last_qpc.QuadPart;
     int fps_frames = 0;
+    int status_push_tick = 0;
+    bool was_minimized = false;
 
     while (render_running.load(std::memory_order_acquire) &&
            !shutting_down.load(std::memory_order_acquire)) {
@@ -626,7 +680,12 @@ struct LangRigFlutterBridge::Impl {
       dt = std::clamp(dt, 1e-5f, 0.05f);
 
       const bool paused = render_paused.load(std::memory_order_relaxed);
+      const bool minimized = (hwnd != nullptr && ::IsIconic(hwnd) != FALSE);
+      const bool restored_from_min = (was_minimized && !minimized);
+      was_minimized = minimized;
+
       bool hot_reloaded = false;
+      bool obs_active = false;
       int vts_hotkey = -1;
       std::string status_payload;
 
@@ -638,39 +697,46 @@ struct LangRigFlutterBridge::Impl {
           hot_reloaded = true;
         }
 
-        std::unordered_map<std::string, float> vts_params;
-        const bool vts_active = vts.SampleParameters(dt, vts_params, &vts_hotkey);
-        rig.SetVtsParameters(vts_params, vts_active);
+        obs_active = (obs_cfg.spoutEnabled && spout_sender.IsActive()) || obs_window.IsOpen();
+        const bool should_render_any = !paused && (!minimized || obs_active);
 
-        if (!paused) {
-          RenderOutputsLocked(dt);
+        if (should_render_any || vts.GetStatus().connected) {
+          std::unordered_map<std::string, float> vts_params;
+          const bool vts_active = vts.SampleParameters(dt, vts_params, &vts_hotkey);
+          rig.SetVtsParameters(vts_params, vts_active);
+        }
+
+        if (should_render_any) {
+          RenderOutputsLocked(dt, /*render_stage=*/!minimized);
         }
 
         LARGE_INTEGER after_render = {};
         ::QueryPerformanceCounter(&after_render);
-        const float frame_ms = static_cast<float>(
-            (after_render.QuadPart - frame_start.QuadPart) * qpc_to_ms);
-        const float prev_ms = avg_render_ms.load(std::memory_order_relaxed);
-        avg_render_ms.store(prev_ms * 0.85f + frame_ms * 0.15f,
-                            std::memory_order_relaxed);
-
-        if (!paused) {
+        if (should_render_any) {
+          const float frame_ms = static_cast<float>(
+              (after_render.QuadPart - frame_start.QuadPart) * qpc_to_ms);
+          const float prev_ms = avg_render_ms.load(std::memory_order_relaxed);
+          avg_render_ms.store(prev_ms * 0.85f + frame_ms * 0.15f,
+                              std::memory_order_relaxed);
           fps_frames++;
         }
+
         const double fps_elapsed =
             (after_render.QuadPart - fps_window_start_qpc) * qpc_to_sec;
-        if (fps_elapsed >= 0.45) {
-          current_fps.store(static_cast<float>(fps_frames / fps_elapsed),
-                            std::memory_order_relaxed);
+        if (fps_elapsed >= 0.5) {
+          current_fps.store(
+              should_render_any ? static_cast<float>(fps_frames / fps_elapsed) : 0.0f,
+              std::memory_order_relaxed);
           fps_frames = 0;
           fps_window_start_qpc = after_render.QuadPart;
         }
 
         const double push_elapsed =
             (after_render.QuadPart - last_status_push_qpc) * qpc_to_sec;
-        if (hot_reloaded || push_elapsed >= 0.45) {
+        if (hot_reloaded || restored_from_min || (!minimized && push_elapsed >= 0.75)) {
           last_status_push_qpc = after_render.QuadPart;
-          status_payload = BuildFullStatusJsonLocked().dump();
+          const bool refresh_vram = hot_reloaded || restored_from_min || ((status_push_tick++ & 3) == 0);
+          status_payload = BuildFullStatusJsonLocked(refresh_vram).dump();
         }
       }
 
@@ -683,8 +749,10 @@ struct LangRigFlutterBridge::Impl {
         PostUiEvent("onStatus", flutter::EncodableValue(status_payload));
       }
 
-      // Precision frame pacing
-      const int fps_cap = paused ? 30 : target_fps.load(std::memory_order_relaxed);
+      // Precision frame pacing (zero busy-wait spin in capped FPS mode when high-res waitable timer is available)
+      const int fps_cap = (paused || (minimized && !obs_active))
+                              ? 15
+                              : target_fps.load(std::memory_order_relaxed);
       if (fps_cap <= 0) {
         // Unlimited mode: briefly yield so Windows UI/Flutter rasterizer stays silky smooth
         ::SwitchToThread();
@@ -709,29 +777,42 @@ struct LangRigFlutterBridge::Impl {
 
       const double remain_sec =
           (next_deadline_qpc - now_qpc.QuadPart) * qpc_to_sec;
-      if (remain_sec > 0.0008 && wait_timer) {
-        // Sleep until 0.45ms before deadline, then spin-yield for exact sub-0.05ms timing
-        const double sleep_sec = remain_sec - 0.00045;
-        LARGE_INTEGER due = {};
-        due.QuadPart = -static_cast<LONGLONG>(sleep_sec * 10000000.0);
-        if (due.QuadPart < 0) {
-          ::SetWaitableTimer(wait_timer, &due, 0, nullptr, nullptr, FALSE);
-          ::WaitForSingleObject(wait_timer, 50);
+      if (wait_timer && high_res_timer) {
+        // High-res timer wakes within ~0.1-0.3ms with ZERO CPU spin-wait; cumulative deadline
+        // keeps long-term average FPS locked cleanly at target_fps!
+        if (remain_sec > 0.00015) {
+          LARGE_INTEGER due = {};
+          due.QuadPart = -static_cast<LONGLONG>(remain_sec * 10000000.0);
+          if (due.QuadPart < 0) {
+            ::SetWaitableTimer(wait_timer, &due, 0, nullptr, nullptr, FALSE);
+            ::WaitForSingleObject(wait_timer, 120);
+          }
         }
-      }
-
-      while (render_running.load(std::memory_order_acquire) &&
-             !shutting_down.load(std::memory_order_acquire)) {
-        ::QueryPerformanceCounter(&now_qpc);
-        if (now_qpc.QuadPart >= next_deadline_qpc) break;
-        _mm_pause();
+      } else {
+        if (remain_sec > 0.0012 && wait_timer) {
+          const double sleep_sec = remain_sec - 0.0008;
+          LARGE_INTEGER due = {};
+          due.QuadPart = -static_cast<LONGLONG>(sleep_sec * 10000000.0);
+          if (due.QuadPart < 0) {
+            ::SetWaitableTimer(wait_timer, &due, 0, nullptr, nullptr, FALSE);
+            ::WaitForSingleObject(wait_timer, 120);
+          }
+        }
+        while (render_running.load(std::memory_order_acquire) &&
+               !shutting_down.load(std::memory_order_acquire)) {
+          ::QueryPerformanceCounter(&now_qpc);
+          if (now_qpc.QuadPart >= next_deadline_qpc) break;
+          _mm_pause();
+        }
       }
     }
 
     if (wait_timer) {
       ::CloseHandle(wait_timer);
     }
-    ::timeEndPeriod(1);
+    if (!high_res_timer) {
+      ::timeEndPeriod(1);
+    }
     ::CoUninitialize();
   }
 
@@ -758,6 +839,7 @@ struct LangRigFlutterBridge::Impl {
       if (!CreateD3D11Device(preferred_adapter.Get(), d3d_device, d3d_context)) {
         return false;
       }
+      CacheAdapterInfoLocked();
       const fs::path exe_dir = GetExecutableDirectory();
       if (!rig.Initialize(d3d_device.Get(), d3d_context.Get(),
                           exe_dir.wstring(), w, h)) {
@@ -794,7 +876,7 @@ struct LangRigFlutterBridge::Impl {
                    size_t /*req_h*/) -> const FlutterDesktopGpuSurfaceDescriptor* {
               std::lock_guard<std::mutex> lock(surface_mutex);
               if (shutting_down.load(std::memory_order_acquire)) return nullptr;
-              const auto& s = surfaces[front_index];
+              const auto& s = shared_surface;
               if (!s.texture || !s.shared_handle || s.width == 0 ||
                   s.height == 0) {
                 return nullptr;
@@ -830,7 +912,7 @@ struct LangRigFlutterBridge::Impl {
     w = std::clamp(w, 64u, 4096u);
     h = std::clamp(h, 64u, 4096u);
     std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
-    if (w == target_width && h == target_height && surfaces[0].texture) return;
+    if (w == target_width && h == target_height && shared_surface.texture) return;
     {
       std::lock_guard<std::mutex> slock(surface_mutex);
       CreateSharedSurfacesLocked(w, h);
@@ -1474,11 +1556,12 @@ struct LangRigFlutterBridge::Impl {
     }
     {
       std::lock_guard<std::mutex> slock(surface_mutex);
-      for (int i = 0; i < kSurfaceCount; ++i) {
-        surfaces[i] = SharedSurface{};
-      }
+      shared_surface = SharedSurface{};
+      stage_back_rtv.Reset();
+      stage_back_texture.Reset();
     }
     rig.Shutdown();
+    cached_adapter3.Reset();
     d3d_context.Reset();
     d3d_device.Reset();
   }

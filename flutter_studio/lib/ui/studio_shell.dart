@@ -359,11 +359,11 @@ class _StudioShellState extends State<StudioShell> {
                   ],
                   onSelect: (item) => ctrl.selectLeftSection(item.id),
                 ),
-                left: _buildLeftPanel(ctrl),
+                left: RepaintBoundary(child: _buildLeftPanel(ctrl)),
                 center: StageViewport(
                   onOpenCommandPalette: () => _openCommandPalette(ctrl),
                 ),
-                right: const RightInspectorPanel(),
+                right: const RepaintBoundary(child: RightInspectorPanel()),
                 statusbar: VlStatusBar(
                   brand: 'LANGRIG v1',
                   left: [

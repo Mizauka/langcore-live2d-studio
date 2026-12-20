@@ -78,6 +78,13 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   int vtsPortDraft = 21412;
   List<String> vtsRecentIps = const [];
   Timer? _prefsSaveDebounce;
+  final Stopwatch _gazeStopwatch = Stopwatch()..start();
+  int _lastGazeDispatchMs = -100;
+  Timer? _gazeTrailingTimer;
+  double _pendingGazeX = 0.0;
+  double _pendingGazeY = 0.0;
+  bool _hasPendingGaze = false;
+  String _lastUiStatusDigest = '';
 
   String get obsBrowserSourceUrl => '${controlServer.baseUrl}/obs';
 
@@ -217,7 +224,19 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
   void _handleNativeStatusEvent(Map<String, dynamic> payload) {
     _applyStatusMap(payload);
-    notifyListeners();
+    final eng = engineStatus;
+    final vramLocal = (vramBreakdown['dxgiLocalUsageMB'] as num?)?.round() ?? 0;
+    final digest =
+        '${eng.modelLoaded}|${eng.modelName}|${eng.fps.round()}|${(eng.renderMs * 10).round()}|'
+        '${eng.targetFps}|${eng.hotReloadCount}|${eng.partCount}|${eng.bakedStackCount}|'
+        '${vtsStatus.connected}|${vtsStatus.receiving}|${vtsStatus.pps}|'
+        '${obs.spoutActive}|${obs.cleanWindowOpen}|${obs.width}x${obs.height}|'
+        '${postFx.active}|${postFx.preset}|${postFx.customShaderName}|'
+        '${activeLeftSection == 'settings' ? '${eng.staticCacheHitBands}/${eng.staticCacheSkippedDraws}/${eng.staticCacheSkippedDeforms}/$vramLocal' : ''}';
+    if (digest != _lastUiStatusDigest) {
+      _lastUiStatusDigest = digest;
+      notifyListeners();
+    }
   }
 
   void _applyStatusMap(Map<String, dynamic> payload) {
@@ -462,6 +481,9 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   void setGazeFollowCursor(bool enabled) {
     view.gazeFollowCursor = enabled;
     if (!enabled) {
+      _gazeTrailingTimer?.cancel();
+      _gazeTrailingTimer = null;
+      _hasPendingGaze = false;
       unawaited(applyParamsPatch({
         'ParamEyeBallX': 0.0,
         'ParamEyeBallY': 0.0,
@@ -472,8 +494,9 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     notifyListeners();
   }
 
-  void updateCursorGaze(double nx, double ny) {
+  void _dispatchCursorGaze(double nx, double ny) {
     if (!view.gazeFollowCursor || vtsStatus.receiving) return;
+    _lastGazeDispatchMs = _gazeStopwatch.elapsedMilliseconds;
     final gx = nx.clamp(-1.0, 1.0);
     final gy = ny.clamp(-1.0, 1.0);
     params['ParamEyeBallX'] = gx * 0.85;
@@ -486,6 +509,30 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       'ParamAngleX': params['ParamAngleX']!,
       'ParamAngleY': params['ParamAngleY']!,
     }));
+  }
+
+  void updateCursorGaze(double nx, double ny) {
+    if (!view.gazeFollowCursor || vtsStatus.receiving) return;
+    const int kMinIntervalMs = 16; // Cap cursor IPC to <= 60 Hz even on 1000 Hz gaming mice
+    final int nowMs = _gazeStopwatch.elapsedMilliseconds;
+    final int elapsed = nowMs - _lastGazeDispatchMs;
+    if (elapsed >= kMinIntervalMs) {
+      _gazeTrailingTimer?.cancel();
+      _gazeTrailingTimer = null;
+      _hasPendingGaze = false;
+      _dispatchCursorGaze(nx, ny);
+      return;
+    }
+    _pendingGazeX = nx;
+    _pendingGazeY = ny;
+    _hasPendingGaze = true;
+    _gazeTrailingTimer ??= Timer(Duration(milliseconds: kMinIntervalMs - elapsed), () {
+      _gazeTrailingTimer = null;
+      if (_hasPendingGaze) {
+        _hasPendingGaze = false;
+        _dispatchCursorGaze(_pendingGazeX, _pendingGazeY);
+      }
+    });
   }
 
   // --- Model / Rig Operations ---
@@ -1170,6 +1217,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   @override
   void dispose() {
     _prefsSaveDebounce?.cancel();
+    _gazeTrailingTimer?.cancel();
     unawaited(controlServer.stop());
     theme.dispose();
     locale.dispose();
