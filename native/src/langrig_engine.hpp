@@ -334,8 +334,12 @@ class LangRigEngine {
   bool EnsureBackdropTarget(AuxRenderTargets& aux, uint32_t width, uint32_t height, DXGI_FORMAT fmt);
   void DrawPartWithBlend(
       LoadedPart& part,
-      ID3D11RenderTargetView* sceneRtv,
+      ID3D11Texture2D* sceneTex,
+      const D3D11_TEXTURE2D_DESC& sceneDesc,
       AuxRenderTargets& activeAux,
+      bool sceneIsTransparent,
+      bool& ioUsingBlendPs,
+      ID3D11BlendState*& ioCurBlend,
       float opacity,
       float ledGlow,
       float cheekBlush,
@@ -389,6 +393,7 @@ class LangRigEngine {
   Microsoft::WRL::ComPtr<ID3D11SamplerState> samplerLinear_;
   Microsoft::WRL::ComPtr<ID3D11BlendState> blendPremul_;
   Microsoft::WRL::ComPtr<ID3D11BlendState> blendMultiply_;
+  Microsoft::WRL::ComPtr<ID3D11BlendState> blendScreen_;
   Microsoft::WRL::ComPtr<ID3D11BlendState> blendReplace_;
   Microsoft::WRL::ComPtr<ID3D11BlendState> blendWire_;
   Microsoft::WRL::ComPtr<ID3D11BlendState> blendNoColor_;

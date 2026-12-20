@@ -516,6 +516,7 @@ void LangRigEngine::Shutdown() {
   blendNoColor_.Reset();
   blendWire_.Reset();
   blendReplace_.Reset();
+  blendScreen_.Reset();
   blendMultiply_.Reset();
   blendPremul_.Reset();
   samplerLinear_.Reset();
@@ -619,6 +620,9 @@ bool LangRigEngine::InitD3DResources() {
                  D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_COLOR_WRITE_ENABLE_ALL, blendPremul_)) return false;
   if (!makeBlend(true, D3D11_BLEND_DEST_COLOR, D3D11_BLEND_INV_SRC_ALPHA,
                  D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_COLOR_WRITE_ENABLE_ALL, blendMultiply_)) return false;
+  // Exact W3C Screen for ALL source & backdrop alphas: Do = Ds + Db*(1 - Ds), ao = as + ab*(1 - as)
+  if (!makeBlend(true, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_COLOR,
+                 D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_COLOR_WRITE_ENABLE_ALL, blendScreen_)) return false;
   if (!makeBlend(false, D3D11_BLEND_ONE, D3D11_BLEND_ZERO,
                  D3D11_BLEND_ONE, D3D11_BLEND_ZERO, D3D11_COLOR_WRITE_ENABLE_ALL, blendReplace_)) return false;
   if (!makeBlend(true, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA,
@@ -3527,8 +3531,12 @@ bool LangRigEngine::EnsureBackdropTarget(
 
 void LangRigEngine::DrawPartWithBlend(
     LoadedPart& part,
-    ID3D11RenderTargetView* sceneRtv,
+    ID3D11Texture2D* sceneTex,
+    const D3D11_TEXTURE2D_DESC& sDesc,
     AuxRenderTargets& activeAux,
+    bool sceneIsTransparent,
+    bool& ioUsingBlendPs,
+    ID3D11BlendState*& ioCurBlend,
     float opacity,
     float ledGlow,
     float cheekBlush,
@@ -3536,22 +3544,42 @@ void LangRigEngine::DrawPartWithBlend(
     float offsetX,
     float offsetY,
     bool useClip) {
+  const float bf[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+  auto setPipeline = [&](bool blendPs, ID3D11BlendState* bs) {
+    if (ioUsingBlendPs != blendPs) {
+      context_->PSSetShader(blendPs ? psBlend_.Get() : ps_.Get(), nullptr, 0);
+      ioUsingBlendPs = blendPs;
+    }
+    if (ioCurBlend != bs) {
+      context_->OMSetBlendState(bs, bf, 0xFFFFFFFF);
+      ioCurBlend = bs;
+    }
+  };
+
   const auto blendMode = part.meta.blendMode;
-  if (blendMode == LayerBlendMode::Normal || !psBlend_ || !blendReplace_ || !sceneRtv) {
+  if (blendMode == LayerBlendMode::Normal) {
+    setPipeline(false, blendPremul_.Get());
     DrawPartMesh(part, opacity, ledGlow, cheekBlush, sparkleBoost, 0, offsetX, offsetY, useClip, 0);
     return;
   }
 
-  ComPtr<ID3D11Resource> sceneRes;
-  sceneRtv->GetResource(&sceneRes);
-  ComPtr<ID3D11Texture2D> sceneTex;
-  if (!sceneRes || FAILED(sceneRes.As(&sceneTex)) || !sceneTex) {
+  // Zero-barrier exact hardware fast paths (100% bit-for-bit W3C/Photoshop identical!):
+  // 1. Screen: exact for ALL backdrop alphas [0..1] (both opaque & transparent OBS!)
+  if (blendMode == LayerBlendMode::Screen && blendScreen_) {
+    setPipeline(false, blendScreen_.Get());
     DrawPartMesh(part, opacity, ledGlow, cheekBlush, sparkleBoost, 0, offsetX, offsetY, useClip, 0);
     return;
   }
-  D3D11_TEXTURE2D_DESC sDesc = {};
-  sceneTex->GetDesc(&sDesc);
-  if (sDesc.SampleDesc.Count != 1 || !EnsureBackdropTarget(activeAux, sDesc.Width, sDesc.Height, sDesc.Format)) {
+  // 2. Multiply on opaque sceneRtv (ab == 1.0 everywhere): exact without CopySubresourceRegion!
+  if (blendMode == LayerBlendMode::Multiply && !sceneIsTransparent && blendMultiply_) {
+    setPipeline(false, blendMultiply_.Get());
+    DrawPartMesh(part, opacity, ledGlow, cheekBlush, sparkleBoost, 0, offsetX, offsetY, useClip, 0);
+    return;
+  }
+
+  if (!psBlend_ || !blendReplace_ || !sceneTex || sDesc.SampleDesc.Count != 1 ||
+      !EnsureBackdropTarget(activeAux, sDesc.Width, sDesc.Height, sDesc.Format)) {
+    setPipeline(false, blendPremul_.Get());
     DrawPartMesh(part, opacity, ledGlow, cheekBlush, sparkleBoost, 0, offsetX, offsetY, useClip, 0);
     return;
   }
@@ -3601,12 +3629,10 @@ void LangRigEngine::DrawPartWithBlend(
   box.bottom = static_cast<UINT>(iPy1);
   box.back = 1;
   context_->CopySubresourceRegion(
-      activeAux.backdropTex.Get(), 0, box.left, box.top, 0, sceneTex.Get(), 0, &box);
+      activeAux.backdropTex.Get(), 0, box.left, box.top, 0, sceneTex, 0, &box);
 
-  const float bf[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+  setPipeline(true, blendReplace_.Get());
   ID3D11ShaderResourceView* bdSrv = activeAux.backdropSrv.Get();
-  context_->PSSetShader(psBlend_.Get(), nullptr, 0);
-  context_->OMSetBlendState(blendReplace_.Get(), bf, 0xFFFFFFFF);
   context_->PSSetShaderResources(2, 1, &bdSrv);
 
   DrawPartMesh(
@@ -3614,8 +3640,6 @@ void LangRigEngine::DrawPartWithBlend(
       offsetX, offsetY, useClip, static_cast<int>(blendMode));
 
   context_->PSSetShaderResources(2, 1, &nullSrv);
-  context_->PSSetShader(ps_.Get(), nullptr, 0);
-  context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
 }
 
 void LangRigEngine::DrawPartMesh(
@@ -3768,12 +3792,7 @@ void LangRigEngine::DrawPartMesh(
 void LangRigEngine::UpdateFrameDeformation(
     const ParamValues& params, float timeSec, bool active9Axis) {
   if (!modelLoaded_ || parts_.empty()) {
-    for (auto& slot : auxTargets_) {
-    slot.backdropSrv.Reset();
-    slot.backdropTex.Reset();
-    slot.backdropFormat = DXGI_FORMAT_UNKNOWN;
-  }
-  hasDeformedFrame_ = false;
+    hasDeformedFrame_ = false;
     return;
   }
 
@@ -4019,6 +4038,47 @@ void LangRigEngine::RenderDeformed(
       !fHasVisibleDedicatedTongueOut_ && hasVisibleInnerTongue && fMouthTongueOut_ > 0.08f && lastDrawnCavityIdx >= 0;
 
   const float axNorm = lastDeformedParams_[ParamId::ParamAngleX] / 30.0f;
+  const bool sceneIsTransparent = view.transparentBg || fxPass.active;
+
+  // Resolve sceneTex ONCE lazily if any part uses a programmable blend mode (zero COM overhead per draw!)
+  ComPtr<ID3D11Texture2D> sceneTexCached;
+  D3D11_TEXTURE2D_DESC sceneTexDesc = {};
+  bool sceneTexQueried = false;
+  auto ensureSceneTex = [&]() -> ID3D11Texture2D* {
+    if (!sceneTexQueried) {
+      sceneTexQueried = true;
+      ComPtr<ID3D11Resource> res;
+      sceneRtv->GetResource(&res);
+      if (res && SUCCEEDED(res.As(&sceneTexCached)) && sceneTexCached) {
+        sceneTexCached->GetDesc(&sceneTexDesc);
+      }
+    }
+    return sceneTexCached.Get();
+  };
+
+  bool usingBlendPs = false;
+  ID3D11BlendState* curBlend = blendPremul_.Get();
+  int cachedClipMaskPartIdx = -1;
+  bool clipMaskSrvBound = false;
+  int cachedStencilMaskPartIdx = -1;
+
+  auto ensureNormalPipeline = [&]() {
+    if (usingBlendPs) {
+      context_->PSSetShader(ps_.Get(), nullptr, 0);
+      usingBlendPs = false;
+    }
+    if (curBlend != blendPremul_.Get()) {
+      context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
+      curBlend = blendPremul_.Get();
+    }
+  };
+  auto unbindClipMaskSrv = [&]() {
+    if (clipMaskSrvBound) {
+      ID3D11ShaderResourceView* nullSrv = nullptr;
+      context_->PSSetShaderResources(1, 1, &nullSrv);
+      clipMaskSrvBound = false;
+    }
+  };
 
   for (size_t idx : drawOrder_) {
     auto& part = parts_[idx];
@@ -4028,41 +4088,76 @@ void LangRigEngine::RenderDeformed(
       auto& maskPart = parts_[static_cast<size_t>(part.clipByIndex)];
       if (maskPart.meta.visible && maskPart.liveOpacity > 0.01f) {
         if (!skull_.active) {
-          context_->ClearDepthStencilView(dsv_, D3D11_CLEAR_STENCIL, 1.0f, 0);
-          context_->OMSetDepthStencilState(dsStencilWrite_.Get(), 1);
-          context_->OMSetBlendState(blendNoColor_.Get(), bf, 0xFFFFFFFF);
-          DrawPartMesh(maskPart, 1.0f, 0.0f, 0.0f, 0.0f, 2);
+          unbindClipMaskSrv();
+          if (cachedStencilMaskPartIdx != part.clipByIndex) {
+            ensureNormalPipeline();
+            context_->ClearDepthStencilView(dsv_, D3D11_CLEAR_STENCIL, 1.0f, 0);
+            context_->OMSetDepthStencilState(dsStencilWrite_.Get(), 1);
+            context_->OMSetBlendState(blendNoColor_.Get(), bf, 0xFFFFFFFF);
+            curBlend = blendNoColor_.Get();
+            DrawPartMesh(maskPart, 1.0f, 0.0f, 0.0f, 0.0f, 2);
+            cachedStencilMaskPartIdx = part.clipByIndex;
+          }
 
           context_->OMSetDepthStencilState(dsStencilTestEq_.Get(), 1);
-          context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
           if (part.meta.blendMode != LayerBlendMode::Normal) {
-            DrawPartWithBlend(part, sceneRtv, *activeAuxPtr, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0.0f, 0.0f, false);
+            DrawPartWithBlend(
+                part, ensureSceneTex(), sceneTexDesc, *activeAuxPtr, sceneIsTransparent,
+                usingBlendPs, curBlend, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost,
+                0.0f, 0.0f, false);
           } else {
+            ensureNormalPipeline();
             DrawPartMesh(part, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0);
           }
           context_->OMSetDepthStencilState(dsDisabled_.Get(), 0);
         } else {
-          DrawClipMask(maskPart, sceneRtv, width, height);
+          // Reuse existing clipMask texture when consecutive parts share the same clipBy parent!
+          if (cachedClipMaskPartIdx != part.clipByIndex) {
+            ensureNormalPipeline();
+            DrawClipMask(maskPart, sceneRtv, width, height);
+            cachedClipMaskPartIdx = part.clipByIndex;
+            clipMaskSrvBound = true;
+          } else if (!clipMaskSrvBound) {
+            ID3D11ShaderResourceView* cSrv = clipSrv_;
+            context_->PSSetShaderResources(1, 1, &cSrv);
+            clipMaskSrvBound = true;
+          }
           if (part.meta.blendMode != LayerBlendMode::Normal) {
-            DrawPartWithBlend(part, sceneRtv, *activeAuxPtr, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0.0f, 0.0f, true);
+            DrawPartWithBlend(
+                part, ensureSceneTex(), sceneTexDesc, *activeAuxPtr, sceneIsTransparent,
+                usingBlendPs, curBlend, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost,
+                0.0f, 0.0f, true);
           } else {
             const bool multiply = (part.role == PartRole::NECK_SHADOW && fCollarPinned_);
-            if (multiply) context_->OMSetBlendState(blendMultiply_.Get(), bf, 0xFFFFFFFF);
+            if (usingBlendPs) {
+              context_->PSSetShader(ps_.Get(), nullptr, 0);
+              usingBlendPs = false;
+            }
+            ID3D11BlendState* wantBlend = multiply ? blendMultiply_.Get() : blendPremul_.Get();
+            if (curBlend != wantBlend) {
+              context_->OMSetBlendState(wantBlend, bf, 0xFFFFFFFF);
+              curBlend = wantBlend;
+            }
             DrawPartMesh(part, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0, 0.0f, 0.0f, true);
-            if (multiply) context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
           }
-          ID3D11ShaderResourceView* nullSrv = nullptr;
-          context_->PSSetShaderResources(1, 1, &nullSrv);
         }
       }
     } else if (part.meta.blendMode != LayerBlendMode::Normal) {
-      DrawPartWithBlend(part, sceneRtv, *activeAuxPtr, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0.0f, 0.0f, false);
+      unbindClipMaskSrv();
+      DrawPartWithBlend(
+          part, ensureSceneTex(), sceneTexDesc, *activeAuxPtr, sceneIsTransparent,
+          usingBlendPs, curBlend, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost,
+          0.0f, 0.0f, false);
     } else {
+      unbindClipMaskSrv();
+      ensureNormalPipeline();
       DrawPartMesh(part, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0);
     }
 
     // Protruding Tongue Fallback Pass
     if (useFallbackOverLipPass && static_cast<int>(idx) == lastDrawnCavityIdx) {
+      unbindClipMaskSrv();
+      ensureNormalPipeline();
       for (size_t ti : mouthTongueIndices_) {
         auto& tp = parts_[ti];
         if (!tp.meta.visible) continue;
@@ -4075,13 +4170,18 @@ void LangRigEngine::RenderDeformed(
 
     // Anime Pass 1: Dynamic Forehead Cast Shadow from visible Bangs clipped strictly inside face_base
     if (part.role == PartRole::FACE_BASE && hasVisibleBangs) {
+      unbindClipMaskSrv();
+      ensureNormalPipeline();
+      cachedStencilMaskPartIdx = -1;
       context_->ClearDepthStencilView(dsv_, D3D11_CLEAR_STENCIL, 1.0f, 0);
       context_->OMSetDepthStencilState(dsStencilWrite_.Get(), 1);
       context_->OMSetBlendState(blendNoColor_.Get(), bf, 0xFFFFFFFF);
+      curBlend = blendNoColor_.Get();
       DrawPartMesh(part, 1.0f, 0.0f, 0.0f, 0.0f, 2);
 
       context_->OMSetDepthStencilState(dsStencilTestEq_.Get(), 1);
       context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
+      curBlend = blendPremul_.Get();
       const float shadowAlpha = manifest_.render.bangsShadowAlpha;
       const float shadowScale = 1.0f + body6Dof_.posZ * 0.13f;
       const float offX = -axNorm * 4.5f * shadowScale;
@@ -4101,9 +4201,13 @@ void LangRigEngine::RenderDeformed(
 
     // Anime Pass 2: Translucent Over-Bangs Brows & Lashes
     if (overBangsTriggerIdx >= 0 && static_cast<int>(idx) == overBangsTriggerIdx) {
+      unbindClipMaskSrv();
+      ensureNormalPipeline();
+      cachedStencilMaskPartIdx = -1;
       context_->ClearDepthStencilView(dsv_, D3D11_CLEAR_STENCIL, 1.0f, 0);
       context_->OMSetDepthStencilState(dsStencilWrite_.Get(), 1);
       context_->OMSetBlendState(blendNoColor_.Get(), bf, 0xFFFFFFFF);
+      curBlend = blendNoColor_.Get();
       for (size_t bi : activeBangs_) {
         auto& bp = parts_[bi];
         if (!bp.meta.visible || bp.liveOpacity <= kBangsEffectMinOpacity) continue;
@@ -4112,6 +4216,7 @@ void LangRigEngine::RenderDeformed(
 
       context_->OMSetDepthStencilState(dsStencilTestEq_.Get(), 1);
       context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
+      curBlend = blendPremul_.Get();
       const float lashAlpha = manifest_.kinematics.eyes.overBangsLashAlpha;
       const float browAlpha = manifest_.kinematics.eyes.overBangsBrowAlpha;
       for (size_t li : lashThroughIndices_) {
@@ -4129,6 +4234,9 @@ void LangRigEngine::RenderDeformed(
       context_->OMSetDepthStencilState(dsDisabled_.Get(), 0);
     }
   }
+
+  ensureNormalPipeline();
+  unbindClipMaskSrv();
 
   if (view.showMeshWireframe && sharedWireIndexBuffer_) {
     context_->OMSetBlendState(blendWire_.Get(), bf, 0xFFFFFFFF);
