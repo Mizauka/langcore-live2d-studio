@@ -877,136 +877,6 @@
 			"Name": "右臂 摆动"
 		},
 		{
-			"Id": "ParamEar19HeadFinLFront341",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_L_front 耳朵 8 第 1 段"
-		},
-		{
-			"Id": "ParamEar19HeadFinLFront342",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_L_front 耳朵 8 第 2 段"
-		},
-		{
-			"Id": "ParamEar19HeadFinLFront34Y",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_L_front 耳朵 8 弹跳"
-		},
-		{
-			"Id": "ParamEar19HeadFinRFront331",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_R_front 耳朵 7 第 1 段"
-		},
-		{
-			"Id": "ParamEar19HeadFinRFront332",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_R_front 耳朵 7 第 2 段"
-		},
-		{
-			"Id": "ParamEar19HeadFinRFront33Y",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_R_front 耳朵 7 弹跳"
-		},
-		{
-			"Id": "ParamEar19HeadFinLFluff321",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_L_fluff 耳朵 6 第 1 段"
-		},
-		{
-			"Id": "ParamEar19HeadFinLFluff322",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_L_fluff 耳朵 6 第 2 段"
-		},
-		{
-			"Id": "ParamEar19HeadFinLFluff32Y",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_L_fluff 耳朵 6 弹跳"
-		},
-		{
-			"Id": "ParamEar19HeadFinRFluff311",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_R_fluff 耳朵 5 第 1 段"
-		},
-		{
-			"Id": "ParamEar19HeadFinRFluff312",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_R_fluff 耳朵 5 第 2 段"
-		},
-		{
-			"Id": "ParamEar19HeadFinRFluff31Y",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_R_fluff 耳朵 5 弹跳"
-		},
-		{
-			"Id": "ParamEar18HeadFinLBack301",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_L_back 耳朵 4 第 1 段"
-		},
-		{
-			"Id": "ParamEar18HeadFinLBack302",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_L_back 耳朵 4 第 2 段"
-		},
-		{
-			"Id": "ParamEar18HeadFinLBack30Y",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_L_back 耳朵 4 弹跳"
-		},
-		{
-			"Id": "ParamEar18HeadFinRBack291",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_R_back 耳朵 3 第 1 段"
-		},
-		{
-			"Id": "ParamEar18HeadFinRBack292",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_R_back 耳朵 3 第 2 段"
-		},
-		{
-			"Id": "ParamEar18HeadFinRBack29Y",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "head_fin_R_back 耳朵 3 弹跳"
-		},
-		{
-			"Id": "ParamAnimalTail11TailLeft81",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "tail_left 尾巴 2 第 1 段"
-		},
-		{
-			"Id": "ParamAnimalTail11TailLeft82",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "tail_left 尾巴 2 第 2 段"
-		},
-		{
-			"Id": "ParamAnimalTail11TailLeft83",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "tail_left 尾巴 2 第 3 段"
-		},
-		{
-			"Id": "ParamAnimalTail11TailLeft8Y",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "tail_left 尾巴 2 弹跳"
-		},
-		{
-			"Id": "ParamAnimalTail6Tail71",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "tail 尾巴 1 第 1 段"
-		},
-		{
-			"Id": "ParamAnimalTail6Tail72",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "tail 尾巴 1 第 2 段"
-		},
-		{
-			"Id": "ParamAnimalTail6Tail73",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "tail 尾巴 1 第 3 段"
-		},
-		{
-			"Id": "ParamAnimalTail6Tail7Y",
-			"GroupId": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"Name": "tail 尾巴 1 弹跳"
-		},
-		{
 			"Id": "ParamCheek",
 			"GroupId": "modifier:m23:706172616d657465722d666f6c6465723a506172616d47726f757046616365",
 			"Name": "脸红"
@@ -1099,11 +969,6 @@
 			"Name": "物理"
 		},
 		{
-			"Id": "modifier:m22:706172616d657465722d666f6c6465723a506172616d47726f757050687973696373",
-			"GroupId": "",
-			"Name": "物理"
-		},
-		{
 			"Id": "modifier:m23:706172616d657465722d666f6c6465723a506172616d47726f757046616365",
 			"GroupId": "",
 			"Name": "面部"
@@ -1142,10 +1007,6 @@
 		{
 			"Id": "PartHairBack",
 			"Name": "后发"
-		},
-		{
-			"Id": "PartHeadAccessories_2",
-			"Name": "头部附件"
 		}
 	],
 	"CombinedParameters": [
