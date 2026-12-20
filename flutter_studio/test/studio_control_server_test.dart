@@ -1,0 +1,211 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:qitide_studio/models/studio_models.dart';
+import 'package:qitide_studio/services/studio_control_server.dart';
+
+class _MockDelegate implements StudioControlDelegate {
+  String expression = 'default';
+  String state = 'idle';
+  final Map<String, double> params = {};
+  final List<String> actions = [];
+  final List<ControlLogEntry> logs = [];
+  Map<String, dynamic> rig = {
+    'format': 'langcore-rig',
+    'version': '1.0.0',
+    'kinematics': {
+      'hair': {'backGravityRelax': 0.8},
+    },
+  };
+
+  @override
+  Map<String, dynamic> getControlStatusSnapshot() => {
+        'semanticState': state,
+        'activeExpression': expression,
+        'engineReady': true,
+      };
+
+  @override
+  Future<Map<String, dynamic>> getRigManifest() async => rig;
+
+  @override
+  Future<Map<String, dynamic>> patchRigDotPath(
+    String path,
+    Object? value, {
+    bool save = false,
+  }) async {
+    actions.add('patch:$path=$value:save=$save');
+    return {'ok': true, 'path': path, 'value': value, 'saved': save};
+  }
+
+  @override
+  Future<Map<String, dynamic>> reloadRig() async {
+    actions.add('reload');
+    return {'ok': true};
+  }
+
+  @override
+  Future<Map<String, dynamic>> loadRigPath(String path) async {
+    actions.add('load:$path');
+    return {'ok': true, 'path': path};
+  }
+
+  @override
+  Future<Map<String, dynamic>> saveRig() async {
+    actions.add('save');
+    return {'ok': true};
+  }
+
+  @override
+  Future<void> applyParamsPatch(
+    Map<String, double> patch, {
+    bool resetOthers = false,
+  }) async {
+    if (resetOthers) params.clear();
+    params.addAll(patch);
+  }
+
+  @override
+  Future<void> setExpressionById(String id) async {
+    expression = id;
+  }
+
+  @override
+  Future<void> triggerEarTwitch(String side, {double strength = 1.0}) async {
+    actions.add('ear:$side:$strength');
+  }
+
+  @override
+  Future<void> triggerTailWag({double strength = 1.0}) async {
+    actions.add('tail:$strength');
+  }
+
+  @override
+  Future<void> applyPartsPatch(Map<String, Map<String, dynamic>> parts) async {
+    actions.add('parts:${parts.keys.join(',')}');
+  }
+
+  @override
+  Future<void> applyPhysicsPatch(
+    Map<String, dynamic> patch, {
+    bool reset = false,
+  }) async {
+    actions.add(reset ? 'physics:reset' : 'physics:patch');
+  }
+
+  @override
+  Future<void> applyViewPatch(Map<String, dynamic> patch) async {
+    actions.add('view:${patch.keys.join(',')}');
+  }
+
+  @override
+  Future<Map<String, dynamic>> handleVtsAction(Map<String, dynamic> body) async {
+    actions.add('vts:${body['action']}');
+    return {'ok': true};
+  }
+
+  @override
+  Future<Map<String, dynamic>> renderPosePng(Map<String, dynamic> body) async {
+    actions.add('render');
+    return {'ok': true, 'path': 'mock_pose.png', 'width': 640, 'height': 800};
+  }
+
+  @override
+  Future<Map<String, dynamic>> captureUiScreenshot(Map<String, dynamic> body) async {
+    actions.add('screenshot');
+    return {'ok': true, 'path': 'mock_ui.png', 'width': 1440, 'height': 900};
+  }
+
+  @override
+  void setSemanticState(String nextState) {
+    state = nextState;
+  }
+
+  @override
+  void recordControlLog(ControlLogEntry entry) {
+    logs.add(entry);
+  }
+}
+
+Future<(int, Map<String, dynamic>)> _httpJson(
+  String method,
+  String url, [
+  Map<String, dynamic>? body,
+]) async {
+  final client = HttpClient();
+  try {
+    final uri = Uri.parse(url);
+    final req = await client.openUrl(method, uri);
+    if (body != null) {
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode(body));
+    }
+    final res = await req.close();
+    final raw = await utf8.decoder.bind(res).join();
+    return (res.statusCode, jsonDecode(raw) as Map<String, dynamic>);
+  } finally {
+    client.close(force: true);
+  }
+}
+
+void main() {
+  test('StudioControlServer serves Agent Driver and LangRig Studio endpoints', () async {
+    final delegate = _MockDelegate();
+    final server = StudioControlServer(delegate: delegate, preferredPort: 0);
+    expect(await server.start(portOverride: 0), isTrue);
+    addTearDown(() async => server.stop());
+
+    final base = server.baseUrl;
+
+    final (s1, status) = await _httpJson('GET', '$base/api/agent/status');
+    expect(s1, 200);
+    expect(status['ok'], isTrue);
+    expect(status['activeExpression'], 'default');
+
+    final (s2, _) = await _httpJson('POST', '$base/api/rig/expression', {'id': 'surprised'});
+    expect(s2, 200);
+    expect(delegate.expression, 'surprised');
+
+    final (s3, _) = await _httpJson('POST', '$base/api/rig/params', {
+      'params': {'ParamAngleZ': 18.5, 'ParamMouthTongueOut': 0.75},
+    });
+    expect(s3, 200);
+    expect(delegate.params['ParamAngleZ'], 18.5);
+    expect(delegate.params['ParamMouthTongueOut'], 0.75);
+
+    final (s4, patchRes) = await _httpJson('POST', '$base/api/rig/patch', {
+      'path': 'kinematics.hair.backGravityRelax',
+      'value': 0.85,
+      'save': true,
+    });
+    expect(s4, 200);
+    expect(patchRes['ok'], isTrue);
+    expect(delegate.actions, contains('patch:kinematics.hair.backGravityRelax=0.85:save=true'));
+
+    final (s5, _) = await _httpJson('POST', '$base/api/rig/ear-twitch', {'side': 'L', 'strength': 1.0});
+    final (s6, _) = await _httpJson('POST', '$base/api/rig/tail-wag', {'strength': 0.9});
+    expect(s5, 200);
+    expect(s6, 200);
+    expect(delegate.actions, contains('ear:L:1.0'));
+    expect(delegate.actions, contains('tail:0.9'));
+
+    final (s7, renderRes) = await _httpJson('POST', '$base/api/studio/render', {'transparent': true});
+    expect(s7, 200);
+    expect(renderRes['path'], 'mock_pose.png');
+
+    final (s8, performRes) = await _httpJson('POST', '$base/api/agent/perform', {
+      'expression': 'happy',
+      'speech': {'text': '你好呀', 'durationSec': 0.4},
+      'mode': 'interrupt',
+    });
+    expect(s8, 200);
+    expect(performRes['ok'], isTrue);
+    expect(delegate.expression, 'happy');
+
+    final (s9, _) = await _httpJson('POST', '$base/api/agent/interrupt', {'resetState': true});
+    expect(s9, 200);
+    expect(delegate.state, 'idle');
+    expect(delegate.logs.length, greaterThanOrEqualTo(9));
+  });
+}

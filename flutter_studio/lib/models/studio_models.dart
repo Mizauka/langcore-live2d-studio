@@ -1,0 +1,553 @@
+import 'dart:collection';
+
+enum BackdropMode {
+  valance,
+  studio,
+  dark,
+  chroma,
+  transparent,
+}
+
+class ParamSpec {
+  const ParamSpec({
+    required this.id,
+    required this.labelZh,
+    required this.labelEn,
+    required this.group,
+    required this.min,
+    required this.max,
+    this.defaultValue = 0.0,
+    this.step = 0.01,
+  });
+
+  final String id;
+  final String labelZh;
+  final String labelEn;
+  final String group;
+  final double min;
+  final double max;
+  final double defaultValue;
+  final double step;
+}
+
+const List<ParamSpec> kStudioParamSpecs = [
+  // Head & Body
+  ParamSpec(id: 'ParamAngleX', labelZh: '头部左右转 (Yaw)', labelEn: 'Head Yaw X', group: 'head', min: -30, max: 30, step: 0.5),
+  ParamSpec(id: 'ParamAngleY', labelZh: '头部上下抬低 (Pitch)', labelEn: 'Head Pitch Y', group: 'head', min: -30, max: 30, step: 0.5),
+  ParamSpec(id: 'ParamAngleZ', labelZh: '头部歪头 (Roll)', labelEn: 'Head Roll Z', group: 'head', min: -30, max: 30, step: 0.5),
+  ParamSpec(id: 'ParamBodyAngleX', labelZh: '身体左右转', labelEn: 'Body Angle X', group: 'head', min: -10, max: 10, step: 0.2),
+  ParamSpec(id: 'ParamBodyAngleY', labelZh: '身体前后倾', labelEn: 'Body Angle Y', group: 'head', min: -10, max: 10, step: 0.2),
+  ParamSpec(id: 'ParamBodyAngleZ', labelZh: '身体左右倾', labelEn: 'Body Angle Z', group: 'head', min: -10, max: 10, step: 0.2),
+  ParamSpec(id: 'ParamBodyPosX', labelZh: '身体横向位移', labelEn: 'Body Pos X', group: 'head', min: -1, max: 1),
+  ParamSpec(id: 'ParamBodyPosY', labelZh: '身体纵向位移', labelEn: 'Body Pos Y', group: 'head', min: -1, max: 1),
+  ParamSpec(id: 'ParamBodyPosZ', labelZh: '身体前后景深', labelEn: 'Body Pos Z', group: 'head', min: -1, max: 1),
+  ParamSpec(id: 'ParamBreath', labelZh: '呼吸', labelEn: 'Breath', group: 'head', min: 0, max: 1, defaultValue: 0.5),
+
+  // Eyes & Brows
+  ParamSpec(id: 'ParamEyeLOpen', labelZh: '左眼开合', labelEn: 'Eye L Open', group: 'eyes', min: 0, max: 1.25, defaultValue: 1.0),
+  ParamSpec(id: 'ParamEyeROpen', labelZh: '右眼开合', labelEn: 'Eye R Open', group: 'eyes', min: 0, max: 1.25, defaultValue: 1.0),
+  ParamSpec(id: 'ParamEyeLSmile', labelZh: '左眼笑眼', labelEn: 'Eye L Smile', group: 'eyes', min: 0, max: 1),
+  ParamSpec(id: 'ParamEyeRSmile', labelZh: '右眼笑眼', labelEn: 'Eye R Smile', group: 'eyes', min: 0, max: 1),
+  ParamSpec(id: 'ParamEyeBallX', labelZh: '视线左右', labelEn: 'Eye Gaze X', group: 'eyes', min: -1, max: 1),
+  ParamSpec(id: 'ParamEyeBallY', labelZh: '视线上下', labelEn: 'Eye Gaze Y', group: 'eyes', min: -1, max: 1),
+  ParamSpec(id: 'ParamEyeStarry', labelZh: '星星眼高光', labelEn: 'Starry Eyes', group: 'eyes', min: 0, max: 1),
+  ParamSpec(id: 'ParamBrowLY', labelZh: '左眉上下', labelEn: 'Brow L Y', group: 'eyes', min: -1, max: 1),
+  ParamSpec(id: 'ParamBrowRY', labelZh: '右眉上下', labelEn: 'Brow R Y', group: 'eyes', min: -1, max: 1),
+  ParamSpec(id: 'ParamBrowLAngle', labelZh: '左眉角度', labelEn: 'Brow L Angle', group: 'eyes', min: -1, max: 1),
+  ParamSpec(id: 'ParamBrowRAngle', labelZh: '右眉角度', labelEn: 'Brow R Angle', group: 'eyes', min: -1, max: 1),
+  ParamSpec(id: 'ParamCheek', labelZh: '脸红腮红', labelEn: 'Cheek Blush', group: 'eyes', min: 0, max: 1),
+
+  // Mouth & Tongue (VBridger)
+  ParamSpec(id: 'ParamMouthOpenY', labelZh: '张嘴程度', labelEn: 'Mouth Open Y', group: 'mouth', min: 0, max: 1),
+  ParamSpec(id: 'ParamMouthForm', labelZh: '嘴角笑/撇', labelEn: 'Mouth Form', group: 'mouth', min: -1, max: 1, defaultValue: 0.25),
+  ParamSpec(id: 'ParamMouthFunnel', labelZh: '圆嘴 O/U', labelEn: 'Mouth Funnel', group: 'mouth', min: 0, max: 1),
+  ParamSpec(id: 'ParamMouthPucker', labelZh: '嘟嘴收拢', labelEn: 'Mouth Pucker', group: 'mouth', min: 0, max: 1),
+  ParamSpec(id: 'ParamMouthX', labelZh: '嘴巴左右偏移', labelEn: 'Mouth Shift X', group: 'mouth', min: -1, max: 1),
+  ParamSpec(id: 'ParamMouthTongueOut', labelZh: '吐舌头', labelEn: 'Tongue Out', group: 'mouth', min: 0, max: 1),
+  ParamSpec(id: 'ParamMouthPress', labelZh: '抿嘴紧闭', labelEn: 'Mouth Press', group: 'mouth', min: 0, max: 1),
+  ParamSpec(id: 'ParamMouthShrug', labelZh: '嘴唇耸起', labelEn: 'Mouth Shrug', group: 'mouth', min: 0, max: 1),
+  ParamSpec(id: 'ParamMouthUpperUp', labelZh: '上唇上扬', labelEn: 'Upper Lip Up', group: 'mouth', min: 0, max: 1),
+  ParamSpec(id: 'ParamMouthLowerDown', labelZh: '下唇下压', labelEn: 'Lower Lip Down', group: 'mouth', min: 0, max: 1),
+  ParamSpec(id: 'ParamCheekPuff', labelZh: '鼓腮帮', labelEn: 'Cheek Puff', group: 'mouth', min: 0, max: 1),
+  ParamSpec(id: 'ParamNoseSneer', labelZh: '皱鼻', labelEn: 'Nose Sneer', group: 'mouth', min: 0, max: 1),
+
+  // Independent Ears & Tail
+  ParamSpec(id: 'ParamEarL', labelZh: '左耳立起/耷拉', labelEn: 'Left Ear Pose', group: 'ears_tail', min: -1, max: 1),
+  ParamSpec(id: 'ParamEarR', labelZh: '右耳立起/耷拉', labelEn: 'Right Ear Pose', group: 'ears_tail', min: -1, max: 1),
+  ParamSpec(id: 'ParamTailSide', labelZh: '尾巴朝向 (左↔右)', labelEn: 'Tail Side (L↔R)', group: 'ears_tail', min: -1, max: 1, defaultValue: 1.0),
+  ParamSpec(id: 'ParamTailPos', labelZh: '尾巴水平位置', labelEn: 'Tail Pos', group: 'ears_tail', min: -1, max: 1),
+  ParamSpec(id: 'ParamTailHeight', labelZh: '尾巴抬高/垂下', labelEn: 'Tail Height', group: 'ears_tail', min: -1, max: 1),
+  ParamSpec(id: 'ParamTailSway', labelZh: '尾巴摆动', labelEn: 'Tail Sway', group: 'ears_tail', min: -1, max: 1),
+
+  // Arms & Secondary
+  ParamSpec(id: 'ParamArmL', labelZh: '左臂摆动', labelEn: 'Arm L', group: 'body', min: -1, max: 1),
+  ParamSpec(id: 'ParamArmR', labelZh: '右臂摆动', labelEn: 'Arm R', group: 'body', min: -1, max: 1),
+  ParamSpec(id: 'ParamBustY', labelZh: '胸部纵向晃动', labelEn: 'Bust Y', group: 'body', min: -1, max: 1),
+  ParamSpec(id: 'ParamBustX', labelZh: '胸部横向晃动', labelEn: 'Bust X', group: 'body', min: -1, max: 1),
+  ParamSpec(id: 'ParamHairFront', labelZh: '前发摆动', labelEn: 'Hair Front', group: 'body', min: -1, max: 1),
+  ParamSpec(id: 'ParamHairSide1', labelZh: '侧发主段', labelEn: 'Hair Side 1', group: 'body', min: -1, max: 1),
+  ParamSpec(id: 'ParamHairBack1', labelZh: '后发主段', labelEn: 'Hair Back 1', group: 'body', min: -1, max: 1),
+  ParamSpec(id: 'ParamAhoge', labelZh: '呆毛晃动', labelEn: 'Ahoge', group: 'body', min: -1, max: 1),
+];
+
+Map<String, double> createDefaultParamsMap() {
+  final map = <String, double>{};
+  for (final s in kStudioParamSpecs) {
+    map[s.id] = s.defaultValue;
+  }
+  return map;
+}
+
+class EngineStatus {
+  const EngineStatus({
+    this.engine = 'LangRig v1',
+    this.format = 'langcore-rig',
+    this.renderer = 'LangRig Native (C++20 / Direct3D 11)',
+    this.rigVersion = '',
+    this.modelLoaded = false,
+    this.modelName = '',
+    this.modelPath = '',
+    this.partCount = 0,
+    this.parameterCount = 68,
+    this.expressions = const [
+      'default',
+      'happy',
+      'focused',
+      'amused',
+      'sleepy',
+      'shy',
+      'surprised',
+      'smug',
+    ],
+    this.fps = 60.0,
+    this.hotReloadCount = 0,
+    this.message = '',
+  });
+
+  final String engine;
+  final String format;
+  final String renderer;
+  final String rigVersion;
+  final bool modelLoaded;
+  final String modelName;
+  final String modelPath;
+  final int partCount;
+  final int parameterCount;
+  final List<String> expressions;
+  final double fps;
+  final int hotReloadCount;
+  final String message;
+
+  factory EngineStatus.fromJson(Map<String, dynamic> j) {
+    final exprRaw = j['expressions'];
+    final exprs = exprRaw is List
+        ? exprRaw.map((e) => e.toString()).toList()
+        : const [
+            'default',
+            'happy',
+            'focused',
+            'amused',
+            'sleepy',
+            'shy',
+            'surprised',
+            'smug',
+          ];
+    return EngineStatus(
+      engine: (j['engine'] ?? 'LangRig v1').toString(),
+      format: (j['format'] ?? 'langcore-rig').toString(),
+      renderer: (j['renderer'] ?? 'LangRig Native (C++20 / Direct3D 11)')
+          .toString(),
+      rigVersion: (j['rigVersion'] ?? '').toString(),
+      modelLoaded: j['modelLoaded'] == true,
+      modelName: (j['modelName'] ?? '').toString(),
+      modelPath: (j['modelPath'] ?? '').toString(),
+      partCount: (j['partCount'] as num?)?.toInt() ?? 0,
+      parameterCount: (j['parameterCount'] as num?)?.toInt() ?? 68,
+      expressions: exprs,
+      fps: (j['fps'] as num?)?.toDouble() ?? 60.0,
+      hotReloadCount: (j['hotReloadCount'] as num?)?.toInt() ?? 0,
+      message: (j['message'] ?? '').toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'engine': engine,
+    'format': format,
+    'renderer': renderer,
+    'rigVersion': rigVersion,
+    'modelLoaded': modelLoaded,
+    'modelName': modelName,
+    'modelPath': modelPath,
+    'partCount': partCount,
+    'parameterCount': parameterCount,
+    'expressions': expressions,
+    'fps': double.parse(fps.toStringAsFixed(1)),
+    'hotReloadCount': hotReloadCount,
+    'message': message,
+  };
+}
+
+class VtsStatus {
+  const VtsStatus({
+    this.connected = false,
+    this.receiving = false,
+    this.faceFound = false,
+    this.iphoneIp = '',
+    this.iphonePort = 21412,
+    this.listenPort = 0,
+    this.pps = 0,
+    this.pcIps = const [],
+    this.lastError,
+  });
+
+  final bool connected;
+  final bool receiving;
+  final bool faceFound;
+  final String iphoneIp;
+  final int iphonePort;
+  final int listenPort;
+  final int pps;
+  final List<String> pcIps;
+  final String? lastError;
+
+  factory VtsStatus.fromJson(Map<String, dynamic> j) {
+    final ips = j['pcIps'] is List
+        ? (j['pcIps'] as List).map((e) => e.toString()).toList()
+        : const <String>[];
+    return VtsStatus(
+      connected: j['connected'] == true,
+      receiving: j['receiving'] == true,
+      faceFound: j['faceFound'] == true,
+      iphoneIp: (j['iphoneIp'] ?? '').toString(),
+      iphonePort: (j['iphonePort'] as num?)?.toInt() ?? 21412,
+      listenPort: (j['listenPort'] as num?)?.toInt() ?? 0,
+      pps: (j['pps'] as num?)?.toInt() ?? 0,
+      pcIps: ips,
+      lastError: j['lastError']?.toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'connected': connected,
+    'receiving': receiving,
+    'faceFound': faceFound,
+    'iphoneIp': iphoneIp,
+    'iphonePort': iphonePort,
+    'listenPort': listenPort,
+    'pps': pps,
+    'pcIps': pcIps,
+    'lastError': lastError,
+  };
+}
+
+class PartItem {
+  PartItem({
+    required this.id,
+    required this.name,
+    required this.nameZh,
+    required this.group,
+    required this.zIndex,
+    required this.visible,
+    required this.opacity,
+    this.clipBy,
+  });
+
+  final String id;
+  final String name;
+  final String nameZh;
+  final String group;
+  final double zIndex;
+  bool visible;
+  double opacity;
+  final String? clipBy;
+
+  factory PartItem.fromJson(Map<String, dynamic> j) => PartItem(
+    id: (j['id'] ?? '').toString(),
+    name: (j['name'] ?? j['id'] ?? '').toString(),
+    nameZh: (j['nameZh'] ?? j['name'] ?? j['id'] ?? '').toString(),
+    group: (j['group'] ?? 'body').toString(),
+    zIndex: (j['zIndex'] as num?)?.toDouble() ?? 0,
+    visible: j['visible'] != false,
+    opacity: (j['opacity'] as num?)?.toDouble() ?? 1.0,
+    clipBy: j['clipBy']?.toString(),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'nameZh': nameZh,
+    'group': group,
+    'zIndex': zIndex,
+    'visible': visible,
+    'opacity': opacity,
+    if (clipBy != null) 'clipBy': clipBy,
+  };
+}
+
+class PhysicsSettings {
+  PhysicsSettings({
+    this.enabled = true,
+    this.hairStiffness = 1.0,
+    this.hairDamping = 0.72,
+    this.eyeJellyIntensity = 1.0,
+    this.clothIntensity = 1.15,
+    this.earBounce = 1.1,
+    this.bustIntensity = 1.0,
+    this.bustSoftness = 1.0,
+    this.breathEnabled = true,
+    this.breathSpeed = 1.0,
+    this.breathAmp = 1.0,
+    this.autoBlink = true,
+    this.blinkInterval = 3.4,
+    this.ledPulse = true,
+  });
+
+  bool enabled;
+  double hairStiffness;
+  double hairDamping;
+  double eyeJellyIntensity;
+  double clothIntensity;
+  double earBounce;
+  double bustIntensity;
+  double bustSoftness;
+  bool breathEnabled;
+  double breathSpeed;
+  double breathAmp;
+  bool autoBlink;
+  double blinkInterval;
+  bool ledPulse;
+
+  Map<String, dynamic> toJson() => {
+    'enabled': enabled,
+    'hairStiffness': hairStiffness,
+    'hairDamping': hairDamping,
+    'eyeJellyIntensity': eyeJellyIntensity,
+    'clothIntensity': clothIntensity,
+    'earBounce': earBounce,
+    'bustIntensity': bustIntensity,
+    'bustSoftness': bustSoftness,
+    'breathEnabled': breathEnabled,
+    'breathSpeed': breathSpeed,
+    'breathAmp': breathAmp,
+    'autoBlink': autoBlink,
+    'blinkInterval': blinkInterval,
+    'ledPulse': ledPulse,
+  };
+
+  void applyPatch(Map<String, dynamic> j) {
+    if (j['enabled'] is bool) enabled = j['enabled'] as bool;
+    if (j['hairStiffness'] is num) hairStiffness = (j['hairStiffness'] as num).toDouble();
+    if (j['hairDamping'] is num) hairDamping = (j['hairDamping'] as num).toDouble();
+    if (j['eyeJellyIntensity'] is num) eyeJellyIntensity = (j['eyeJellyIntensity'] as num).toDouble();
+    if (j['clothIntensity'] is num) clothIntensity = (j['clothIntensity'] as num).toDouble();
+    if (j['earBounce'] is num) earBounce = (j['earBounce'] as num).toDouble();
+    if (j['bustIntensity'] is num) bustIntensity = (j['bustIntensity'] as num).toDouble();
+    if (j['bustSoftness'] is num) bustSoftness = (j['bustSoftness'] as num).toDouble();
+    if (j['breathEnabled'] is bool) breathEnabled = j['breathEnabled'] as bool;
+    if (j['breathSpeed'] is num) breathSpeed = (j['breathSpeed'] as num).toDouble();
+    if (j['breathAmp'] is num) breathAmp = (j['breathAmp'] as num).toDouble();
+    if (j['autoBlink'] is bool) autoBlink = j['autoBlink'] as bool;
+    if (j['blinkInterval'] is num) blinkInterval = (j['blinkInterval'] as num).toDouble();
+    if (j['ledPulse'] is bool) ledPulse = j['ledPulse'] as bool;
+  }
+}
+
+class ViewSettings {
+  ViewSettings({
+    this.zoom = 1.02,
+    this.panX = 0.0,
+    this.panY = 0.0,
+    this.backdrop = BackdropMode.valance,
+    this.showMeshWireframe = false,
+    this.head9AxisEnabled = true,
+    this.gazeFollowCursor = true,
+    this.renderPaused = false,
+  });
+
+  double zoom;
+  double panX;
+  double panY;
+  BackdropMode backdrop;
+  bool showMeshWireframe;
+  bool head9AxisEnabled;
+  bool gazeFollowCursor;
+  bool renderPaused;
+
+  Map<String, dynamic> toEngineJson({required String valanceBgHex}) {
+    final bool transparent =
+        backdrop == BackdropMode.transparent || backdrop == BackdropMode.valance;
+    final String bgHex = switch (backdrop) {
+      BackdropMode.valance => valanceBgHex,
+      BackdropMode.studio => '#F4F6FB',
+      BackdropMode.dark => '#0E1526',
+      BackdropMode.chroma => '#00B140',
+      BackdropMode.transparent => '#000000',
+    };
+    return {
+      'zoom': zoom,
+      'panX': panX,
+      'panY': panY,
+      'bgHex': bgHex,
+      'transparent': transparent,
+      'showMeshWireframe': showMeshWireframe,
+      'head9AxisEnabled': head9AxisEnabled,
+      'renderPaused': renderPaused,
+    };
+  }
+
+  Map<String, dynamic> toStatusJson() => {
+    'zoom': double.parse(zoom.toStringAsFixed(3)),
+    'panX': double.parse(panX.toStringAsFixed(3)),
+    'panY': double.parse(panY.toStringAsFixed(3)),
+    'backdrop': backdrop.name,
+    'showMeshWireframe': showMeshWireframe,
+    'head9AxisEnabled': head9AxisEnabled,
+    'gazeFollowCursor': gazeFollowCursor,
+    'renderPaused': renderPaused,
+  };
+}
+
+class VtsConfig {
+  VtsConfig({
+    this.mirror = true,
+    this.smoothing = 0.35,
+    this.headSensitivity = 1.15,
+    this.eyeSensitivity = 1.15,
+    this.mouthSensitivity = 1.15,
+  });
+
+  bool mirror;
+  double smoothing;
+  double headSensitivity;
+  double eyeSensitivity;
+  double mouthSensitivity;
+
+  Map<String, dynamic> toJson() => {
+    'mirror': mirror,
+    'smoothing': smoothing,
+    'headSensitivity': headSensitivity,
+    'eyeSensitivity': eyeSensitivity,
+    'mouthSensitivity': mouthSensitivity,
+  };
+}
+
+class KinematicsSettings {
+  KinematicsSettings({
+    this.neckRollFollow = 0.08,
+    this.neckOverTabRoll = 0.12,
+    this.neckFollowX = 0.025,
+    this.neckUprightOnBodyRoll = 1.0,
+    this.neckPitchLengthScale = 0.08,
+    this.neckCollarPinned = true,
+    this.headRollScale = 0.65,
+    this.headNoseProfileShadow = true,
+    this.headFaceTurnPlaneShade = true,
+    this.hairBackGravityRelax = 0.80,
+    this.hairSideGravityRelax = 0.58,
+    this.hairChestDarkConstantWidth = true,
+    this.mouthTongueOutMinOpen = 0.30,
+    this.mouthNoTeeth = true,
+    this.eyesOverBangsLashAlpha = 0.28,
+    this.eyesOverBangsBrowAlpha = 0.68,
+  });
+
+  double neckRollFollow;
+  double neckOverTabRoll;
+  double neckFollowX;
+  double neckUprightOnBodyRoll;
+  double neckPitchLengthScale;
+  bool neckCollarPinned;
+  double headRollScale;
+  bool headNoseProfileShadow;
+  bool headFaceTurnPlaneShade;
+  double hairBackGravityRelax;
+  double hairSideGravityRelax;
+  bool hairChestDarkConstantWidth;
+  double mouthTongueOutMinOpen;
+  bool mouthNoTeeth;
+  double eyesOverBangsLashAlpha;
+  double eyesOverBangsBrowAlpha;
+
+  void loadFromRigJson(Map<String, dynamic> rig) {
+    final kin = rig['kinematics'];
+    if (kin is! Map<String, dynamic>) return;
+    final neck = kin['neck'] as Map<String, dynamic>?;
+    if (neck != null) {
+      neckRollFollow = (neck['rollFollow'] as num?)?.toDouble() ?? neckRollFollow;
+      neckOverTabRoll = (neck['overTabRoll'] as num?)?.toDouble() ?? neckOverTabRoll;
+      neckFollowX = (neck['followX'] as num?)?.toDouble() ?? neckFollowX;
+      neckUprightOnBodyRoll =
+          (neck['uprightOnBodyRoll'] as num?)?.toDouble() ?? neckUprightOnBodyRoll;
+      neckPitchLengthScale =
+          (neck['pitchLengthScale'] as num?)?.toDouble() ?? neckPitchLengthScale;
+      if (neck['collarPinned'] is bool) neckCollarPinned = neck['collarPinned'] as bool;
+    }
+    final head = kin['head'] as Map<String, dynamic>?;
+    if (head != null) {
+      headRollScale = (head['rollScale'] as num?)?.toDouble() ?? headRollScale;
+      if (head['noseProfileShadow'] is bool) {
+        headNoseProfileShadow = head['noseProfileShadow'] as bool;
+      }
+      if (head['faceTurnPlaneShade'] is bool) {
+        headFaceTurnPlaneShade = head['faceTurnPlaneShade'] as bool;
+      }
+    }
+    final hair = kin['hair'] as Map<String, dynamic>?;
+    if (hair != null) {
+      hairBackGravityRelax =
+          (hair['backGravityRelax'] as num?)?.toDouble() ?? hairBackGravityRelax;
+      hairSideGravityRelax =
+          (hair['sideGravityRelax'] as num?)?.toDouble() ?? hairSideGravityRelax;
+      if (hair['chestDarkConstantWidth'] is bool) {
+        hairChestDarkConstantWidth = hair['chestDarkConstantWidth'] as bool;
+      }
+    }
+    final mouth = kin['mouth'] as Map<String, dynamic>?;
+    if (mouth != null) {
+      mouthTongueOutMinOpen =
+          (mouth['tongueOutMinOpen'] as num?)?.toDouble() ?? mouthTongueOutMinOpen;
+      if (mouth['noTeeth'] is bool) mouthNoTeeth = mouth['noTeeth'] as bool;
+    }
+    final eyes = kin['eyes'] as Map<String, dynamic>?;
+    if (eyes != null) {
+      eyesOverBangsLashAlpha =
+          (eyes['overBangsLashAlpha'] as num?)?.toDouble() ?? eyesOverBangsLashAlpha;
+      eyesOverBangsBrowAlpha =
+          (eyes['overBangsBrowAlpha'] as num?)?.toDouble() ?? eyesOverBangsBrowAlpha;
+    }
+  }
+}
+
+class ControlLogEntry {
+  const ControlLogEntry({
+    required this.timestamp,
+    required this.method,
+    required this.path,
+    required this.statusCode,
+    required this.summary,
+  });
+
+  final DateTime timestamp;
+  final String method;
+  final String path;
+  final int statusCode;
+  final String summary;
+}
+
+class BoundedLogQueue<T> {
+  BoundedLogQueue(this.maxEntries);
+
+  final int maxEntries;
+  final ListQueue<T> _items = ListQueue<T>();
+
+  List<T> get items => _items.toList(growable: false);
+
+  void add(T entry) {
+    _items.addFirst(entry);
+    while (_items.length > maxEntries) {
+      _items.removeLast();
+    }
+  }
+
+  void clear() => _items.clear();
+}

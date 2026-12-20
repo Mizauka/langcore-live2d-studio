@@ -1,0 +1,151 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:valance_ui/valance_ui.dart';
+
+import '../../state/studio_controller.dart';
+
+class SettingsPanel extends StatelessWidget {
+  const SettingsPanel({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = StudioScope.of(context);
+    final theme = ctrl.theme;
+    final t = context.vl;
+    final scale = context.vlScale;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        VlPanelHeader(
+          title: ctrl.tr('外观与偏好设置', 'Appearance & Settings'),
+          badge: 'Valance UI',
+        ),
+        const VlDivider(),
+        Expanded(
+          child: VlScrollArea(
+            padding: EdgeInsets.all(scale.panePad),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                VlSectionHeader(title: ctrl.tr('界面语言', 'Language')),
+                const SizedBox(height: 8),
+                VlSegmentedControl<VlLocalePreference>(
+                  size: VlSegmentSize.sm,
+                  fullWidth: true,
+                  value: ctrl.locale.preference,
+                  options: [
+                    VlSegmentOption(
+                      value: VlLocalePreference.system,
+                      label: ctrl.tr('系统', 'Auto'),
+                    ),
+                    const VlSegmentOption(
+                      value: VlLocalePreference.zhCN,
+                      label: '简体中文',
+                    ),
+                    const VlSegmentOption(
+                      value: VlLocalePreference.en,
+                      label: 'English',
+                    ),
+                  ],
+                  onChanged: (_) {},
+                  onSelectWithOrigin: (next, origin) {
+                    theme.runRipple(origin, () => ctrl.locale.setLocale(next));
+                  },
+                ),
+                const SizedBox(height: 16),
+
+                VlSectionHeader(title: ctrl.tr('外观模式', 'Theme Mode')),
+                const SizedBox(height: 8),
+                VlSegmentedControl<VlThemePreference>(
+                  size: VlSegmentSize.sm,
+                  fullWidth: true,
+                  value: theme.themePreference,
+                  options: [
+                    VlSegmentOption(
+                      value: VlThemePreference.system,
+                      label: ctrl.tr('系统', 'System'),
+                    ),
+                    VlSegmentOption(
+                      value: VlThemePreference.light,
+                      label: ctrl.tr('亮色', 'Light'),
+                    ),
+                    VlSegmentOption(
+                      value: VlThemePreference.dark,
+                      label: ctrl.tr('暗色', 'Dark'),
+                    ),
+                  ],
+                  onChanged: (_) {},
+                  onSelectWithOrigin: (pref, origin) {
+                    theme.setThemePreference(pref, origin: origin);
+                  },
+                ),
+                const SizedBox(height: 16),
+
+                VlSectionHeader(title: ctrl.tr('主题色对调', 'Accent Polarity')),
+                const SizedBox(height: 8),
+                VlSegmentedControl<VlAccentScheme>(
+                  size: VlSegmentSize.sm,
+                  fullWidth: true,
+                  value: theme.accentScheme,
+                  options: [
+                    VlSegmentOption(
+                      value: VlAccentScheme.standard,
+                      label: ctrl.tr('默认', 'Standard'),
+                    ),
+                    VlSegmentOption(
+                      value: VlAccentScheme.swapped,
+                      label: ctrl.tr('对调', 'Swapped'),
+                    ),
+                  ],
+                  onChanged: (_) {},
+                  onSelectWithOrigin: (scheme, origin) {
+                    theme.setAccentScheme(scheme, origin: origin);
+                  },
+                ),
+                const SizedBox(height: 16),
+
+                VlSectionHeader(title: ctrl.tr('配色方案与莫内取色', 'Palettes & Monet')),
+                const SizedBox(height: 8),
+                VlPalettePicker(
+                  themeController: theme,
+                  locale: ctrl.locale.locale,
+                  compact: true,
+                ),
+                const SizedBox(height: 16),
+                const VlDivider(),
+                const SizedBox(height: 12),
+
+                VlCard(
+                  padding: VlCardPadding.sm,
+                  surface: VlCardSurface.activity,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'QiTide LangRig Native Studio',
+                        style: TextStyle(
+                          color: t.textPrimary,
+                          fontSize: scale.fontSm,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Flutter + Valance UI 0.5 · C++20 Direct3D 11 · Zero Cubism SDK · Zero WebView2',
+                        style: TextStyle(
+                          color: t.textMuted,
+                          fontSize: scale.fontXs,
+                          height: 1.45,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

@@ -1,5 +1,7 @@
 #!/usr/bin/env node
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -10,16 +12,105 @@ import {
   setByDotPath,
   validateLangRig,
 } from './l2rig-core.mjs';
+import { exportWebglPackToLangRig, importLangRigToWebglPack } from './l2rig-convert.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
 
 function printUsage() {
-  console.log(`LangRig v1 Agent-Native CLI
+  console.log(`LangRig v1 & Flutter Valance Studio — Unified Agent-Native CLI
 
-Usage:
+Offline Manifest & Conversion Commands:
   node scripts/l2rig-cli.mjs validate <model.l2rig.json> [--no-files]
-  node scripts/l2rig-cli.mjs inspect  <model.l2rig.json> [--section meta|canvas|anchors|render|kinematics|physics|expressions|tracking|parts] [--part <id>]
+  node scripts/l2rig-cli.mjs inspect  <model.l2rig.json> [--section <dot.path|parts>] [--part <id>]
   node scripts/l2rig-cli.mjs patch    <model.l2rig.json> --set key.path=val [--set ...] [--dry-run]
   node scripts/l2rig-cli.mjs diff     <a.l2rig.json> <b.l2rig.json>
+  node scripts/l2rig-cli.mjs export   [characterId=qitide]
+  node scripts/l2rig-cli.mjs import   <model.l2rig.json> [characterId=qitide]
+
+Live Flutter Studio Remote Control (--url http://127.0.0.1:17355):
+  node scripts/l2rig-cli.mjs studio status
+  node scripts/l2rig-cli.mjs studio rig [--section <dot.path|parts>]
+  node scripts/l2rig-cli.mjs studio expr <id>
+  node scripts/l2rig-cli.mjs studio params --set ParamAngleZ=20 [--set ...] [--reset]
+  node scripts/l2rig-cli.mjs studio ear <L|R|both> [strength=1.0]
+  node scripts/l2rig-cli.mjs studio tail [strength=1.0]
+  node scripts/l2rig-cli.mjs studio patch --set kinematics.hair.backGravityRelax=0.82 [--save]
+  node scripts/l2rig-cli.mjs studio reload
+  node scripts/l2rig-cli.mjs studio save
+  node scripts/l2rig-cli.mjs studio parts --set id=true|false [--opacity 0.5]
+  node scripts/l2rig-cli.mjs studio physics [--set key=val ...] [--reset]
+  node scripts/l2rig-cli.mjs studio view [--zoom 1.5] [--pan-x 0] [--pan-y -0.5] [--bg valance|studio|dark|chroma|transparent] [--wireframe true|false] [--theme light|dark|system] [--palette valance|monet|...]
+  node scripts/l2rig-cli.mjs studio vts <connect <ip> [port=21412] | disconnect | calibrate>
+  node scripts/l2rig-cli.mjs studio perform [--text "你好"] [--expr happy] [--duration 2.5] [--mode queue|interrupt]
+  node scripts/l2rig-cli.mjs studio interrupt
+  node scripts/l2rig-cli.mjs studio render [--out pose.png] [--expr happy] [--set ParamAngleZ=15] [--width 960] [--height 1200] [--transparent]
+  node scripts/l2rig-cli.mjs studio launch
+
+MCP Server (stdio):
+  node scripts/l2rig-cli.mjs mcp
 `);
+}
+
+function extractFlag(args, name) {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === name && args[i + 1] !== undefined) return args[i + 1];
+    if (args[i].startsWith(`${name}=`)) return args[i].slice(name.length + 1);
+  }
+  return null;
+}
+
+function extractAllSets(args) {
+  const sets = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--set' && args[i + 1] !== undefined) sets.push(args[++i]);
+    else if (args[i].startsWith('--set=')) sets.push(args[i].slice(6));
+  }
+  return sets;
+}
+
+function parseSetPairs(sets) {
+  const pairs = [];
+  for (const expr of sets) {
+    const eq = expr.indexOf('=');
+    if (eq <= 0) {
+      throw new Error(`Invalid --set expression "${expr}", expected key=value`);
+    }
+    pairs.push({
+      key: expr.slice(0, eq).trim(),
+      value: parseTypedCliValue(expr.slice(eq + 1).trim()),
+    });
+  }
+  return pairs;
+}
+
+function resolveStudioBaseUrl(args) {
+  const explicit =
+    extractFlag(args, '--url') ||
+    process.env.LANGRIG_STUDIO_URL ||
+    process.env.AGENT_DRIVER_URL ||
+    'http://127.0.0.1:17355';
+  return explicit.replace(/\/+$/, '');
+}
+
+async function studioFetch(baseUrl, method, pathname, body) {
+  const res = await fetch(`${baseUrl}${pathname}`, {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = { raw: text };
+  }
+  if (!res.ok) {
+    console.error(JSON.stringify({ ok: false, status: res.status, ...data }, null, 2));
+    process.exit(1);
+  }
+  return data;
 }
 
 function cmdValidate(args) {
@@ -60,14 +151,8 @@ function cmdInspect(args) {
     printUsage();
     process.exit(1);
   }
-  let section = null;
-  let partId = null;
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--section' && args[i + 1]) section = args[++i];
-    else if (args[i].startsWith('--section=')) section = args[i].slice(10);
-    else if (args[i] === '--part' && args[i + 1]) partId = args[++i];
-    else if (args[i].startsWith('--part=')) partId = args[i].slice(7);
-  }
+  const section = extractFlag(args, '--section') || extractFlag(args, '--path');
+  const partId = extractFlag(args, '--part');
   const { langRig, externalHead9Axis } = loadLangRigFile(filePath);
   if (partId) {
     const part = (langRig.parts || []).find((p) => p.id === partId);
@@ -98,7 +183,6 @@ function cmdInspect(args) {
     console.log(JSON.stringify(val, null, 2));
     return;
   }
-  // Compact summary overview
   const summary = {
     format: langRig.format,
     version: langRig.version,
@@ -120,39 +204,24 @@ function cmdInspect(args) {
 
 function cmdPatch(args) {
   const filePath = args.find((a) => !a.startsWith('--'));
-  const sets = [];
-  let dryRun = false;
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--set' && args[i + 1]) sets.push(args[++i]);
-    else if (args[i].startsWith('--set=')) sets.push(args[i].slice(6));
-    else if (args[i] === '--dry-run') dryRun = true;
-  }
+  const sets = extractAllSets(args);
+  const dryRun = args.includes('--dry-run');
   if (!filePath || sets.length === 0) {
     printUsage();
     process.exit(1);
   }
-
   const { absPath, baseDir, langRig, externalHead9Axis } = loadLangRigFile(filePath);
   const applied = [];
-  for (const expr of sets) {
-    const eq = expr.indexOf('=');
-    if (eq <= 0) {
-      console.error(`Invalid --set expression "${expr}", expected key.path=value`);
-      process.exit(1);
-    }
-    const dotPath = expr.slice(0, eq).trim();
-    const val = parseTypedCliValue(expr.slice(eq + 1).trim());
-    const { prev, next } = setByDotPath(langRig, dotPath, val);
-    applied.push({ path: dotPath, before: prev, after: next });
+  for (const { key, value } of parseSetPairs(sets)) {
+    const { prev, next } = setByDotPath(langRig, key, value);
+    applied.push({ path: key, before: prev, after: next });
   }
-
   const check = validateLangRig(langRig, { baseDir, checkFiles: true, externalHead9Axis });
   if (!check.ok) {
     console.error('[l2rig] Patch rejected by validator:');
     for (const err of check.errors) console.error(`  - ${err}`);
     process.exit(1);
   }
-
   if (!dryRun) {
     fs.writeFileSync(absPath, JSON.stringify(langRig, null, 2) + '\n', 'utf8');
   }
@@ -171,7 +240,269 @@ function cmdDiff(args) {
   console.log(JSON.stringify({ count: changes.length, changes }, null, 2));
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+async function cmdStudio(args) {
+  const [sub, ...rest] = args;
+  const baseUrl = resolveStudioBaseUrl(rest);
+
+  if (!sub) {
+    printUsage();
+    process.exit(1);
+  }
+
+  switch (sub) {
+    case 'status': {
+      const data = await studioFetch(baseUrl, 'GET', '/api/agent/status');
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'rig': {
+      const data = await studioFetch(baseUrl, 'GET', '/api/rig');
+      const section = extractFlag(rest, '--section') || extractFlag(rest, '--path');
+      const rig = data.rig || {};
+      if (section) {
+        console.log(JSON.stringify(getByDotPath(rig, section), null, 2));
+      } else {
+        console.log(
+          JSON.stringify(
+            {
+              format: rig.format,
+              version: rig.version,
+              meta: rig.meta,
+              kinematics: rig.kinematics,
+              parts: (rig.parts || []).length,
+            },
+            null,
+            2
+          )
+        );
+      }
+      return;
+    }
+    case 'expr': {
+      const id = rest.find((a) => !a.startsWith('--'));
+      if (!id) {
+        console.error('Missing expression id');
+        process.exit(1);
+      }
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/expression', { id });
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'params': {
+      const pairs = parseSetPairs(extractAllSets(rest));
+      const params = {};
+      for (const { key, value } of pairs) {
+        if (typeof value === 'number') params[key] = value;
+      }
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/params', {
+        params,
+        resetOthers: rest.includes('--reset'),
+      });
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'ear': {
+      const pos = rest.filter((a) => !a.startsWith('--'));
+      const side = pos[0] || 'both';
+      const strength = pos[1] ? Number(pos[1]) : 1.0;
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/ear-twitch', { side, strength });
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'tail': {
+      const pos = rest.filter((a) => !a.startsWith('--'));
+      const strength = pos[0] ? Number(pos[0]) : 1.0;
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/tail-wag', { strength });
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'patch': {
+      const pairs = parseSetPairs(extractAllSets(rest));
+      const save = rest.includes('--save');
+      if (pairs.length === 0) {
+        console.error('Missing --set path=value');
+        process.exit(1);
+      }
+      const results = [];
+      for (let i = 0; i < pairs.length; i++) {
+        const isLast = i === pairs.length - 1;
+        const r = await studioFetch(baseUrl, 'POST', '/api/rig/patch', {
+          path: pairs[i].key,
+          value: pairs[i].value,
+          save: save && isLast,
+        });
+        results.push({ path: pairs[i].key, value: pairs[i].value, ok: r.ok });
+      }
+      console.log(JSON.stringify({ ok: true, saved: save, results }, null, 2));
+      return;
+    }
+    case 'reload': {
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/reload', {});
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'save': {
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/save', {});
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'parts': {
+      const pairs = parseSetPairs(extractAllSets(rest));
+      const opacityRaw = extractFlag(rest, '--opacity');
+      const parts = {};
+      for (const { key, value } of pairs) {
+        parts[key] = {
+          visible: Boolean(value),
+          ...(opacityRaw !== null ? { opacity: Number(opacityRaw) } : {}),
+        };
+      }
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/parts', { parts });
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'physics': {
+      const body = { reset: rest.includes('--reset') };
+      for (const { key, value } of parseSetPairs(extractAllSets(rest))) {
+        body[key] = value;
+      }
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/physics', body);
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'view': {
+      const body = {};
+      const zoom = extractFlag(rest, '--zoom');
+      const panX = extractFlag(rest, '--pan-x');
+      const panY = extractFlag(rest, '--pan-y');
+      const bg = extractFlag(rest, '--bg');
+      const wf = extractFlag(rest, '--wireframe');
+      const h9 = extractFlag(rest, '--head9axis');
+      const theme = extractFlag(rest, '--theme');
+      const palette = extractFlag(rest, '--palette');
+      if (zoom !== null) body.zoom = Number(zoom);
+      if (panX !== null) body.panX = Number(panX);
+      if (panY !== null) body.panY = Number(panY);
+      if (bg !== null) body.backdrop = bg;
+      if (wf !== null) body.showMeshWireframe = wf === 'true';
+      if (h9 !== null) body.head9AxisEnabled = h9 === 'true';
+      if (theme !== null) body.theme = theme;
+      if (palette !== null) body.palette = palette;
+      const data = await studioFetch(baseUrl, 'POST', '/api/studio/view', body);
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'vts': {
+      const [action, ip, port] = rest.filter((a) => !a.startsWith('--'));
+      if (!action) {
+        console.error('Usage: studio vts <connect <ip> [port]|disconnect|calibrate>');
+        process.exit(1);
+      }
+      const body = { action };
+      if (action === 'connect') {
+        body.ip = ip || '';
+        body.port = port ? Number(port) : 21412;
+      }
+      const data = await studioFetch(baseUrl, 'POST', '/api/studio/vts', body);
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'perform': {
+      const text = extractFlag(rest, '--text');
+      const expression = extractFlag(rest, '--expr');
+      const dur = extractFlag(rest, '--duration');
+      const mode = extractFlag(rest, '--mode') || 'queue';
+      const body = {
+        mode,
+        ...(expression ? { expression } : {}),
+        ...(dur ? { durationSec: Number(dur) } : {}),
+        ...(text ? { speech: { text } } : {}),
+      };
+      const data = await studioFetch(baseUrl, 'POST', '/api/agent/perform', body);
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'interrupt': {
+      const data = await studioFetch(baseUrl, 'POST', '/api/agent/interrupt', { resetState: true });
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'render': {
+      const outPath = extractFlag(rest, '--out');
+      const expression = extractFlag(rest, '--expr');
+      const width = extractFlag(rest, '--width');
+      const height = extractFlag(rest, '--height');
+      const zoom = extractFlag(rest, '--zoom');
+      const panX = extractFlag(rest, '--pan-x');
+      const panY = extractFlag(rest, '--pan-y');
+      const bgHex = extractFlag(rest, '--bg');
+      const transparent = rest.includes('--transparent');
+      const params = {};
+      for (const { key, value } of parseSetPairs(extractAllSets(rest))) {
+        if (typeof value === 'number') params[key] = value;
+      }
+      const body = {
+        ...(Object.keys(params).length > 0 ? { params } : {}),
+        ...(expression ? { expression } : {}),
+        ...(width ? { width: Number(width) } : {}),
+        ...(height ? { height: Number(height) } : {}),
+        ...(zoom ? { zoom: Number(zoom) } : {}),
+        ...(panX ? { panX: Number(panX) } : {}),
+        ...(panY ? { panY: Number(panY) } : {}),
+        ...(bgHex ? { bgHex } : {}),
+        transparent,
+        ...(outPath ? { outPath: path.resolve(outPath) } : {}),
+      };
+      const data = await studioFetch(baseUrl, 'POST', '/api/studio/render', body);
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'screenshot': {
+      const outPath = extractFlag(rest, '--out');
+      const ratio = extractFlag(rest, '--pixel-ratio');
+      const data = await studioFetch(baseUrl, 'POST', '/api/studio/screenshot', {
+        ...(outPath ? { outPath: path.resolve(outPath) } : {}),
+        ...(ratio ? { pixelRatio: Number(ratio) } : {}),
+      });
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'launch': {
+      const flutterExe = path.join(
+        REPO_ROOT,
+        'flutter_studio',
+        'build',
+        'windows',
+        'x64',
+        'runner',
+        'Release',
+        'qitide_studio.exe'
+      );
+      if (!fs.existsSync(flutterExe)) {
+        console.error(`Flutter Studio binary not found at ${flutterExe}. Run npm run flutter:build first.`);
+        process.exit(1);
+      }
+      const child = spawn(flutterExe, rest, {
+        cwd: path.dirname(flutterExe),
+        detached: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+      console.log(JSON.stringify({ ok: true, pid: child.pid, exe: flutterExe }, null, 2));
+      return;
+    }
+    default:
+      printUsage();
+      process.exit(1);
+  }
+}
+
+function cmdMcp() {
+  const serverPath = path.join(__dirname, 'agent-mcp-server.mjs');
+  const res = spawnSync(process.execPath, [serverPath], { stdio: 'inherit' });
+  process.exit(res.status ?? 0);
+}
+
+async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   switch (cmd) {
     case 'validate':
@@ -186,8 +517,37 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     case 'diff':
       cmdDiff(rest);
       break;
+    case 'export': {
+      const charId = rest.find((a) => !a.startsWith('--')) || 'qitide';
+      const out = exportWebglPackToLangRig(charId);
+      console.log(JSON.stringify({ ok: true, ...out }, null, 2));
+      break;
+    }
+    case 'import': {
+      const pos = rest.filter((a) => !a.startsWith('--'));
+      if (!pos[0]) {
+        printUsage();
+        process.exit(1);
+      }
+      const out = importLangRigToWebglPack(pos[0]);
+      console.log(JSON.stringify({ ok: true, ...out }, null, 2));
+      break;
+    }
+    case 'studio':
+      await cmdStudio(rest);
+      break;
+    case 'mcp':
+      cmdMcp();
+      break;
     default:
       printUsage();
       process.exit(1);
   }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(`[l2rig] Error: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  });
 }

@@ -1,0 +1,236 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+typedef StatusEventCallback = void Function(Map<String, dynamic> status);
+typedef HotkeyEventCallback = void Function(int hotkey);
+
+/// Dart wrapper over our pure C++20 Direct3D 11 LangRigEngine + VtsUdpTracker
+/// registered on MethodChannel("qitide/langrig").
+class LangRigBridge {
+  LangRigBridge({MethodChannel? channel})
+      : _channel = channel ?? const MethodChannel('qitide/langrig');
+
+  final MethodChannel _channel;
+  StatusEventCallback? onStatus;
+  StatusEventCallback? onHotReload;
+  HotkeyEventCallback? onVtsHotkey;
+  bool _bound = false;
+
+  void attachListeners({
+    StatusEventCallback? onStatus,
+    StatusEventCallback? onHotReload,
+    HotkeyEventCallback? onVtsHotkey,
+  }) {
+    this.onStatus = onStatus;
+    this.onHotReload = onHotReload;
+    this.onVtsHotkey = onVtsHotkey;
+    if (_bound) return;
+    _bound = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onStatus' && call.arguments is String) {
+        final decoded = _tryDecodeMap(call.arguments as String);
+        if (decoded != null) this.onStatus?.call(decoded);
+      } else if (call.method == 'onHotReload' && call.arguments is String) {
+        final decoded = _tryDecodeMap(call.arguments as String);
+        if (decoded != null) this.onHotReload?.call(decoded);
+      } else if (call.method == 'onVtsHotkey' && call.arguments is int) {
+        this.onVtsHotkey?.call(call.arguments as int);
+      }
+    });
+  }
+
+  Future<int?> initTexture({required int width, required int height}) async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('initTexture', {
+        'width': width,
+        'height': height,
+      });
+      if (res is int) return res;
+      return null;
+    } on MissingPluginException {
+      return null;
+    } catch (err) {
+      debugPrint('[LangRigBridge] initTexture failed: $err');
+      return null;
+    }
+  }
+
+  Future<void> resizeTexture({required int width, required int height}) async {
+    await _safeInvoke('resizeTexture', {'width': width, 'height': height});
+  }
+
+  Future<Map<String, dynamic>> getStatus() async {
+    final raw = await _safeInvokeString('getStatus');
+    return _tryDecodeMap(raw) ?? const {};
+  }
+
+  Future<Map<String, dynamic>> getRigJson() async {
+    final raw = await _safeInvokeString('getRigJson');
+    return _tryDecodeMap(raw) ?? const {};
+  }
+
+  Future<Map<String, dynamic>> loadModel(String path) async {
+    final raw = await _safeInvokeString('loadModel', {'path': path});
+    return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
+  }
+
+  Future<Map<String, dynamic>> openModelDialog() async {
+    final raw = await _safeInvokeString('openModelDialog');
+    return _tryDecodeMap(raw) ?? {'ok': false, 'cancelled': true};
+  }
+
+  Future<Map<String, dynamic>> reloadModel() async {
+    final raw = await _safeInvokeString('reloadModel');
+    return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
+  }
+
+  Future<Map<String, dynamic>> saveRig() async {
+    final raw = await _safeInvokeString('saveRig');
+    return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
+  }
+
+  Future<Map<String, dynamic>> patchRig({
+    required String path,
+    required Object? value,
+    bool save = false,
+  }) async {
+    final raw = await _safeInvokeString('patchRig', {
+      'path': path,
+      'valueJson': jsonEncode(value),
+      'save': save,
+    });
+    return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
+  }
+
+  Future<void> setParams(
+    Map<String, double> params, {
+    bool resetOthers = false,
+  }) async {
+    await _safeInvoke('setParams', {
+      'paramsJson': jsonEncode(params),
+      'resetOthers': resetOthers,
+    });
+  }
+
+  Future<void> setExpression(String id) async {
+    await _safeInvoke('setExpression', {'id': id});
+  }
+
+  Future<void> triggerEarTwitch(String side, {double strength = 1.0}) async {
+    await _safeInvoke('triggerEarTwitch', {
+      'side': side,
+      'strength': strength,
+    });
+  }
+
+  Future<void> triggerTailWag({double strength = 1.0}) async {
+    await _safeInvoke('triggerTailWag', {'strength': strength});
+  }
+
+  Future<void> setParts(Map<String, Map<String, dynamic>> parts) async {
+    await _safeInvoke('setParts', {'partsJson': jsonEncode(parts)});
+  }
+
+  Future<void> setPhysicsConfig(Map<String, dynamic> config) async {
+    await _safeInvoke('setPhysicsConfig', {'configJson': jsonEncode(config)});
+  }
+
+  Future<void> resetPhysics() async {
+    await _safeInvoke('resetPhysics');
+  }
+
+  Future<void> setViewConfig(Map<String, dynamic> view) async {
+    await _safeInvoke('setViewConfig', {'viewJson': jsonEncode(view)});
+  }
+
+  Future<Map<String, dynamic>> vtsConnect(String ip, int port) async {
+    final raw = await _safeInvokeString('vtsConnect', {'ip': ip, 'port': port});
+    return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
+  }
+
+  Future<Map<String, dynamic>> vtsDisconnect() async {
+    final raw = await _safeInvokeString('vtsDisconnect');
+    return _tryDecodeMap(raw) ?? {'ok': true};
+  }
+
+  Future<void> vtsCalibrate() async {
+    await _safeInvoke('vtsCalibrate');
+  }
+
+  Future<void> vtsSetConfig(Map<String, dynamic> config) async {
+    await _safeInvoke('vtsSetConfig', {'configJson': jsonEncode(config)});
+  }
+
+  Future<Map<String, dynamic>> renderPoseToPng({
+    Map<String, dynamic> params = const {},
+    int width = 960,
+    int height = 1200,
+    double? zoom,
+    double? panX,
+    double? panY,
+    String? bgHex,
+    bool transparent = false,
+    String? outPath,
+  }) async {
+    final args = <String, dynamic>{
+      'paramsJson': jsonEncode(params),
+      'width': width,
+      'height': height,
+      'transparent': transparent,
+      'zoom': ?zoom,
+      'panX': ?panX,
+      'panY': ?panY,
+      'bgHex': ?bgHex,
+      if (outPath != null && outPath.isNotEmpty) 'outPath': outPath,
+    };
+    final raw = await _safeInvokeString('renderPoseToPng', args);
+    return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
+  }
+
+  Future<Map<String, dynamic>> renderSheetToPng({
+    required String specPath,
+    required String outPath,
+  }) async {
+    final raw = await _safeInvokeString('renderSheetToPng', {
+      'specPath': specPath,
+      'outPath': outPath,
+    });
+    return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
+  }
+
+  Future<void> _safeInvoke(String method, [Map<String, dynamic>? args]) async {
+    try {
+      await _channel.invokeMethod<dynamic>(method, args);
+    } on MissingPluginException {
+      // Widget test / non-Windows host.
+    } catch (err) {
+      debugPrint('[LangRigBridge] $method error: $err');
+    }
+  }
+
+  Future<String?> _safeInvokeString(
+    String method, [
+    Map<String, dynamic>? args,
+  ]) async {
+    try {
+      return await _channel.invokeMethod<String>(method, args);
+    } on MissingPluginException {
+      return null;
+    } catch (err) {
+      debugPrint('[LangRigBridge] $method error: $err');
+      return null;
+    }
+  }
+
+  Map<String, dynamic>? _tryDecodeMap(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+}

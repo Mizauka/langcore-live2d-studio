@@ -21,7 +21,12 @@
     "rig:export": "node scripts/l2rig-convert.mjs export",
     "rig:import": "node scripts/l2rig-convert.mjs import",
     "rig:cli": "node scripts/l2rig-cli.mjs",
+    "rig:studio": "node scripts/l2rig-cli.mjs studio",
     "rig:validate": "node scripts/l2rig-cli.mjs validate models/qitide/qitide.l2rig.json",
+    "mcp:studio": "node scripts/agent-mcp-server.mjs",
+    "flutter:build": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-flutter.ps1",
+    "flutter:run": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-flutter.ps1 -Run",
+    "flutter:test": "cd flutter_studio && flutter test",
     "native:export": "node scripts/l2rig-convert.mjs export qitide",
     "native:build": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-native.ps1",
     "native:run": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-native.ps1 -Run"

@@ -472,32 +472,33 @@ bool LangRigEngine::AutoDiscoverAndLoadModel(const std::filesystem::path& explic
   if (!explicitPath.empty() && std::filesystem::is_regular_file(explicitPath, ec)) {
     return LoadModelFromFile(explicitPath);
   }
-  const std::filesystem::path candidates[] = {
-      exeDir_ / L"models" / L"qitide" / L"qitide.l2rig.json",
-      exeDir_.parent_path() / L"models" / L"qitide" / L"qitide.l2rig.json",
-      exeDir_.parent_path().parent_path() / L"models" / L"qitide" / L"qitide.l2rig.json",
-      exeDir_.parent_path().parent_path().parent_path() / L"models" / L"qitide" / L"qitide.l2rig.json",
-  };
-  for (const auto& c : candidates) {
-    if (std::filesystem::is_regular_file(c, ec)) {
-      return LoadModelFromFile(std::filesystem::weakly_canonical(c, ec));
+  std::filesystem::path cur = exeDir_;
+  for (int depth = 0; depth < 8 && !cur.empty(); ++depth) {
+    const auto cand = cur / L"models" / L"qitide" / L"qitide.l2rig.json";
+    if (std::filesystem::is_regular_file(cand, ec)) {
+      return LoadModelFromFile(std::filesystem::weakly_canonical(cand, ec));
     }
+    const auto parent = cur.parent_path();
+    if (parent == cur) break;
+    cur = parent;
   }
-  // Scan models/ for any *.l2rig.json
-  const std::filesystem::path dirs[] = {
-      exeDir_ / L"models",
-      exeDir_.parent_path().parent_path().parent_path() / L"models",
-  };
-  for (const auto& d : dirs) {
-    if (!std::filesystem::is_directory(d, ec)) continue;
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(d, ec)) {
-      if (!entry.is_regular_file(ec)) continue;
-      const auto fname = entry.path().filename().u8string();
-      const std::string s(fname.begin(), fname.end());
-      if (s.size() > 11 && s.substr(s.size() - 11) == ".l2rig.json") {
-        return LoadModelFromFile(entry.path());
+  // Scan models/ for any *.l2rig.json across nearby ancestor directories
+  cur = exeDir_;
+  for (int depth = 0; depth < 8 && !cur.empty(); ++depth) {
+    const auto d = cur / L"models";
+    if (std::filesystem::is_directory(d, ec)) {
+      for (const auto& entry : std::filesystem::recursive_directory_iterator(d, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        const auto fname = entry.path().filename().u8string();
+        const std::string s(fname.begin(), fname.end());
+        if (s.size() > 11 && s.substr(s.size() - 11) == ".l2rig.json") {
+          return LoadModelFromFile(entry.path());
+        }
       }
     }
+    const auto parent = cur.parent_path();
+    if (parent == cur) break;
+    cur = parent;
   }
   return false;
 }
