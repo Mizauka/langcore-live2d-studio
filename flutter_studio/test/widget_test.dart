@@ -42,6 +42,7 @@ void main() {
       'parts',
       'kinematics',
       'tracking',
+      'postfx',
       'obs',
       'mcp',
       'settings',

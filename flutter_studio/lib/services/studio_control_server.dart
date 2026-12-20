@@ -33,6 +33,8 @@ abstract class StudioControlDelegate {
     bool reset = false,
   });
   Future<void> applyViewPatch(Map<String, dynamic> patch);
+  Future<Map<String, dynamic>> applyPostFxPatch(Map<String, dynamic> body);
+  Map<String, dynamic> getPostFxStatusSnapshot();
   Future<Map<String, dynamic>> applyObsPatch(Map<String, dynamic> body);
   Map<String, dynamic> getObsStatusSnapshot();
   Future<Uint8List?> captureObsFramePng({
@@ -403,6 +405,16 @@ class StudioControlServer {
         await delegate.applyViewPatch(body);
         responseBody = {'ok': true};
         summary = 'view update';
+      } else if (method == 'GET' && path == '/api/studio/postfx') {
+        responseBody = {
+          'ok': true,
+          'postFx': delegate.getPostFxStatusSnapshot(),
+        };
+        summary = 'postfx status';
+      } else if (method == 'POST' && path == '/api/studio/postfx') {
+        responseBody = await delegate.applyPostFxPatch(body);
+        if (responseBody['ok'] != true) statusCode = 400;
+        summary = 'postfx ${body['sample'] ?? body['preset'] ?? 'update'}';
       } else if (method == 'GET' && path == '/api/obs/status') {
         responseBody = {
           'ok': true,

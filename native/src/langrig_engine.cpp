@@ -362,11 +362,13 @@ bool LangRigEngine::Initialize(
   viewportW_ = std::max(1u, width);
   viewportH_ = std::max(1u, height);
   if (!InitD3DResources()) return false;
+  postFx_.Initialize(device_, context_, exeDir_);
   return EnsureRenderTargets(viewportW_, viewportH_);
 }
 
 void LangRigEngine::Shutdown() {
   StopDeformWorkers();
+  postFx_.Shutdown();
   ReleaseParts();
   for (auto& slot : auxTargets_) {
     slot = {};
@@ -1664,6 +1666,18 @@ void LangRigEngine::SetViewConfig(const ViewConfig& viewCfg) {
   }
 }
 
+bool LangRigEngine::PatchPostFxJson(const nlohmann::json& patch, std::string* outError) {
+  return postFx_.PatchFromJson(patch, outError);
+}
+
+bool LangRigEngine::ReloadCustomShader(std::string* outError) {
+  return postFx_.ReloadCustomShader(outError);
+}
+
+nlohmann::json LangRigEngine::GetPostFxStatusJson() const {
+  return postFx_.GetStatusJson();
+}
+
 nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
   nlohmann::json exprs = nlohmann::json::array();
   for (const auto& e : manifest_.expressions) exprs.push_back(e.id);
@@ -1701,6 +1715,8 @@ nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
       {"vramEstimateMB", vramEstMB},
       {"croppedPartCount", croppedPartCount_},
       {"savedVramCropMB", savedCropMB},
+      {"postFxActive", postFx_.IsActive(false)},
+      {"postFxPreset", postFx_.GetConfig().preset},
       {"expressions", exprs},
       {"fps", std::round(currentFps * 10.0f) / 10.0f},
   };
@@ -3526,7 +3542,8 @@ void LangRigEngine::RenderDeformed(
     ID3D11RenderTargetView* targetRtv,
     uint32_t width,
     uint32_t height,
-    bool cacheAuxTargets) {
+    bool cacheAuxTargets,
+    bool isObsPass) {
   if (!device_ || !context_ || !targetRtv || width == 0 || height == 0) return;
 
   AuxRenderTargets transientAux;
@@ -3584,11 +3601,31 @@ void LangRigEngine::RenderDeformed(
       view.transparentBg ? 0.0f : view.bgB,
       view.transparentBg ? 0.0f : 1.0f,
   };
-  context_->OMSetRenderTargets(1, &targetRtv, dsv_);
-  context_->ClearRenderTargetView(targetRtv, clearColor);
-  context_->ClearDepthStencilView(dsv_, D3D11_CLEAR_STENCIL, 1.0f, 0);
 
-  if (!modelLoaded_ || parts_.empty() || !hasDeformedFrame_) return;
+  if (!modelLoaded_ || parts_.empty() || !hasDeformedFrame_ || !sharedVertexBuffer_ || !sharedIndexBuffer_) {
+    context_->OMSetRenderTargets(1, &targetRtv, dsv_);
+    context_->ClearRenderTargetView(targetRtv, clearColor);
+    context_->ClearDepthStencilView(dsv_, D3D11_CLEAR_STENCIL, 1.0f, 0);
+    return;
+  }
+
+  // Zero-overhead Post-FX capture: when disabled, fxPass.active == false and we draw straight to targetRtv!
+  // When active, we ALWAYS render the character onto a pure-transparent sceneRtv so alpha-edge outlines,
+  // luminous auras, bloom extraction, and custom HLSL shaders behave identically on opaque & transparent backdrops!
+  PostFxPipeline::ActivePass fxPass;
+  postFx_.BeginSceneCapture(width, height, cacheAuxTargets, isObsPass, fxPass);
+  ID3D11RenderTargetView* sceneRtv = fxPass.active ? fxPass.sceneRtv : targetRtv;
+
+  if (fxPass.active) {
+    static const float kTransparentClear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    context_->ClearRenderTargetView(targetRtv, clearColor);
+    context_->OMSetRenderTargets(1, &sceneRtv, dsv_);
+    context_->ClearRenderTargetView(sceneRtv, kTransparentClear);
+  } else {
+    context_->OMSetRenderTargets(1, &sceneRtv, dsv_);
+    context_->ClearRenderTargetView(sceneRtv, clearColor);
+  }
+  context_->ClearDepthStencilView(dsv_, D3D11_CLEAR_STENCIL, 1.0f, 0);
 
   curCanvasW_ = manifest_.canvasWidth;
   curCanvasH_ = manifest_.canvasHeight;
@@ -3600,8 +3637,6 @@ void LangRigEngine::RenderDeformed(
   vsCbValid_ = false;
   psCbValid_ = false;
   lastBoundSrv0_ = nullptr;
-
-  if (!sharedVertexBuffer_ || !sharedIndexBuffer_) return;
 
   // Single unified dynamic VB upload once per deformed frame (shared across Stage + OBS Clean Feed!)
   if (sharedVbDirty_ && !sharedStagingVerts_.empty()) {
@@ -3688,7 +3723,7 @@ void LangRigEngine::RenderDeformed(
           DrawPartMesh(part, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0);
           context_->OMSetDepthStencilState(dsDisabled_.Get(), 0);
         } else {
-          DrawClipMask(maskPart, targetRtv, width, height);
+          DrawClipMask(maskPart, sceneRtv, width, height);
           const bool multiply = (part.role == PartRole::NECK_SHADOW && fCollarPinned_);
           if (multiply) context_->OMSetBlendState(blendMultiply_.Get(), bf, 0xFFFFFFFF);
           DrawPartMesh(part, part.liveOpacity, part.liveLedGlow, part.liveCheekBlush, part.liveSparkleBoost, 0, 0.0f, 0.0f, true);
@@ -3785,6 +3820,10 @@ void LangRigEngine::RenderDeformed(
   ID3D11ShaderResourceView* nullSrvs[2] = {nullptr, nullptr};
   context_->PSSetShaderResources(0, 2, nullSrvs);
   lastBoundSrv0_ = nullptr;
+
+  if (fxPass.active) {
+    postFx_.EndAndComposite(fxPass, targetRtv, view.transparentBg, static_cast<float>(elapsedSec_));
+  }
 }
 
 void LangRigEngine::RenderInternal(
@@ -3797,7 +3836,7 @@ void LangRigEngine::RenderInternal(
     bool cacheAuxTargets) {
   const bool active9Axis = view.head9AxisEnabled && manifest_.head9Axis.present;
   UpdateFrameDeformation(params, timeSec, active9Axis);
-  RenderDeformed(view, targetRtv, width, height, cacheAuxTargets);
+  RenderDeformed(view, targetRtv, width, height, cacheAuxTargets, false);
 }
 
 void LangRigEngine::RenderCleanFeed(
@@ -3812,7 +3851,7 @@ void LangRigEngine::RenderCleanFeed(
   }
   ViewConfig clean = viewOverride;
   clean.showMeshWireframe = false;
-  RenderDeformed(clean, targetRtv, width, height);
+  RenderDeformed(clean, targetRtv, width, height, true, true);
 }
 
 void LangRigEngine::UpdateAndRender(

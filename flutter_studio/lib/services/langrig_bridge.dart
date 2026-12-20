@@ -170,6 +170,23 @@ class LangRigBridge {
     return _tryDecodeMap(raw) ?? {'ok': true, 'obs': config};
   }
 
+  Future<Map<String, dynamic>> getPostFxStatus() async {
+    final raw = await _safeInvokeString('getPostFxStatus');
+    return _tryDecodeMap(raw) ?? const {};
+  }
+
+  Future<Map<String, dynamic>> setPostFxConfig(Map<String, dynamic> config) async {
+    final raw = await _safeInvokeString('setPostFxConfig', {
+      'configJson': jsonEncode(config),
+    });
+    return _tryDecodeMap(raw) ?? {'ok': true, 'postFx': config};
+  }
+
+  Future<Map<String, dynamic>> openShaderDialog() async {
+    final raw = await _safeInvokeString('openShaderDialog');
+    return _tryDecodeMap(raw) ?? {'ok': false, 'cancelled': true};
+  }
+
   Future<Map<String, dynamic>> setSpoutEnabled(
     bool enabled, {
     String? senderName,

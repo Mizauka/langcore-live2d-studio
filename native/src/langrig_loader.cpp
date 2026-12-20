@@ -562,6 +562,9 @@ bool LangRigEngine::CheckHotReload() {
   if (std::chrono::duration<float>(now - lastHotReloadPoll_).count() < 0.25f) return false;
   lastHotReloadPoll_ = now;
 
+  // Live hot-reload for custom .hlsl post-process shaders!
+  const bool shaderChanged = postFx_.CheckHotReload();
+
   std::error_code ec;
   const auto curRigTime = std::filesystem::last_write_time(currentModelPath_, ec);
   bool rigChanged = (!ec && curRigTime != lastRigWriteTime_);
@@ -575,7 +578,7 @@ bool LangRigEngine::CheckHotReload() {
     const auto curPsdTime = std::filesystem::last_write_time(currentSourcePsdPath_, ec);
     if (!ec && curPsdTime != lastPsdWriteTime_) psdChanged = true;
   }
-  if (!rigChanged && !h9Changed && !psdChanged) return false;
+  if (!rigChanged && !h9Changed && !psdChanged) return shaderChanged;
 
   // If the artist saved the source .psd in Photoshop/CSP/Krita, re-extract to app cache & reload textures.
   // If Photoshop is mid-write, LoadModelInternal fails cleanly and we leave lastPsdWriteTime_ unchanged to retry.

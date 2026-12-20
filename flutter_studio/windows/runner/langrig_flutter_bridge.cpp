@@ -408,6 +408,7 @@ struct LangRigFlutterBridge::Impl {
         {"targetFps", target_fps.load(std::memory_order_relaxed)},
         {"renderMs", rounded_ms},
         {"obs", BuildObsStatusJsonLocked()},
+        {"postFx", rig.GetPostFxStatusJson()},
     };
   }
 
@@ -1041,6 +1042,78 @@ struct LangRigFlutterBridge::Impl {
         rig.SetViewConfig(view_cfg);
       }
       result->Success(flutter::EncodableValue(true));
+      return;
+    }
+
+    if (method == "getPostFxStatus") {
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+      result->Success(flutter::EncodableValue(rig.GetPostFxStatusJson().dump()));
+      return;
+    }
+
+    if (method == "setPostFxConfig") {
+      const std::string cfg_str = GetMapString(args, "configJson", "{}");
+      json j = json::parse(cfg_str, nullptr, false);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+      std::string err;
+      const bool ok = j.is_object() ? rig.PatchPostFxJson(j, &err) : false;
+      json res = {
+          {"ok", ok},
+          {"error", err},
+          {"postFx", rig.GetPostFxStatusJson()},
+      };
+      result->Success(flutter::EncodableValue(res.dump()));
+      return;
+    }
+
+    if (method == "openShaderDialog") {
+      ComPtr<IFileOpenDialog> dlg;
+      if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr,
+                                  CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))) ||
+          !dlg) {
+        result->Success(flutter::EncodableValue(
+            json{{"ok", false}, {"cancelled", true}, {"error", "DIALOG_FAILED"}}
+                .dump()));
+        return;
+      }
+      COMDLG_FILTERSPEC filters[] = {
+          {L"HLSL Pixel Shader (*.hlsl)", L"*.hlsl"},
+          {L"All Files (*.*)", L"*.*"},
+      };
+      dlg->SetFileTypes(ARRAYSIZE(filters), filters);
+      dlg->SetTitle(L"加载自定义 HLSL 着色器 (.hlsl)");
+      if (SUCCEEDED(dlg->Show(hwnd))) {
+        ComPtr<IShellItem> item;
+        if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+          PWSTR file_path = nullptr;
+          if (SUCCEEDED(
+                  item->GetDisplayName(SIGDN_FILESYSPATH, &file_path)) &&
+              file_path) {
+            fs::path p(file_path);
+            CoTaskMemFree(file_path);
+            const auto u8 = p.u8string();
+            const std::string pStr(u8.begin(), u8.end());
+            std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+            std::string err;
+            json patch = {
+                {"customShaderPath", pStr},
+                {"preset", "custom"},
+                {"enabled", true},
+            };
+            const bool ok = rig.PatchPostFxJson(patch, &err);
+            json res = {
+                {"ok", ok},
+                {"cancelled", false},
+                {"error", err},
+                {"postFx", rig.GetPostFxStatusJson()},
+            };
+            result->Success(flutter::EncodableValue(res.dump()));
+            return;
+          }
+        }
+      }
+      result->Success(flutter::EncodableValue(
+          json{{"ok", false}, {"cancelled", true}}.dump()));
       return;
     }
 

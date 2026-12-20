@@ -549,4 +549,33 @@ struct ViewConfig {
   float bgB = 0.984f;
 };
 
+struct PostFxConfig {
+  bool enabled = false;
+  bool applyToObs = true;
+  std::string preset = "none";  // none | anime_bloom | cyber_neon | crt_retro | manga_ink | dreamy_pastel | custom
+  float intensity = 1.0f;
+
+  // Lightweight built-in uber shader & optional 1/4-res bloom controls
+  float bloomIntensity = 0.0f;
+  float bloomThreshold = 0.72f;
+  float bloomRadius = 1.25f;
+  float outlineWidth = 0.0f;
+  float outlineGlow = 0.0f;  // 0 = solid cel outline, 1 = soft additive aura/rim
+  float outlineR = 0.14f;
+  float outlineG = 0.86f;
+  float outlineB = 0.90f;
+  float chromaticAberration = 0.0f;
+  float scanlineIntensity = 0.0f;
+  float vignette = 0.0f;
+  float saturation = 1.0f;
+  float contrast = 1.0f;
+  float temperature = 0.0f;
+  float grain = 0.0f;
+  float halftone = 0.0f;
+
+  // Optional custom hot-reloadable HLSL pixel shader (.hlsl)
+  std::string customShaderPath;
+  std::array<float, 4> customParams = {0.5f, 0.5f, 0.5f, 0.5f};
+};
+
 }  // namespace langrig

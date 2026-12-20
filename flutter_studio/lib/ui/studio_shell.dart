@@ -12,6 +12,7 @@ import 'panels/mcp_console_panel.dart';
 import 'panels/obs_panel.dart';
 import 'panels/params_panel.dart';
 import 'panels/parts_panel.dart';
+import 'panels/postfx_panel.dart';
 import 'panels/right_inspector_panel.dart';
 import 'panels/settings_panel.dart';
 import 'panels/tracking_panel.dart';
@@ -172,6 +173,32 @@ class _StudioShellState extends State<StudioShell> {
         onTrigger: () => unawaited(ctrl.setTargetFps(0)),
       ),
       VlCommandItem(
+        id: 'postfx-off',
+        title: ctrl.tr('关闭后处理与着色器（零开销直通）', 'Disable Post-FX & Shaders (Bypass)'),
+        icon: 'sun',
+        onTrigger: () => unawaited(ctrl.setPostFxPreset('none')),
+      ),
+      VlCommandItem(
+        id: 'postfx-anime-bloom',
+        title: ctrl.tr('特效预设：二次元柔光 (Anime Bloom)', 'Post-FX Preset: Anime Bloom'),
+        icon: 'sun',
+        onTrigger: () => unawaited(ctrl.setPostFxPreset('anime_bloom')),
+      ),
+      VlCommandItem(
+        id: 'postfx-cyber-neon',
+        title: ctrl.tr('特效预设：赛博霓虹 (Cyber Neon)', 'Post-FX Preset: Cyber Neon'),
+        icon: 'sun',
+        onTrigger: () => unawaited(ctrl.setPostFxPreset('cyber_neon')),
+      ),
+      for (final sample in ctrl.postFx.samples)
+        VlCommandItem(
+          id: 'shader-${sample.id}',
+          title: ctrl.tr('加载着色器示例：${sample.name}', 'Load Shader Sample: ${sample.name}'),
+          subtitle: '${sample.id}.hlsl',
+          icon: 'code',
+          onTrigger: () => unawaited(ctrl.selectShaderSample(sample.id)),
+        ),
+      VlCommandItem(
         id: 'toggle-theme',
         title: ctrl.tr('切换亮色 / 暗色主题', 'Toggle Light / Dark Theme'),
         icon: 'moon',
@@ -202,6 +229,7 @@ class _StudioShellState extends State<StudioShell> {
       'parts' => const PartsPanel(),
       'kinematics' => const KinematicsPanel(),
       'tracking' => const TrackingPanel(),
+      'postfx' => const PostFxPanel(),
       'obs' => const ObsPanel(),
       'mcp' => const McpConsolePanel(),
       'settings' => const SettingsPanel(),
@@ -300,6 +328,13 @@ class _StudioShellState extends State<StudioShell> {
                       secondaryTone: ctrl.vtsStatus.receiving,
                     ),
                     VlActivityItem(
+                      id: 'postfx',
+                      icon: 'sun',
+                      label: ctrl.tr('特效着色器', 'Post-FX'),
+                      title: ctrl.tr('轻量 D3D11 后处理特效与自定义 HLSL 着色器', 'Lightweight D3D11 Post-FX & Custom HLSL Shaders'),
+                      secondaryTone: ctrl.postFx.active,
+                    ),
+                    VlActivityItem(
                       id: 'obs',
                       icon: 'rss',
                       label: ctrl.tr('OBS 推流', 'OBS Output'),
@@ -339,6 +374,12 @@ class _StudioShellState extends State<StudioShell> {
                       Text('Spout2: ${ctrl.obs.spoutSenderName}'),
                     if (ctrl.obs.cleanWindowOpen)
                       Text('OBS ${ctrl.obs.width}×${ctrl.obs.height}'),
+                    if (ctrl.postFx.active)
+                      Text(
+                        ctrl.postFx.isCustomShaderActive
+                            ? 'FX: ${ctrl.postFx.customShaderName.isNotEmpty ? ctrl.postFx.customShaderName : 'HLSL'}'
+                            : 'FX: ${ctrl.postFx.preset}',
+                      ),
                     if (eng.hotReloadCount > 0)
                       Text('reload #${eng.hotReloadCount}'),
                     Text(

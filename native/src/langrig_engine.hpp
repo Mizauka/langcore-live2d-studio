@@ -20,6 +20,7 @@
 #include "d3d11_texture_loader.hpp"
 #include "langrig_math.hpp"
 #include "langrig_physics.hpp"
+#include "langrig_postfx.hpp"
 #include "langrig_types.hpp"
 
 namespace langrig {
@@ -65,6 +66,11 @@ class LangRigEngine {
   void SetPhysicsConfig(const PhysicsConfig& cfg);
   void ResetPhysics();
   void SetViewConfig(const ViewConfig& viewCfg);
+
+  // Lightweight Post-Processing & Custom Hot-Reloadable HLSL Shader FX
+  bool PatchPostFxJson(const nlohmann::json& patch, std::string* outError = nullptr);
+  bool ReloadCustomShader(std::string* outError = nullptr);
+  nlohmann::json GetPostFxStatusJson() const;
 
   // Per-frame physics + D3D11 multi-pass render
   void UpdateAndRender(
@@ -309,7 +315,8 @@ class LangRigEngine {
       ID3D11RenderTargetView* targetRtv,
       uint32_t width,
       uint32_t height,
-      bool cacheAuxTargets = true);
+      bool cacheAuxTargets = true,
+      bool isObsPass = false);
   void RenderInternal(
       const ParamValues& params,
       const ViewConfig& view,
@@ -465,6 +472,7 @@ class LangRigEngine {
   PhysicsEngine physics_;
   PhysicsConfig physicsCfg_;
   ViewConfig viewCfg_;
+  PostFxPipeline postFx_;
   ParamValues uiParams_;
   ParamValues vtsParams_;
   bool vtsActive_ = false;

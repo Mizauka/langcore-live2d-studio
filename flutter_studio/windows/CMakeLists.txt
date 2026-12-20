@@ -114,3 +114,11 @@ if(EXISTS "${LANGRIG_MODELS_DIR}")
     DESTINATION "${CMAKE_INSTALL_PREFIX}"
     COMPONENT Runtime)
 endif()
+
+# Bundle lightweight Post-FX & custom HLSL sample shaders/ next to the executable.
+set(LANGRIG_SHADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../shaders")
+if(EXISTS "${LANGRIG_SHADERS_DIR}")
+  install(DIRECTORY "${LANGRIG_SHADERS_DIR}"
+    DESTINATION "${CMAKE_INSTALL_PREFIX}"
+    COMPONENT Runtime)
+endif()

@@ -458,6 +458,202 @@ class ViewSettings {
   };
 }
 
+class ShaderSampleItem {
+  const ShaderSampleItem({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.path,
+    this.paramLabels = const ['Param 0', 'Param 1', 'Param 2', 'Param 3'],
+    this.defaultParams = const [0.5, 0.5, 0.5, 0.5],
+  });
+
+  final String id;
+  final String name;
+  final String description;
+  final String path;
+  final List<String> paramLabels;
+  final List<double> defaultParams;
+
+  factory ShaderSampleItem.fromJson(Map<String, dynamic> j) {
+    final labels = (j['paramLabels'] is List)
+        ? (j['paramLabels'] as List).map((e) => e.toString()).toList()
+        : const ['Param 0', 'Param 1', 'Param 2', 'Param 3'];
+    final defs = (j['defaultParams'] is List)
+        ? (j['defaultParams'] as List)
+            .map((e) => (e is num) ? e.toDouble().clamp(0.0, 1.0) : 0.5)
+            .toList()
+        : const [0.5, 0.5, 0.5, 0.5];
+    while (labels.length < 4) {
+      labels.add('Param ${labels.length}');
+    }
+    while (defs.length < 4) {
+      defs.add(0.5);
+    }
+    return ShaderSampleItem(
+      id: (j['id'] ?? '').toString(),
+      name: (j['name'] ?? j['id'] ?? '').toString(),
+      description: (j['description'] ?? '').toString(),
+      path: (j['path'] ?? '').toString(),
+      paramLabels: labels.take(4).toList(growable: false),
+      defaultParams: defs.take(4).toList(growable: false),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'description': description,
+    'path': path,
+    'paramLabels': paramLabels,
+    'defaultParams': defaultParams,
+  };
+}
+
+class PostFxSettings {
+  PostFxSettings({
+    this.enabled = false,
+    this.active = false,
+    this.applyToObs = true,
+    this.preset = 'none',
+    this.intensity = 1.0,
+    this.bloomIntensity = 0.0,
+    this.bloomThreshold = 0.72,
+    this.bloomRadius = 1.25,
+    this.outlineWidth = 0.0,
+    this.outlineGlow = 0.0,
+    this.outlineHex = '#24DCE6',
+    this.chromaticAberration = 0.0,
+    this.scanlineIntensity = 0.0,
+    this.vignette = 0.0,
+    this.saturation = 1.0,
+    this.contrast = 1.0,
+    this.temperature = 0.0,
+    this.grain = 0.0,
+    this.halftone = 0.0,
+    this.customShaderPath = '',
+    this.customShaderLoaded = false,
+    this.customShaderName = '',
+    this.customShaderError = '',
+    this.customShaderReloadCount = 0,
+    List<double>? customParams,
+    List<String>? customParamLabels,
+    this.samples = const [],
+  })  : customParams = customParams ?? [0.5, 0.5, 0.5, 0.5],
+        customParamLabels = customParamLabels ?? ['Param 0', 'Param 1', 'Param 2', 'Param 3'];
+
+  bool enabled;
+  bool active;
+  bool applyToObs;
+  String preset;
+  double intensity;
+  double bloomIntensity;
+  double bloomThreshold;
+  double bloomRadius;
+  double outlineWidth;
+  double outlineGlow;
+  String outlineHex;
+  double chromaticAberration;
+  double scanlineIntensity;
+  double vignette;
+  double saturation;
+  double contrast;
+  double temperature;
+  double grain;
+  double halftone;
+  String customShaderPath;
+  bool customShaderLoaded;
+  String customShaderName;
+  String customShaderError;
+  int customShaderReloadCount;
+  List<double> customParams;
+  List<String> customParamLabels;
+  List<ShaderSampleItem> samples;
+
+  bool get isCustomShaderActive => customShaderPath.isNotEmpty && customShaderLoaded;
+
+  void applyNativeJson(Map<String, dynamic> j) {
+    if (j['enabled'] is bool) enabled = j['enabled'] as bool;
+    if (j['active'] is bool) active = j['active'] as bool;
+    if (j['applyToObs'] is bool) applyToObs = j['applyToObs'] as bool;
+    if (j['preset'] is String) preset = j['preset'] as String;
+    if (j['intensity'] is num) intensity = (j['intensity'] as num).toDouble();
+    if (j['bloomIntensity'] is num) bloomIntensity = (j['bloomIntensity'] as num).toDouble();
+    if (j['bloomThreshold'] is num) bloomThreshold = (j['bloomThreshold'] as num).toDouble();
+    if (j['bloomRadius'] is num) bloomRadius = (j['bloomRadius'] as num).toDouble();
+    if (j['outlineWidth'] is num) outlineWidth = (j['outlineWidth'] as num).toDouble();
+    if (j['outlineGlow'] is num) outlineGlow = (j['outlineGlow'] as num).toDouble();
+    if (j['outlineHex'] is String) outlineHex = j['outlineHex'] as String;
+    if (j['chromaticAberration'] is num) chromaticAberration = (j['chromaticAberration'] as num).toDouble();
+    if (j['scanlineIntensity'] is num) scanlineIntensity = (j['scanlineIntensity'] as num).toDouble();
+    if (j['vignette'] is num) vignette = (j['vignette'] as num).toDouble();
+    if (j['saturation'] is num) saturation = (j['saturation'] as num).toDouble();
+    if (j['contrast'] is num) contrast = (j['contrast'] as num).toDouble();
+    if (j['temperature'] is num) temperature = (j['temperature'] as num).toDouble();
+    if (j['grain'] is num) grain = (j['grain'] as num).toDouble();
+    if (j['halftone'] is num) halftone = (j['halftone'] as num).toDouble();
+    if (j['customShaderPath'] is String) customShaderPath = j['customShaderPath'] as String;
+    if (j['customShaderLoaded'] is bool) customShaderLoaded = j['customShaderLoaded'] as bool;
+    if (j['customShaderName'] is String) customShaderName = j['customShaderName'] as String;
+    if (j['customShaderError'] is String) customShaderError = j['customShaderError'] as String;
+    if (j['customShaderReloadCount'] is num) {
+      customShaderReloadCount = (j['customShaderReloadCount'] as num).toInt();
+    }
+    if (j['customParams'] is List) {
+      final list = (j['customParams'] as List)
+          .map((e) => (e is num) ? e.toDouble().clamp(0.0, 1.0) : 0.5)
+          .toList();
+      while (list.length < 4) {
+        list.add(0.5);
+      }
+      customParams = list.take(4).toList();
+    }
+    if (j['customParamLabels'] is List) {
+      final labels = (j['customParamLabels'] as List).map((e) => e.toString()).toList();
+      while (labels.length < 4) {
+        labels.add('Param ${labels.length}');
+      }
+      customParamLabels = labels.take(4).toList();
+    }
+    if (j['samples'] is List) {
+      samples = (j['samples'] as List)
+          .whereType<Map<String, dynamic>>()
+          .map(ShaderSampleItem.fromJson)
+          .toList(growable: false);
+    }
+  }
+
+  Map<String, dynamic> toStatusJson() => {
+    'enabled': enabled,
+    'active': active,
+    'applyToObs': applyToObs,
+    'preset': preset,
+    'intensity': double.parse(intensity.toStringAsFixed(3)),
+    'bloomIntensity': double.parse(bloomIntensity.toStringAsFixed(3)),
+    'bloomThreshold': double.parse(bloomThreshold.toStringAsFixed(3)),
+    'bloomRadius': double.parse(bloomRadius.toStringAsFixed(3)),
+    'outlineWidth': double.parse(outlineWidth.toStringAsFixed(2)),
+    'outlineGlow': double.parse(outlineGlow.toStringAsFixed(2)),
+    'outlineHex': outlineHex,
+    'chromaticAberration': double.parse(chromaticAberration.toStringAsFixed(2)),
+    'scanlineIntensity': double.parse(scanlineIntensity.toStringAsFixed(3)),
+    'vignette': double.parse(vignette.toStringAsFixed(3)),
+    'saturation': double.parse(saturation.toStringAsFixed(3)),
+    'contrast': double.parse(contrast.toStringAsFixed(3)),
+    'temperature': double.parse(temperature.toStringAsFixed(3)),
+    'grain': double.parse(grain.toStringAsFixed(3)),
+    'halftone': double.parse(halftone.toStringAsFixed(3)),
+    'customShaderPath': customShaderPath,
+    'customShaderLoaded': customShaderLoaded,
+    'customShaderName': customShaderName,
+    'customShaderError': customShaderError,
+    'customShaderReloadCount': customShaderReloadCount,
+    'customParams': customParams,
+    'customParamLabels': customParamLabels,
+    'samples': samples.map((s) => s.toJson()).toList(),
+  };
+}
+
 class ObsSettings {
   ObsSettings({
     this.spoutEnabled = false,

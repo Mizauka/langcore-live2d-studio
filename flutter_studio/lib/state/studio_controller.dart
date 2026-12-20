@@ -67,6 +67,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   List<PartItem> parts = const [];
   final PhysicsSettings physics = PhysicsSettings();
   final ViewSettings view = ViewSettings();
+  final PostFxSettings postFx = PostFxSettings();
   final ObsSettings obs = ObsSettings();
   final VtsConfig vtsConfig = VtsConfig();
   final KinematicsSettings kinematics = KinematicsSettings();
@@ -240,6 +241,10 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     final obsMap = payload['obs'];
     if (obsMap is Map<String, dynamic>) {
       obs.applyNativeJson(obsMap);
+    }
+    final postFxMap = payload['postFx'];
+    if (postFxMap is Map<String, dynamic>) {
+      postFx.applyNativeJson(postFxMap);
     }
   }
 
@@ -680,6 +685,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       'engine': engineStatus.toJson(),
       'vts': vtsStatus.toJson(),
       'view': view.toStatusJson(),
+      'postFx': postFx.toStatusJson(),
       'obs': obs.toStatusJson(browserSourceUrl: obsBrowserSourceUrl),
       'physics': physics.toJson(),
       'capabilities': {
@@ -690,6 +696,8 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
         'parameterCount': engineStatus.parameterCount,
         'nativeD3D11': true,
         'langRigV1': true,
+        'postFx': true,
+        'customHlslShaders': true,
         'spout2': true,
         'obsCleanWindow': true,
         'obsBrowserSource': true,
@@ -893,6 +901,87 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       _applyStatusMap(status);
     }
     notifyListeners();
+  }
+
+  @override
+  Map<String, dynamic> getPostFxStatusSnapshot() => postFx.toStatusJson();
+
+  @override
+  Future<Map<String, dynamic>> applyPostFxPatch(Map<String, dynamic> body) async {
+    final res = await bridge.setPostFxConfig(body);
+    if (res['postFx'] is Map<String, dynamic>) {
+      postFx.applyNativeJson(res['postFx'] as Map<String, dynamic>);
+    } else {
+      postFx.applyNativeJson(body);
+    }
+    notifyListeners();
+    return {
+      'ok': res['ok'] != false,
+      if (res['error'] != null && res['error'].toString().isNotEmpty)
+        'error': res['error'].toString(),
+      'postFx': postFx.toStatusJson(),
+    };
+  }
+
+  Future<void> setPostFxPreset(String preset) async {
+    final res = await applyPostFxPatch({'preset': preset});
+    if (res['ok'] == true) {
+      toast.show(
+        preset == 'none'
+            ? tr('已关闭后处理特效（零开销直通）', 'Post-FX disabled (zero-overhead bypass)')
+            : tr('已应用特效预设：$preset', 'Applied Post-FX preset: $preset'),
+        tone: VlToastTone.info,
+      );
+    }
+  }
+
+  Future<void> selectShaderSample(String sampleId) async {
+    final res = await applyPostFxPatch({'sample': sampleId});
+    if (res['ok'] == true) {
+      toast.show(
+        tr('已加载着色器：${postFx.customShaderName.isNotEmpty ? postFx.customShaderName : sampleId}',
+            'Loaded shader: ${postFx.customShaderName.isNotEmpty ? postFx.customShaderName : sampleId}'),
+        tone: VlToastTone.success,
+      );
+    } else {
+      toast.show(
+        tr('着色器编译失败：${res['error'] ?? 'UNKNOWN'}',
+            'Shader compile failed: ${res['error'] ?? 'UNKNOWN'}'),
+        tone: VlToastTone.error,
+      );
+    }
+  }
+
+  Future<void> openCustomShaderDialog() async {
+    final res = await bridge.openShaderDialog();
+    if (res['cancelled'] == true) return;
+    if (res['postFx'] is Map<String, dynamic>) {
+      postFx.applyNativeJson(res['postFx'] as Map<String, dynamic>);
+    }
+    notifyListeners();
+    if (res['ok'] == true) {
+      toast.show(
+        tr('已编译自定义 HLSL 着色器', 'Compiled custom HLSL shader'),
+        tone: VlToastTone.success,
+      );
+    } else {
+      toast.show(
+        tr('HLSL 编译失败：${res['error'] ?? 'UNKNOWN'}',
+            'HLSL compile failed: ${res['error'] ?? 'UNKNOWN'}'),
+        tone: VlToastTone.error,
+      );
+    }
+  }
+
+  Future<void> reloadCustomShader() async {
+    final res = await applyPostFxPatch({'reloadShader': true});
+    toast.show(
+      res['ok'] == true
+          ? tr('已重新编译当前 HLSL 着色器', 'Recompiled custom HLSL shader')
+          : tr('HLSL 编译失败：${res['error'] ?? 'UNKNOWN'}',
+              'HLSL compile failed: ${res['error'] ?? 'UNKNOWN'}'),
+      tone: res['ok'] == true ? VlToastTone.success : VlToastTone.error,
+    );
   }
 
   @override

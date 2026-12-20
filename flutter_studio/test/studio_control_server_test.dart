@@ -100,6 +100,40 @@ class _MockDelegate implements StudioControlDelegate {
     actions.add('view:${patch.keys.join(',')}');
   }
 
+  final Map<String, dynamic> postFxState = {
+    'enabled': false,
+    'active': false,
+    'applyToObs': true,
+    'preset': 'none',
+    'intensity': 1.0,
+    'customShaderPath': '',
+    'customShaderLoaded': false,
+    'samples': const [],
+  };
+
+  @override
+  Map<String, dynamic> getPostFxStatusSnapshot() => Map<String, dynamic>.from(postFxState);
+
+  @override
+  Future<Map<String, dynamic>> applyPostFxPatch(Map<String, dynamic> body) async {
+    postFxState.addAll(body);
+    if (body['preset'] == 'none') {
+      postFxState['enabled'] = false;
+      postFxState['active'] = false;
+      postFxState['customShaderPath'] = '';
+      postFxState['customShaderLoaded'] = false;
+    } else if (body['preset'] is String || body['sample'] is String || body['enabled'] == true) {
+      postFxState['enabled'] = true;
+      postFxState['active'] = true;
+      if (body['sample'] is String) {
+        postFxState['customShaderPath'] = 'shaders/samples/${body['sample']}.hlsl';
+        postFxState['customShaderLoaded'] = true;
+      }
+    }
+    actions.add('postfx:${body.keys.join(',')}');
+    return {'ok': true, 'postFx': getPostFxStatusSnapshot()};
+  }
+
   final Map<String, dynamic> obsState = {
     'spoutEnabled': false,
     'spoutActive': false,
@@ -254,6 +288,21 @@ void main() {
     final (s11, obsStatusRes) = await _httpJson('GET', '$base/api/obs/status');
     expect(s11, 200);
     expect(obsStatusRes['browserSourceUrl'], '$base/obs');
+
+    // Post-FX & Custom Shader endpoints
+    final (s12, pfxStatus) = await _httpJson('GET', '$base/api/studio/postfx');
+    expect(s12, 200);
+    expect(pfxStatus['ok'], isTrue);
+    expect(pfxStatus['postFx']['enabled'], isFalse);
+
+    final (s13, pfxPatch) = await _httpJson('POST', '$base/api/studio/postfx', {
+      'sample': '01_hologram_scan',
+      'intensity': 0.85,
+    });
+    expect(s13, 200);
+    expect(pfxPatch['ok'], isTrue);
+    expect(pfxPatch['postFx']['active'], isTrue);
+    expect(pfxPatch['postFx']['customShaderLoaded'], isTrue);
 
     final client = HttpClient();
     try {

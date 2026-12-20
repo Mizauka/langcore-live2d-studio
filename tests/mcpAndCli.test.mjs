@@ -118,10 +118,11 @@ test('MCP stdio server exposes all legacy avatar_* and LangRig native rig_* tool
         { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'rig_render_pose', arguments: { transparent: true, width: 640, height: 800 } } },
         { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'rig_validate', arguments: { filePath: 'models/qitide/qitide.l2rig.json' } } },
         { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'rig_set_obs', arguments: { spoutEnabled: true, cleanWindowOpen: true, width: 1920, height: 1080, backdrop: 'transparent' } } },
+        { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'studio_postfx', arguments: { sample: '01_hologram_scan', intensity: 0.9 } } },
       ]
     );
 
-    assert.equal(responses.length, 10);
+    assert.equal(responses.length, 11);
     const tools = responses[1].result.tools.map((t) => t.name);
     for (const required of [
       'avatar_get_capabilities',
@@ -135,6 +136,7 @@ test('MCP stdio server exposes all legacy avatar_* and LangRig native rig_* tool
       'rig_set_physics',
       'rig_set_view',
       'rig_set_obs',
+      'studio_postfx',
       'rig_render_pose',
       'rig_validate',
     ]) {
@@ -154,6 +156,7 @@ test('MCP stdio server exposes all legacy avatar_* and LangRig native rig_* tool
     assert.ok(srv.calls.some((c) => c.url === '/api/rig/ear-twitch' && c.body.side === 'L'));
     assert.ok(srv.calls.some((c) => c.url === '/api/studio/view' && c.body.backdrop === 'chroma' && c.body.targetFps === 120));
     assert.ok(srv.calls.some((c) => c.url === '/api/studio/obs' && c.body.spoutEnabled === true && c.body.cleanWindowOpen === true));
+    assert.ok(srv.calls.some((c) => c.url === '/api/studio/postfx' && c.body.sample === '01_hologram_scan'));
     assert.ok(srv.calls.some((c) => c.url === '/api/studio/render' && c.body.transparent === true));
   } finally {
     await srv.close();
@@ -213,6 +216,9 @@ test('l2rig-cli studio subcommands drive running Flutter Studio loopback API', a
     const r11 = await runCli(['studio', 'obs', 'pure', 'on']);
     assert.equal(r11.status, 0, r11.stderr);
 
+    const r12 = await runCli(['studio', 'postfx', '--sample', '03_golden_aura_rim', '--intensity', '0.85']);
+    assert.equal(r12.status, 0, r12.stderr);
+
     assert.ok(srv.calls.some((c) => c.url === '/api/rig/expression' && c.body.id === 'happy'));
     assert.ok(srv.calls.some((c) => c.url === '/api/rig/params' && c.body.params.ParamMouthTongueOut === 0.7));
     assert.ok(srv.calls.some((c) => c.url === '/api/rig/ear-twitch' && c.body.side === 'R'));
@@ -222,6 +228,7 @@ test('l2rig-cli studio subcommands drive running Flutter Studio loopback API', a
     assert.ok(srv.calls.some((c) => c.url === '/api/studio/obs' && c.body.spoutEnabled === true && c.body.width === 1920));
     assert.ok(srv.calls.some((c) => c.url === '/api/studio/obs' && c.body.cleanWindowOpen === true && c.body.backdrop === 'chromaGreen'));
     assert.ok(srv.calls.some((c) => c.url === '/api/studio/obs' && c.body.pureObsMode === true));
+    assert.ok(srv.calls.some((c) => c.url === '/api/studio/postfx' && c.body.sample === '03_golden_aura_rim' && c.body.intensity === 0.85));
   } finally {
     await srv.close();
   }

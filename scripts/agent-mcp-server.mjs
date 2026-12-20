@@ -327,6 +327,45 @@ export const TOOLS = [
     },
   },
   {
+    name: 'studio_postfx',
+    description:
+      'Inspect or configure lightweight D3D11 Post-Processing presets (none, anime_bloom, cyber_neon, crt_retro, manga_ink, dreamy_pastel) and hot-reloadable custom HLSL pixel shaders (including bundled samples like 01_hologram_scan, 02_pixel_retro, 03_golden_aura_rim, 04_manga_sketch, 05_cyber_glitch). Call with empty args or action="status" to list available samples and current state.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['status', 'patch'] },
+        enabled: { type: 'boolean' },
+        applyToObs: { type: 'boolean' },
+        preset: {
+          type: 'string',
+          enum: ['none', 'anime_bloom', 'cyber_neon', 'crt_retro', 'manga_ink', 'dreamy_pastel'],
+        },
+        sample: { type: 'string' },
+        customShaderPath: { type: 'string' },
+        reloadShader: { type: 'boolean' },
+        intensity: { type: 'number' },
+        bloomIntensity: { type: 'number' },
+        bloomThreshold: { type: 'number' },
+        bloomRadius: { type: 'number' },
+        outlineWidth: { type: 'number' },
+        outlineGlow: { type: 'number' },
+        outlineHex: { type: 'string' },
+        chromaticAberration: { type: 'number' },
+        scanlineIntensity: { type: 'number' },
+        vignette: { type: 'number' },
+        saturation: { type: 'number' },
+        contrast: { type: 'number' },
+        temperature: { type: 'number' },
+        grain: { type: 'number' },
+        halftone: { type: 'number' },
+        customParams: {
+          type: 'array',
+          items: { type: 'number' },
+        },
+      },
+    },
+  },
+  {
     name: 'rig_render_pose',
     description:
       'Render a lossless Direct3D 11 PNG snapshot of any pose/expression using the running Flutter Studio GPU.',
@@ -580,6 +619,14 @@ export async function executeTool(name, args) {
         return callBridge('GET', '/api/obs/status');
       }
       return callBridge('POST', '/api/studio/obs', safeArgs);
+
+    case 'studio_postfx': {
+      const { action, ...patch } = safeArgs;
+      if (action === 'status' || Object.keys(patch).length === 0) {
+        return callBridge('GET', '/api/studio/postfx');
+      }
+      return callBridge('POST', '/api/studio/postfx', patch);
+    }
 
     case 'rig_render_pose':
       return callBridge('POST', '/api/studio/render', safeArgs);

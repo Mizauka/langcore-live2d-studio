@@ -507,6 +507,33 @@ async function cmdStudio(args) {
       console.log(JSON.stringify(data, null, 2));
       return;
     }
+    case 'postfx': {
+      const preset = extractFlag(rest, '--preset');
+      const sample = extractFlag(rest, '--sample');
+      const shader = extractFlag(rest, '--shader');
+      const intensity = extractFlag(rest, '--intensity');
+      const obsFlag = extractFlag(rest, '--obs');
+      const off = rest.includes('--off') || rest[0] === 'off';
+      const reload = rest.includes('--reload') || rest[0] === 'reload';
+      const body = {};
+      if (off) body.preset = 'none';
+      if (preset) body.preset = preset;
+      if (sample) body.sample = sample;
+      if (shader) body.customShaderPath = path.resolve(shader);
+      if (intensity !== null && intensity !== undefined) body.intensity = Number(intensity);
+      if (obsFlag !== null && obsFlag !== undefined) {
+        body.applyToObs = obsFlag === 'true' || obsFlag === 'on' || obsFlag === '1';
+      }
+      if (reload) body.reloadShader = true;
+      for (const { key, value } of parseSetPairs(extractAllSets(rest))) {
+        body[key] = value;
+      }
+      const data = Object.keys(body).length === 0
+        ? await studioFetch(baseUrl, 'GET', '/api/studio/postfx')
+        : await studioFetch(baseUrl, 'POST', '/api/studio/postfx', body);
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
     case 'screenshot': {
       const outPath = extractFlag(rest, '--out');
       const ratio = extractFlag(rest, '--pixel-ratio');
