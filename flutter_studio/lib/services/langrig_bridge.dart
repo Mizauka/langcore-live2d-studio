@@ -86,6 +86,11 @@ class LangRigBridge {
     return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
   }
 
+  Future<Map<String, dynamic>> rebuildPartsCache() async {
+    final raw = await _safeInvokeString('rebuildPartsCache');
+    return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
+  }
+
   Future<Map<String, dynamic>> saveRig() async {
     final raw = await _safeInvokeString('saveRig');
     return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};

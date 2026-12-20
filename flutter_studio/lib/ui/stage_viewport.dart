@@ -25,6 +25,7 @@ class _StageViewportState extends State<StageViewport> {
   int _lastPhysicalW = 0;
   int _lastPhysicalH = 0;
   Timer? _resizeDebounce;
+  bool _pureCornerHover = false;
 
   @override
   void dispose() {
@@ -282,6 +283,44 @@ class _StageViewportState extends State<StageViewport> {
                                     child: Text('MCP :${ctrl.controlServer.port}'),
                                   ),
                               ],
+                            ),
+                          ),
+                        // Subtle hover-only top-right escape hatch in pure OBS mode
+                        // (completely invisible until cursor hovers the top-right corner)
+                        if (pure)
+                          Positioned(
+                            top: 0,
+                            right: 0,
+                            width: 180,
+                            height: 54,
+                            child: MouseRegion(
+                              onEnter: (_) => setState(() => _pureCornerHover = true),
+                              onExit: (_) => setState(() => _pureCornerHover = false),
+                              child: Align(
+                                alignment: Alignment.topRight,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 10, right: 10),
+                                  child: AnimatedOpacity(
+                                    opacity: _pureCornerHover ? 1.0 : 0.0,
+                                    duration: const Duration(milliseconds: 140),
+                                    child: IgnorePointer(
+                                      ignoring: !_pureCornerHover,
+                                      child: VlButton(
+                                        size: VlButtonSize.sm,
+                                        variant: VlButtonVariant.neutral,
+                                        icon: 'close',
+                                        onPressed: () {
+                                          setState(() => _pureCornerHover = false);
+                                          ctrl.togglePureObsMode(false);
+                                        },
+                                        child: Text(
+                                          ctrl.tr('退出纯净 (Esc/F11)', 'Exit Pure (Esc/F11)'),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                       ],

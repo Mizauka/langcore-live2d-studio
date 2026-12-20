@@ -25,6 +25,36 @@ class StudioShell extends StatefulWidget {
 }
 
 class _StudioShellState extends State<StudioShell> {
+  StudioController? _ctrlRef;
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleGlobalKeyEvent);
+    super.dispose();
+  }
+
+  bool _handleGlobalKeyEvent(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    final ctrl = _ctrlRef;
+    if (ctrl == null) return false;
+
+    if (event.logicalKey == LogicalKeyboardKey.f11) {
+      ctrl.togglePureObsMode();
+      return true;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.escape && ctrl.obs.pureObsMode) {
+      ctrl.togglePureObsMode(false);
+      return true;
+    }
+    return false;
+  }
+
   void _openCommandPalette(StudioController ctrl) {
     final items = <VlCommandItem>[
       VlCommandItem(
@@ -182,6 +212,7 @@ class _StudioShellState extends State<StudioShell> {
   @override
   Widget build(BuildContext context) {
     final ctrl = StudioScope.of(context);
+    _ctrlRef = ctrl;
     final t = context.vl;
     final scale = context.vlScale;
     final isDark = ctrl.theme.resolvedTheme == VlResolvedTheme.dark;
@@ -208,11 +239,6 @@ class _StudioShellState extends State<StudioShell> {
             unawaited(ctrl.saveRig()),
         const SingleActivator(LogicalKeyboardKey.digit0, control: true):
             ctrl.resetCamera,
-        const SingleActivator(LogicalKeyboardKey.f11): () =>
-            ctrl.togglePureObsMode(),
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (ctrl.obs.pureObsMode) ctrl.togglePureObsMode(false);
-        },
       },
       child: Focus(
         autofocus: true,

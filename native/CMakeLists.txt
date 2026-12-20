@@ -47,6 +47,7 @@ add_executable(QiTideNativeStudio WIN32
   src/langrig_loader.cpp
   src/langrig_engine.cpp
   src/d3d11_texture_loader.cpp
+  src/psd_reader.cpp
   src/vts_udp_tracker.cpp
   src/webview_overlay.cpp
 )

@@ -136,6 +136,7 @@ function cmdValidate(args) {
         id: langRig.meta.id,
         format: langRig.format,
         version: langRig.version,
+        sourcePsd: langRig.sourcePsd || null,
         parts: langRig.parts.length,
         expressions: (langRig.expressions || []).length,
         head9AxisParts: Object.keys((externalHead9Axis || langRig.head9Axis)?.parts || {}).length,
@@ -169,6 +170,7 @@ function cmdInspect(args) {
     if (section === 'parts') {
       const compact = (langRig.parts || []).map((p) => ({
         id: p.id,
+        layer: p.layer || p.id,
         group: p.group,
         role: p.role,
         zIndex: p.zIndex,
@@ -187,6 +189,7 @@ function cmdInspect(args) {
   const summary = {
     format: langRig.format,
     version: langRig.version,
+    sourcePsd: langRig.sourcePsd || null,
     meta: { id: langRig.meta.id, name: langRig.meta.name, rigVersion: langRig.meta.rigVersion },
     canvas: langRig.canvas,
     anchors: langRig.anchors,

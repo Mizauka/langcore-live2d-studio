@@ -1,6 +1,6 @@
 # LangRig v1 Format Specification (`*.l2rig.json`)
 
-**LangRig v1** is an open, zero-SDK, agent-native, and human-configurable 2.5D character rig format built for `langcore-live2d-studio`. It replaces proprietary Cubism `.moc3` / `Live2DCubismCore` binaries with transparent JSON + lossless PNG artwork, rendered identically in **WebGL2** and **Pure C++20 / Direct3D 11**.
+**LangRig v1** is an open, zero-SDK, agent-native, and human-editable 2.5D character rig format built for `langcore-live2d-studio`. It replaces proprietary Cubism `.moc3` / `Live2DCubismCore` binaries with transparent JSON + a standard layered Photoshop **`.psd`** artwork source (editable in Photoshop, Clip Studio Paint, Krita, or Photopea), automatically unpacked into the application's local parts cache and rendered identically in **WebGL2** and **Pure C++20 / Direct3D 11**.
 
 ---
 
@@ -9,13 +9,12 @@
 ```text
 models/<id>/
 ├── <id>.l2rig.json     # Human- and agent-readable rig manifest (links schemas/l2rig.schema.json)
+├── <id>.psd            # Standard layered RGBA PSD artwork (all parts named by part id, bottom-to-top)
 ├── head9axis.json      # Optional external 3x3 head 4x4 Bezier delta grids (keeps main JSON clean!)
-├── avatar.png          # Optional portrait avatar
-└── parts/
-    ├── face_base.png
-    ├── body_inner.png
-    └── ...             # Lossless RGBA PNG artwork layers
+└── avatar.png          # Optional portrait avatar
 ```
+
+> Extracted per-part PNG bitmaps are **never** stored inside `models/<id>/`. At runtime, `LangRigEngine` unpacks `<id>.psd` on demand into the persistent application cache (`%LOCALAPPDATA%\QiTideLangRigStudio\cache\parts\<id>_<hash>\parts\*.png`) and watches `<id>.psd` for live hot-reload whenever you hit `Ctrl+S` in Photoshop / CSP / Krita!
 
 ---
 

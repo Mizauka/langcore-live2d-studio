@@ -40,6 +40,7 @@ class LangRigEngine {
   // Live file-watcher hot-reload (called automatically in UpdateAndRender, or manually via bridge)
   bool CheckHotReload();
   bool ReloadCurrentModel(std::string* outError = nullptr);
+  bool RebuildPartsCache(std::string* outError = nullptr);
 
   // Agent-native JSON inspection & live patching
   nlohmann::json GetRigJson() const;
@@ -229,6 +230,10 @@ class LangRigEngine {
     std::vector<float> ys;
   };
 
+  bool LoadModelInternal(
+      const std::filesystem::path& l2rigPath,
+      bool forceRebuildCache,
+      std::string* outError);
   bool InitD3DResources();
   bool EnsureRenderTargets(uint32_t width, uint32_t height);
   void ReleaseParts();
@@ -300,8 +305,12 @@ class LangRigEngine {
   std::filesystem::path exeDir_;
   std::filesystem::path currentModelPath_;
   std::filesystem::path currentHead9AxisPath_;
+  std::filesystem::path currentSourcePsdPath_;
+  std::filesystem::path currentPartsCacheDir_;
   std::filesystem::file_time_type lastRigWriteTime_{};
   std::filesystem::file_time_type lastH9WriteTime_{};
+  std::filesystem::file_time_type lastPsdWriteTime_{};
+  bool lastLoadWasCacheHit_ = false;
   std::chrono::steady_clock::time_point lastHotReloadPoll_{};
   uint32_t hotReloadCount_ = 0;
 

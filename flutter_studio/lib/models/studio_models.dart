@@ -107,6 +107,9 @@ class EngineStatus {
     this.modelLoaded = false,
     this.modelName = '',
     this.modelPath = '',
+    this.sourcePsd = '',
+    this.partsCacheDir = '',
+    this.partsCacheHit = false,
     this.partCount = 0,
     this.parameterCount = 68,
     this.expressions = const [
@@ -133,6 +136,9 @@ class EngineStatus {
   final bool modelLoaded;
   final String modelName;
   final String modelPath;
+  final String sourcePsd;
+  final String partsCacheDir;
+  final bool partsCacheHit;
   final int partCount;
   final int parameterCount;
   final List<String> expressions;
@@ -169,6 +175,9 @@ class EngineStatus {
       modelLoaded: j['modelLoaded'] == true,
       modelName: (j['modelName'] ?? '').toString(),
       modelPath: (j['modelPath'] ?? '').toString(),
+      sourcePsd: (j['sourcePsd'] ?? '').toString(),
+      partsCacheDir: (j['partsCacheDir'] ?? '').toString(),
+      partsCacheHit: j['partsCacheHit'] == true,
       partCount: (j['partCount'] as num?)?.toInt() ?? 0,
       parameterCount: (j['parameterCount'] as num?)?.toInt() ?? 68,
       expressions: exprs,
@@ -188,6 +197,9 @@ class EngineStatus {
     'modelLoaded': modelLoaded,
     'modelName': modelName,
     'modelPath': modelPath,
+    'sourcePsd': sourcePsd,
+    'partsCacheDir': partsCacheDir,
+    'partsCacheHit': partsCacheHit,
     'partCount': partCount,
     'parameterCount': parameterCount,
     'expressions': expressions,

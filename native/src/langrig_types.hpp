@@ -424,6 +424,7 @@ struct PartMeta {
   std::string nameZh;
   std::string group;
   std::string src;
+  std::string layer;
   std::string attach;
   float zIndex = 0.0f;
   float pivotX = 0.0f;
@@ -529,6 +530,7 @@ struct RigManifest {
   PhysicsSpec physics;
   RigHead9AxisConfig head9Axis;
   std::string head9AxisRef;
+  std::string sourcePsd;
   std::vector<ExpressionPreset> expressions;
   std::vector<PartMeta> parts;
 };

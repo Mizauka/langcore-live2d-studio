@@ -838,6 +838,16 @@ struct LangRigFlutterBridge::Impl {
       return;
     }
 
+    if (method == "rebuildPartsCache") {
+      std::lock_guard<std::mutex> lock(engine_mutex);
+      std::string err;
+      const bool ok = rig.RebuildPartsCache(&err);
+      if (ok) RenderOutputsLocked(1.0f / 60.0f);
+      json res = {{"ok", ok}, {"error", err}, {"status", BuildFullStatusJsonLocked()}};
+      result->Success(flutter::EncodableValue(res.dump()));
+      return;
+    }
+
     if (method == "saveRig") {
       std::lock_guard<std::mutex> lock(engine_mutex);
       std::string err;

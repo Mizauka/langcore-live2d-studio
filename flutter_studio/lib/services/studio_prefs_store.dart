@@ -1,0 +1,145 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+/// Persistent local preferences store for QiTide LangRig Studio.
+///
+/// Saved to `%LOCALAPPDATA%\QiTideLangRigStudio\studio_prefs.json` on Windows
+/// so VTS iOS IP address, UDP port, recent IPs, tracking tuning, and target FPS
+/// are automatically remembered across restarts.
+class StudioPrefs {
+  const StudioPrefs({
+    this.vtsIp = '',
+    this.vtsPort = 21412,
+    this.vtsRecentIps = const [],
+    this.vtsMirror = true,
+    this.vtsSmoothing = 0.35,
+    this.vtsHeadSensitivity = 1.15,
+    this.vtsEyeSensitivity = 1.15,
+    this.vtsMouthSensitivity = 1.15,
+    this.targetFps = 60,
+  });
+
+  final String vtsIp;
+  final int vtsPort;
+  final List<String> vtsRecentIps;
+  final bool vtsMirror;
+  final double vtsSmoothing;
+  final double vtsHeadSensitivity;
+  final double vtsEyeSensitivity;
+  final double vtsMouthSensitivity;
+  final int targetFps;
+
+  factory StudioPrefs.fromJson(Map<String, dynamic> j) {
+    final rawRecent = j['vtsRecentIps'];
+    final recent = <String>[];
+    if (rawRecent is List) {
+      for (final item in rawRecent) {
+        final s = item.toString().trim();
+        if (s.isNotEmpty && !recent.contains(s)) {
+          recent.add(s);
+          if (recent.length >= 5) break;
+        }
+      }
+    }
+    final ip = (j['vtsIp'] ?? '').toString().trim();
+    if (ip.isNotEmpty && !recent.contains(ip)) {
+      recent.insert(0, ip);
+      if (recent.length > 5) recent.removeRange(5, recent.length);
+    }
+    final rawPort = (j['vtsPort'] as num?)?.toInt() ?? 21412;
+    final rawFps = (j['targetFps'] as num?)?.toInt() ?? 60;
+    return StudioPrefs(
+      vtsIp: ip,
+      vtsPort: rawPort.clamp(1, 65535),
+      vtsRecentIps: List.unmodifiable(recent),
+      vtsMirror: j['vtsMirror'] != false,
+      vtsSmoothing: ((j['vtsSmoothing'] as num?)?.toDouble() ?? 0.35).clamp(0.0, 0.95),
+      vtsHeadSensitivity: ((j['vtsHeadSensitivity'] as num?)?.toDouble() ?? 1.15).clamp(0.25, 2.5),
+      vtsEyeSensitivity: ((j['vtsEyeSensitivity'] as num?)?.toDouble() ?? 1.15).clamp(0.25, 2.5),
+      vtsMouthSensitivity: ((j['vtsMouthSensitivity'] as num?)?.toDouble() ?? 1.15).clamp(0.25, 2.5),
+      targetFps: rawFps <= 0 ? 0 : rawFps.clamp(15, 360),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'vtsIp': vtsIp,
+    'vtsPort': vtsPort,
+    'vtsRecentIps': vtsRecentIps,
+    'vtsMirror': vtsMirror,
+    'vtsSmoothing': vtsSmoothing,
+    'vtsHeadSensitivity': vtsHeadSensitivity,
+    'vtsEyeSensitivity': vtsEyeSensitivity,
+    'vtsMouthSensitivity': vtsMouthSensitivity,
+    'targetFps': targetFps,
+  };
+}
+
+class StudioPrefsStore {
+  StudioPrefsStore({this.fileOverride, this.memoryOnly = false});
+
+  factory StudioPrefsStore.memoryOnly() => StudioPrefsStore(memoryOnly: true);
+
+  final File? fileOverride;
+  final bool memoryOnly;
+  StudioPrefs? _memPrefs;
+
+  static File resolveDefaultFile() {
+    final env = Platform.environment;
+    if (Platform.isWindows) {
+      final base = (env['LOCALAPPDATA']?.trim().isNotEmpty == true)
+          ? env['LOCALAPPDATA']!.trim()
+          : (env['APPDATA']?.trim().isNotEmpty == true
+              ? env['APPDATA']!.trim()
+              : Directory.systemTemp.path);
+      return File(
+        '$base${Platform.pathSeparator}QiTideLangRigStudio${Platform.pathSeparator}studio_prefs.json',
+      );
+    }
+    final home = env['HOME']?.trim().isNotEmpty == true
+        ? env['HOME']!.trim()
+        : Directory.systemTemp.path;
+    return File(
+      '$home${Platform.pathSeparator}.config${Platform.pathSeparator}qitide_langrig_studio${Platform.pathSeparator}studio_prefs.json',
+    );
+  }
+
+  File get _file => fileOverride ?? resolveDefaultFile();
+
+  String get filePath => memoryOnly ? '<memory>' : _file.path;
+
+  Future<StudioPrefs> load() async {
+    if (memoryOnly) {
+      return _memPrefs ?? const StudioPrefs();
+    }
+    try {
+      final f = _file;
+      if (!await f.exists()) return const StudioPrefs();
+      final raw = await f.readAsString();
+      if (raw.trim().isEmpty) return const StudioPrefs();
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return StudioPrefs.fromJson(decoded);
+      }
+    } catch (err) {
+      debugPrint('[StudioPrefsStore] load failed: $err');
+    }
+    return const StudioPrefs();
+  }
+
+  Future<void> save(StudioPrefs prefs) async {
+    if (memoryOnly) {
+      _memPrefs = prefs;
+      return;
+    }
+    try {
+      final f = _file;
+      await f.parent.create(recursive: true);
+      final encoded = const JsonEncoder.withIndent('  ').convert(prefs.toJson());
+      await f.writeAsString('$encoded\n', flush: true);
+    } catch (err) {
+      debugPrint('[StudioPrefsStore] save failed: $err');
+    }
+  }
+}

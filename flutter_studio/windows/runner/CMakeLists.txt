@@ -28,6 +28,7 @@ add_library(langrig_core STATIC
   "${LANGRIG_NATIVE_SRC}/langrig_loader.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_engine.cpp"
   "${LANGRIG_NATIVE_SRC}/d3d11_texture_loader.cpp"
+  "${LANGRIG_NATIVE_SRC}/psd_reader.cpp"
   "${LANGRIG_NATIVE_SRC}/vts_udp_tracker.cpp"
   "spout_sender.cpp"
   "obs_output_window.cpp"

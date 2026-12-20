@@ -17,6 +17,7 @@ import {
   exportWebglPackToLangRig,
   importLangRigToWebglPack,
 } from '../scripts/l2rig-convert.mjs';
+import { readPsdLayers, writePsdFromLayers } from '../scripts/psd-codec.mjs';
 
 const REPO_ROOT = path.resolve(new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
 
@@ -34,6 +35,7 @@ test('LangRig v1 lossless bidirectional round-trip: WebGL pack + rig -> LangRig 
 
   assert.equal(langRig.format, 'langcore-rig');
   assert.equal(langRig.version, '1.0.0');
+  assert.equal(langRig.sourcePsd, 'qitide.psd');
   assert.equal(langRig.head9AxisRef, 'head9axis.json');
   assert.equal(langRig.head9Axis, undefined);
   assert.ok(head9Axis && Object.keys(head9Axis.parts).length === 40);
@@ -42,7 +44,7 @@ test('LangRig v1 lossless bidirectional round-trip: WebGL pack + rig -> LangRig 
   assert.equal(langRig.kinematics.mouth.mode, 'continuous-bend');
   assert.equal(langRig.kinematics.mouth.noTeeth, true);
   assert.equal(langRig.parts.length, origRig.parts.length);
-  assert.ok(langRig.parts.every((p) => p.src.startsWith('parts/') && typeof p.role === 'string'));
+  assert.ok(langRig.parts.every((p) => p.layer === p.id && typeof p.role === 'string'));
 
   const validation = validateLangRig(langRig, { externalHead9Axis: head9Axis });
   assert.equal(validation.ok, true, validation.errors.join('; '));
@@ -52,15 +54,17 @@ test('LangRig v1 lossless bidirectional round-trip: WebGL pack + rig -> LangRig 
   assert.deepEqual(restoredRig, origRig);
 });
 
-test('LangRig v1 disk export + import round-trip copies all PNGs and restores WebGL files identically', () => {
+test('LangRig v1 disk export + import round-trip packs editable PSD (no loose parts/) and restores WebGL files identically', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'langrig-rt-'));
   try {
     const exportedDir = path.join(tmpDir, 'exported-model');
     const expRes = exportWebglPackToLangRig('qitide', { outDir: exportedDir });
     assert.equal(expRes.partCount, 83);
-    assert.ok(expRes.copiedTextures >= 83);
+    assert.equal(expRes.copiedTextures, 83);
     assert.ok(fs.existsSync(expRes.l2rigPath));
     assert.ok(fs.existsSync(expRes.head9AxisPath));
+    assert.ok(expRes.sourcePsdPath && fs.existsSync(expRes.sourcePsdPath));
+    assert.equal(fs.existsSync(path.join(exportedDir, 'parts')), false, 'Standard PSD model must not emit loose parts/ dir');
 
     const rePackDir = path.join(tmpDir, 're-pack');
     const rePublicDir = path.join(tmpDir, 're-public');
@@ -127,10 +131,40 @@ test('LangRig dot-path patching and semantic diff work cleanly for agents', () =
   assert.ok(changes.some((c) => c.path === 'kinematics.neck.rollFollow' && c.after === 0.05));
 });
 
-test('Bundled models/qitide/qitide.l2rig.json exists and passes full disk validation', () => {
-  const modelFile = path.join(REPO_ROOT, 'models', 'qitide', 'qitide.l2rig.json');
+test('Bundled models/qitide/qitide.l2rig.json uses standard PSD format (no loose parts/) and passes full disk validation', () => {
+  const modelDir = path.join(REPO_ROOT, 'models', 'qitide');
+  const modelFile = path.join(modelDir, 'qitide.l2rig.json');
   assert.ok(fs.existsSync(modelFile), 'models/qitide/qitide.l2rig.json must exist');
+  assert.ok(fs.existsSync(path.join(modelDir, 'qitide.psd')), 'models/qitide/qitide.psd must exist');
+  assert.equal(fs.existsSync(path.join(modelDir, 'parts')), false, 'models/qitide/parts/ must not exist in standard PSD format');
   const langRig = JSON.parse(fs.readFileSync(modelFile, 'utf8'));
-  const res = validateLangRig(langRig, { baseDir: path.dirname(modelFile), checkFiles: true });
+  assert.equal(langRig.sourcePsd, 'qitide.psd');
+  const res = validateLangRig(langRig, { baseDir: modelDir, checkFiles: true });
   assert.equal(res.ok, true, res.errors.join('; '));
+});
+
+test('PSD codec preserves exact RGBA pixels, long/Unicode layer names, opacity, and visibility', () => {
+  const rgba1 = new Uint8Array([
+    255, 0, 0, 255, 0, 255, 0, 128,
+    0, 0, 255, 64, 255, 255, 0, 0,
+  ]);
+  const rgba2 = new Uint8Array([10, 20, 30, 255, 40, 50, 60, 200]);
+  const psdBuf = writePsdFromLayers({
+    width: 16,
+    height: 16,
+    layers: [
+      { name: 'very_long_part_layer_name_exceeding_31_chars_face_base', left: 2, top: 3, width: 2, height: 2, opacity: 1.0, visible: true, rgba: rgba1 },
+      { name: '中文图层_hair_bangs', left: 5, top: 6, width: 2, height: 1, opacity: 0.5, visible: false, rgba: rgba2 },
+    ],
+  });
+  const parsed = readPsdLayers(psdBuf);
+  assert.equal(parsed.width, 16);
+  assert.equal(parsed.height, 16);
+  assert.equal(parsed.layers.length, 2);
+  assert.equal(parsed.layers[0].name, 'very_long_part_layer_name_exceeding_31_chars_face_base');
+  assert.equal(parsed.layers[0].visible, true);
+  assert.deepEqual(Array.from(parsed.layers[0].rgba), Array.from(rgba1));
+  assert.equal(parsed.layers[1].name, '中文图层_hair_bangs');
+  assert.equal(parsed.layers[1].visible, false);
+  assert.deepEqual(Array.from(parsed.layers[1].rgba), Array.from(rgba2));
 });

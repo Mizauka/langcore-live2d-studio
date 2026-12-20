@@ -7,6 +7,7 @@ import {
 } from '../src/types/live2d.ts';
 import { listExpressionPresets } from '../src/characters/expressions.ts';
 import { classifyPartRole, PartRole } from '../src/engine/partRole.ts';
+import { readPsdLayers } from './psd-codec.mjs';
 
 const ROLE_NAME_BY_ID = Object.freeze(
   Object.fromEntries(Object.entries(PartRole).map(([name, code]) => [code, name]))
@@ -166,6 +167,8 @@ function detectPartSrcPrefix(parts) {
  */
 export function buildLangRigFromWebgl(pack, rig, options = {}) {
   const splitHead9Axis = options.splitHead9Axis !== false;
+  const usePsd = options.usePsd !== false;
+  const sourcePsd = usePsd ? (options.sourcePsd || `${pack.id}.psd`) : null;
   const schemaRef = options.schemaRef ?? '../../schemas/l2rig.schema.json';
   const partSrcPrefix = detectPartSrcPrefix(rig.parts);
   const renderCfg = cloneJson(pack.render || {});
@@ -180,15 +183,20 @@ export function buildLangRigFromWebgl(pack, rig, options = {}) {
   const expressions = listExpressionPresets(pack).map((e) => cloneJson(e));
   const hasPackExpressions = Array.isArray(pack.expressions) && pack.expressions.length > 0;
 
+  const nonDefaultSrcById = {};
   const parts = (rig.parts || []).map((p) => {
     const classified = classifyPartRole(p);
+    const relSrc = normalizeRelativePartSrc(p.src, pack.assetBase);
+    if (relSrc !== `parts/${p.id}.png`) {
+      nonDefaultSrcById[p.id] = relSrc;
+    }
     const out = {
       id: p.id,
       name: p.name,
       nameZh: p.nameZh,
       group: p.group,
       role: ROLE_NAME_BY_ID[classified.role] || 'FALLBACK_BODY',
-      src: normalizeRelativePartSrc(p.src, pack.assetBase),
+      ...(usePsd ? { layer: p.id } : { src: relSrc }),
       zIndex: p.zIndex,
       pivot: [...p.pivot],
       bounds: { x: p.bounds.x, y: p.bounds.y, w: p.bounds.w, h: p.bounds.h },
@@ -232,8 +240,10 @@ export function buildLangRigFromWebgl(pack, rig, options = {}) {
         assetBase: pack.assetBase || `./characters/${pack.id}`,
         rigFile: pack.rig || 'rig.json',
         partSrcPrefix,
+        ...(Object.keys(nonDefaultSrcById).length > 0 ? { partSrcById: nonDefaultSrcById } : {}),
       },
     },
+    ...(sourcePsd ? { sourcePsd } : {}),
     canvas: {
       width: rig.canvasWidth,
       height: rig.canvasHeight,
@@ -305,10 +315,11 @@ export function buildWebglFromLangRig(langRig, externalHead9Axis = null) {
       : undefined;
 
   const parts = (langRig.parts || []).map((p) => {
+    const rawRel = p.src || origin.partSrcById?.[p.id] || `parts/${p.id}.png`;
     const src =
-      partSrcPrefix && !p.src.startsWith(partSrcPrefix)
-        ? partSrcPrefix + p.src.replace(/^\.\//, '')
-        : p.src;
+      partSrcPrefix && !rawRel.startsWith(partSrcPrefix)
+        ? partSrcPrefix + rawRel.replace(/^\.\//, '')
+        : rawRel;
     const out = {
       id: p.id,
       name: p.name,
@@ -467,6 +478,25 @@ export function validateLangRig(langRig, options = {}) {
     }
   }
 
+  // Validate optional sourcePsd (standard editable PSD artwork source)
+  const hasSourcePsd = typeof langRig.sourcePsd === 'string' && langRig.sourcePsd.length > 0;
+  let psdLayerNames = null;
+  if (hasSourcePsd && checkFiles) {
+    const psdPath = path.resolve(baseDir, langRig.sourcePsd);
+    if (!fs.existsSync(psdPath)) {
+      errors.push(`sourcePsd file missing: ${langRig.sourcePsd}`);
+    } else {
+      try {
+        const parsedPsd = readPsdLayers(fs.readFileSync(psdPath));
+        psdLayerNames = new Set(
+          parsedPsd.layers.filter((l) => !l.isGroupDivider && l.name).map((l) => l.name)
+        );
+      } catch (err) {
+        errors.push(`sourcePsd parse error (${langRig.sourcePsd}): ${err.message}`);
+      }
+    }
+  }
+
   // Validate parts
   if (!Array.isArray(langRig.parts) || langRig.parts.length === 0) {
     errors.push('parts must be a non-empty array');
@@ -483,7 +513,9 @@ export function validateLangRig(langRig, options = {}) {
       if (idSet.has(p.id)) errors.push(`${prefix}: duplicate part id`);
       idSet.add(p.id);
       if (!validGroups.has(p.group)) errors.push(`${prefix}: invalid group "${p.group}"`);
-      if (typeof p.src !== 'string' || !p.src) errors.push(`${prefix}: missing src`);
+      if (!hasSourcePsd && (typeof p.src !== 'string' || !p.src)) {
+        errors.push(`${prefix}: missing src (or set top-level sourcePsd)`);
+      }
       if (!isVec2(p.pivot)) errors.push(`${prefix}: invalid pivot`);
       if (!p.bounds || !(p.bounds.w > 0) || !(p.bounds.h > 0)) {
         errors.push(`${prefix}: bounds.w and bounds.h must be > 0`);
@@ -494,10 +526,17 @@ export function validateLangRig(langRig, options = {}) {
       if (typeof p.opacity !== 'number' || p.opacity < 0 || p.opacity > 1) {
         errors.push(`${prefix}: opacity must be in [0, 1]`);
       }
-      if (checkFiles && p.src) {
-        const imgPath = path.resolve(baseDir, p.src);
-        if (!fs.existsSync(imgPath)) {
-          errors.push(`${prefix}: texture file missing (${p.src})`);
+      if (checkFiles) {
+        if (hasSourcePsd) {
+          const targetLayer = typeof p.layer === 'string' && p.layer.length > 0 ? p.layer : p.id;
+          if (psdLayerNames && !psdLayerNames.has(targetLayer) && !psdLayerNames.has(p.id)) {
+            errors.push(`${prefix}: PSD layer "${targetLayer}" not found in ${langRig.sourcePsd}`);
+          }
+        } else if (p.src) {
+          const imgPath = path.resolve(baseDir, p.src);
+          if (!fs.existsSync(imgPath)) {
+            errors.push(`${prefix}: texture file missing (${p.src})`);
+          }
         }
       }
     }

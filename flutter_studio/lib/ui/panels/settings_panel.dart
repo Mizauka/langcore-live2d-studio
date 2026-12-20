@@ -145,6 +145,69 @@ class SettingsPanel extends StatelessWidget {
 
                 VlCard(
                   padding: VlCardPadding.sm,
+                  title: ctrl.tr('PSD 源图层与应用缓存', 'Source PSD & App Cache'),
+                  extra: ctrl.engineStatus.sourcePsd.isNotEmpty
+                      ? VlBadge(
+                          size: VlBadgeSize.xs,
+                          tone: ctrl.engineStatus.partsCacheHit
+                              ? VlTone.success
+                              : VlTone.primary,
+                          child: Text(
+                            ctrl.engineStatus.partsCacheHit
+                                ? ctrl.tr('缓存命中', 'CACHED')
+                                : ctrl.tr('PSD 已解包', 'UNPACKED'),
+                          ),
+                        )
+                      : null,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        ctrl.engineStatus.sourcePsd.isNotEmpty
+                            ? ctrl.tr(
+                                '源 PSD：${ctrl.engineStatus.sourcePsd}',
+                                'Source PSD: ${ctrl.engineStatus.sourcePsd}',
+                              )
+                            : ctrl.tr('当前模型使用独立 PNG 部件', 'Using standalone PNG parts'),
+                        style: TextStyle(
+                          color: t.textSecondary,
+                          fontSize: scale.fontXs,
+                          fontFamily: 'Consolas',
+                          height: 1.4,
+                        ),
+                      ),
+                      if (ctrl.engineStatus.partsCacheDir.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          ctrl.tr(
+                            '应用缓存：${ctrl.engineStatus.partsCacheDir}',
+                            'App Cache: ${ctrl.engineStatus.partsCacheDir}',
+                          ),
+                          style: TextStyle(
+                            color: t.textMuted,
+                            fontSize: scale.fontXs,
+                            fontFamily: 'Consolas',
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      VlButton(
+                        size: VlButtonSize.sm,
+                        variant: VlButtonVariant.neutral,
+                        icon: 'refresh',
+                        onPressed: () => unawaited(ctrl.rebuildPartsCache()),
+                        child: Text(
+                          ctrl.tr('重新从 PSD 解包部件缓存', 'Rebuild Parts Cache from PSD'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                VlCard(
+                  padding: VlCardPadding.sm,
                   surface: VlCardSurface.activity,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

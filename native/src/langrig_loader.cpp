@@ -397,6 +397,11 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
     }
   }
 
+  // Source PSD artwork file (standard human-editable LangRig v1 format)
+  if (j.contains("sourcePsd") && j["sourcePsd"].is_string()) {
+    out.sourcePsd = j["sourcePsd"].get<std::string>();
+  }
+
   // Head 9-axis (external ref or inline)
   if (j.contains("head9AxisRef") && j["head9AxisRef"].is_string()) {
     out.head9AxisRef = j["head9AxisRef"].get<std::string>();
@@ -427,6 +432,7 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
     pm.nameZh = pj.value("nameZh", pm.name);
     pm.group = pj.value("group", "body");
     pm.src = pj.value("src", "");
+    pm.layer = pj.value("layer", pm.id);
     pm.attach = pj.value("attach", "");
     pm.zIndex = pj.value("zIndex", 0.0f);
     ReadVec2(pj, "pivot", pm.pivotX, pm.pivotY);
@@ -558,12 +564,28 @@ bool LangRigEngine::CheckHotReload() {
 
   std::error_code ec;
   const auto curRigTime = std::filesystem::last_write_time(currentModelPath_, ec);
-  bool changed = (!ec && curRigTime != lastRigWriteTime_);
-  if (!changed && !currentHead9AxisPath_.empty()) {
+  bool rigChanged = (!ec && curRigTime != lastRigWriteTime_);
+  bool h9Changed = false;
+  if (!currentHead9AxisPath_.empty()) {
     const auto curH9Time = std::filesystem::last_write_time(currentHead9AxisPath_, ec);
-    if (!ec && curH9Time != lastH9WriteTime_) changed = true;
+    if (!ec && curH9Time != lastH9WriteTime_) h9Changed = true;
   }
-  if (!changed) return false;
+  bool psdChanged = false;
+  if (!currentSourcePsdPath_.empty()) {
+    const auto curPsdTime = std::filesystem::last_write_time(currentSourcePsdPath_, ec);
+    if (!ec && curPsdTime != lastPsdWriteTime_) psdChanged = true;
+  }
+  if (!rigChanged && !h9Changed && !psdChanged) return false;
+
+  // If the artist saved the source .psd in Photoshop/CSP/Krita, re-extract to app cache & reload textures.
+  // If Photoshop is mid-write, LoadModelInternal fails cleanly and we leave lastPsdWriteTime_ unchanged to retry.
+  if (psdChanged) {
+    if (!LoadModelInternal(currentModelPath_, true, nullptr)) {
+      return false;
+    }
+    hotReloadCount_++;
+    return true;
+  }
 
   std::ifstream ifs(currentModelPath_, std::ios::binary);
   if (!ifs) return false;
@@ -581,19 +603,23 @@ bool LangRigEngine::CheckHotReload() {
   }
   rawRigJson_ = std::move(parsed);
 
-  // If part count or texture srcs changed, do a clean full reload; otherwise hot-patch in-place (<1ms!)
-  bool topologyChanged = nextManifest.parts.size() != parts_.size();
+  // If part count, sourcePsd, layer, or texture srcs changed, do a clean full reload; otherwise hot-patch in-place (<1ms!)
+  bool topologyChanged =
+      (nextManifest.parts.size() != parts_.size()) ||
+      (nextManifest.sourcePsd != manifest_.sourcePsd);
   if (!topologyChanged) {
     for (const auto& pm : nextManifest.parts) {
       auto it = partIndexById_.find(pm.id);
-      if (it == partIndexById_.end() || parts_[it->second].meta.src != pm.src) {
+      if (it == partIndexById_.end() ||
+          parts_[it->second].meta.src != pm.src ||
+          parts_[it->second].meta.layer != pm.layer) {
         topologyChanged = true;
         break;
       }
     }
   }
   if (topologyChanged) {
-    LoadModelFromFile(currentModelPath_);
+    LoadModelInternal(currentModelPath_, false, nullptr);
   } else {
     ApplyHotReloadableFields(nextManifest);
   }
@@ -606,7 +632,17 @@ bool LangRigEngine::ReloadCurrentModel(std::string* outError) {
     if (outError) *outError = "NO_MODEL_LOADED";
     return false;
   }
-  const bool ok = LoadModelFromFile(currentModelPath_, outError);
+  const bool ok = LoadModelInternal(currentModelPath_, false, outError);
+  if (ok) hotReloadCount_++;
+  return ok;
+}
+
+bool LangRigEngine::RebuildPartsCache(std::string* outError) {
+  if (currentModelPath_.empty()) {
+    if (outError) *outError = "NO_MODEL_LOADED";
+    return false;
+  }
+  const bool ok = LoadModelInternal(currentModelPath_, true, outError);
   if (ok) hotReloadCount_++;
   return ok;
 }

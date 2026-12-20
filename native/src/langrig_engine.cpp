@@ -8,6 +8,8 @@
 #include <fstream>
 #include <limits>
 
+#include "psd_reader.hpp"
+
 namespace langrig {
 
 namespace {
@@ -569,6 +571,13 @@ void LangRigEngine::ReleaseParts() {
 }
 
 bool LangRigEngine::LoadModelFromFile(const std::filesystem::path& l2rigPath, std::string* outError) {
+  return LoadModelInternal(l2rigPath, false, outError);
+}
+
+bool LangRigEngine::LoadModelInternal(
+    const std::filesystem::path& l2rigPath,
+    bool forceRebuildCache,
+    std::string* outError) {
   if (!device_ || !context_) {
     if (outError) *outError = "D3D11_NOT_INITIALIZED";
     return false;
@@ -601,6 +610,43 @@ bool LangRigEngine::LoadModelFromFile(const std::filesystem::path& l2rigPath, st
     return a.zIndex < b.zIndex;
   });
 
+  // If the rig uses the standard editable sourcePsd format, unpack/verify layers into the App Parts Cache
+  qitide::PsdCacheResult psdCache;
+  bool usePsdCache = false;
+  std::filesystem::path resolvedPsdPath;
+  if (!nextManifest.sourcePsd.empty()) {
+    resolvedPsdPath = baseDir / std::filesystem::u8path(nextManifest.sourcePsd);
+    std::vector<qitide::PsdPartRequest> reqs;
+    reqs.reserve(sorted.size());
+    for (const auto& pm : sorted) {
+      qitide::PsdPartRequest r;
+      r.partId = pm.id;
+      r.layerName = pm.layer.empty() ? pm.id : pm.layer;
+      r.manifestBounds = qitide::PsdLayerRect{
+          static_cast<int32_t>(std::lround(pm.bounds.x)),
+          static_cast<int32_t>(std::lround(pm.bounds.y)),
+          static_cast<int32_t>(std::lround(pm.bounds.w)),
+          static_cast<int32_t>(std::lround(pm.bounds.h)),
+      };
+      reqs.push_back(std::move(r));
+    }
+    if (!qitide::EnsurePsdPartsCached(
+            nextManifest.id, resolvedPsdPath, reqs, forceRebuildCache, psdCache, outError)) {
+      return false;
+    }
+    usePsdCache = true;
+    // Sync bounds if artist painted outside old layer bounds in Photoshop/CSP/Krita
+    for (auto& pm : sorted) {
+      auto bit = psdCache.resolvedBounds.find(pm.id);
+      if (bit != psdCache.resolvedBounds.end() && bit->second.w > 0 && bit->second.h > 0) {
+        pm.bounds.x = static_cast<float>(bit->second.x);
+        pm.bounds.y = static_cast<float>(bit->second.y);
+        pm.bounds.w = static_cast<float>(bit->second.w);
+        pm.bounds.h = static_cast<float>(bit->second.h);
+      }
+    }
+  }
+
   ReleaseParts();
   manifest_ = std::move(nextManifest);
   manifest_.parts = sorted;
@@ -611,6 +657,16 @@ bool LangRigEngine::LoadModelFromFile(const std::filesystem::path& l2rigPath, st
   if (!manifest_.head9AxisRef.empty()) {
     currentHead9AxisPath_ = baseDir / std::filesystem::u8path(manifest_.head9AxisRef);
     lastH9WriteTime_ = std::filesystem::last_write_time(currentHead9AxisPath_, ec);
+  }
+  currentSourcePsdPath_.clear();
+  currentPartsCacheDir_.clear();
+  lastLoadWasCacheHit_ = false;
+  if (usePsdCache) {
+    currentSourcePsdPath_ = std::filesystem::weakly_canonical(resolvedPsdPath, ec);
+    if (ec) currentSourcePsdPath_ = resolvedPsdPath;
+    lastPsdWriteTime_ = std::filesystem::last_write_time(currentSourcePsdPath_, ec);
+    currentPartsCacheDir_ = psdCache.cacheDir;
+    lastLoadWasCacheHit_ = psdCache.cacheHit;
   }
   lastHotReloadPoll_ = std::chrono::steady_clock::now();
 
@@ -683,11 +739,13 @@ bool LangRigEngine::LoadModelFromFile(const std::filesystem::path& l2rigPath, st
         (manifest_.render.mouthBend && (meta.id == "mouth_cavity" || meta.id == "mouth_closed")) ||
         (lineMesh && (meta.id == "mouth_cavity" || classified.role == PartRole::MOUTH_POUT));
 
-    const auto texPath = baseDir / std::filesystem::u8path(meta.src);
+    const auto texPath = usePsdCache
+                             ? psdCache.partPngPaths[meta.id]
+                             : (baseDir / std::filesystem::u8path(meta.src));
     std::vector<uint8_t> alphaBuf;
     if (!qitide::LoadPremultipliedTextureD3D11(
             device_, context_, texPath, lp.texture, needAlpha ? &alphaBuf : nullptr)) {
-      if (outError) *outError = "TEXTURE_LOAD_FAILED:" + meta.src;
+      if (outError) *outError = "TEXTURE_LOAD_FAILED:" + (meta.src.empty() ? meta.id : meta.src);
       ReleaseParts();
       return false;
     }
@@ -1311,6 +1369,10 @@ nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
   for (const auto& e : manifest_.expressions) exprs.push_back(e.id);
   const auto pathU8 = currentModelPath_.u8string();
   const std::string pathStr(pathU8.begin(), pathU8.end());
+  const auto psdU8 = currentSourcePsdPath_.u8string();
+  const std::string psdStr(psdU8.begin(), psdU8.end());
+  const auto cacheU8 = currentPartsCacheDir_.u8string();
+  const std::string cacheStr(cacheU8.begin(), cacheU8.end());
   return {
       {"renderer", "LangRig Native (C++20 / Direct3D 11)"},
       {"engine", "LangRig v1"},
@@ -1325,6 +1387,9 @@ nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
       {"message", modelLoaded_ ? "LangRig v1 Native D3D11 Active" : "No .l2rig.json model loaded"},
       {"modelLoaded", modelLoaded_},
       {"modelPath", pathStr},
+      {"sourcePsd", psdStr},
+      {"partsCacheDir", cacheStr},
+      {"partsCacheHit", lastLoadWasCacheHit_},
       {"modelName", manifest_.modelName},
       {"parameterCount", static_cast<int>(kParamCount)},
       {"partCount", static_cast<int>(parts_.size())},

@@ -10,14 +10,17 @@ import 'package:valance_ui/valance_ui.dart';
 import '../models/studio_models.dart';
 import '../services/langrig_bridge.dart';
 import '../services/studio_control_server.dart';
+import '../services/studio_prefs_store.dart';
 import '../services/window_bridge.dart';
 
 class StudioController extends ChangeNotifier implements StudioControlDelegate {
   StudioController({
     LangRigBridge? bridge,
+    StudioPrefsStore? prefsStore,
     this.controlPort = 17355,
     this.autoStartControlServer = true,
   })  : bridge = bridge ?? LangRigBridge(),
+        prefsStore = prefsStore ?? StudioPrefsStore(),
         theme = VlThemeController(
           defaultTheme: VlThemePreference.light,
           defaultPalette: 'monet',
@@ -34,6 +37,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   }
 
   final LangRigBridge bridge;
+  final StudioPrefsStore prefsStore;
   final int controlPort;
   final bool autoStartControlServer;
   final VlThemeController theme;
@@ -68,6 +72,8 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   final KinematicsSettings kinematics = KinematicsSettings();
   String vtsIpDraft = '';
   int vtsPortDraft = 21412;
+  List<String> vtsRecentIps = const [];
+  Timer? _prefsSaveDebounce;
 
   String get obsBrowserSourceUrl => '${controlServer.baseUrl}/obs';
 
@@ -98,6 +104,8 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       },
     );
 
+    await _loadPrefs();
+
     if (autoStartControlServer) {
       await controlServer.start();
     }
@@ -107,6 +115,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       textureId = tid;
       engineReady = true;
       await syncViewToEngine();
+      await bridge.setTargetFps(view.targetFps);
       await bridge.setPhysicsConfig(physics.toJson());
       await bridge.vtsSetConfig(vtsConfig.toJson());
       final status = await bridge.getStatus();
@@ -114,6 +123,76 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       await refreshRigMetadata();
     }
     notifyListeners();
+  }
+
+  Future<void> _loadPrefs() async {
+    final p = await prefsStore.load();
+    vtsIpDraft = p.vtsIp;
+    vtsPortDraft = p.vtsPort;
+    vtsRecentIps = List<String>.from(p.vtsRecentIps);
+    vtsConfig
+      ..mirror = p.vtsMirror
+      ..smoothing = p.vtsSmoothing
+      ..headSensitivity = p.vtsHeadSensitivity
+      ..eyeSensitivity = p.vtsEyeSensitivity
+      ..mouthSensitivity = p.vtsMouthSensitivity;
+    view.targetFps = p.targetFps;
+  }
+
+  StudioPrefs _snapshotPrefs() => StudioPrefs(
+        vtsIp: vtsIpDraft.trim(),
+        vtsPort: vtsPortDraft.clamp(1, 65535),
+        vtsRecentIps: List<String>.unmodifiable(vtsRecentIps),
+        vtsMirror: vtsConfig.mirror,
+        vtsSmoothing: vtsConfig.smoothing,
+        vtsHeadSensitivity: vtsConfig.headSensitivity,
+        vtsEyeSensitivity: vtsConfig.eyeSensitivity,
+        vtsMouthSensitivity: vtsConfig.mouthSensitivity,
+        targetFps: view.targetFps,
+      );
+
+  Future<void> _savePrefsNow() async {
+    _prefsSaveDebounce?.cancel();
+    _prefsSaveDebounce = null;
+    await prefsStore.save(_snapshotPrefs());
+  }
+
+  void _schedulePrefsSave() {
+    _prefsSaveDebounce?.cancel();
+    _prefsSaveDebounce = Timer(const Duration(milliseconds: 250), () {
+      unawaited(prefsStore.save(_snapshotPrefs()));
+    });
+  }
+
+  void rememberVtsDraft({String? ip, int? port}) {
+    bool changed = false;
+    if (ip != null) {
+      final clean = ip.trim();
+      if (clean != vtsIpDraft) {
+        vtsIpDraft = clean;
+        changed = true;
+      }
+    }
+    if (port != null && port >= 1 && port <= 65535 && port != vtsPortDraft) {
+      vtsPortDraft = port;
+      changed = true;
+    }
+    if (changed) {
+      _schedulePrefsSave();
+    }
+  }
+
+  void _recordRecentVtsIp(String ip) {
+    final clean = ip.trim();
+    if (clean.isEmpty) return;
+    final next = <String>[clean];
+    for (final existing in vtsRecentIps) {
+      if (existing != clean) {
+        next.add(existing);
+        if (next.length >= 5) break;
+      }
+    }
+    vtsRecentIps = next;
   }
 
   Future<void> refreshRigMetadata() async {
@@ -268,6 +347,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     view.targetFps = clean;
     notifyListeners();
     await bridge.setTargetFps(clean);
+    await _savePrefsNow();
   }
 
   Future<void> toggleSpout(bool enabled) async {
@@ -499,14 +579,17 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   // --- VTS ---
   Future<void> connectVts(String ip, int port) async {
     vtsIpDraft = ip.trim();
-    vtsPortDraft = port;
-    final res = await bridge.vtsConnect(vtsIpDraft, port);
+    vtsPortDraft = port.clamp(1, 65535);
+    _recordRecentVtsIp(vtsIpDraft);
+    await _savePrefsNow();
+    final res = await bridge.vtsConnect(vtsIpDraft, vtsPortDraft);
     if (res['vts'] is Map<String, dynamic>) {
       vtsStatus = VtsStatus.fromJson(res['vts'] as Map<String, dynamic>);
     }
     if (res['ok'] == true) {
       toast.show(
-        tr('已连接 VTS iPhone ($vtsIpDraft:$port)', 'Connected VTS ($vtsIpDraft:$port)'),
+        tr('已连接 VTS iPhone ($vtsIpDraft:$vtsPortDraft) 并记住该地址',
+            'Connected & saved VTS ($vtsIpDraft:$vtsPortDraft)'),
         tone: VlToastTone.success,
       );
     } else {
@@ -535,6 +618,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
   Future<void> updateVtsConfig() async {
     await bridge.vtsSetConfig(vtsConfig.toJson());
+    _schedulePrefsSave();
     notifyListeners();
   }
 
@@ -623,6 +707,27 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       await refreshRigMetadata();
       toast.show(tr('已重新加载模型', 'Reloaded LangRig model'),
           tone: VlToastTone.success);
+    }
+    notifyListeners();
+    return res;
+  }
+
+  Future<Map<String, dynamic>> rebuildPartsCache() async {
+    final res = await bridge.rebuildPartsCache();
+    if (res['ok'] == true) {
+      if (res['status'] is Map<String, dynamic>) {
+        _applyStatusMap(res['status'] as Map<String, dynamic>);
+      }
+      await refreshRigMetadata();
+      toast.show(
+        tr('已从源 PSD 重新解包部件缓存', 'Rebuilt parts cache from source PSD'),
+        tone: VlToastTone.success,
+      );
+    } else {
+      toast.show(
+        tr('重新解包失败：${res['error']}', 'Rebuild cache failed: ${res['error']}'),
+        tone: VlToastTone.error,
+      );
     }
     notifyListeners();
     return res;
@@ -897,6 +1002,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
   @override
   void dispose() {
+    _prefsSaveDebounce?.cancel();
     unawaited(controlServer.stop());
     theme.dispose();
     locale.dispose();

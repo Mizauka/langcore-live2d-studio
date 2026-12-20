@@ -16,6 +16,8 @@ class _TrackingPanelState extends State<TrackingPanel> {
   late final TextEditingController _ipCtrl;
   late final TextEditingController _portCtrl;
   bool _syncedInitial = false;
+  bool _userEditedIp = false;
+  bool _userEditedPort = false;
 
   @override
   void initState() {
@@ -34,9 +36,12 @@ class _TrackingPanelState extends State<TrackingPanel> {
   @override
   Widget build(BuildContext context) {
     final ctrl = StudioScope.of(context);
-    if (!_syncedInitial && ctrl.vtsIpDraft.isNotEmpty) {
+    if ((!_syncedInitial || (!_userEditedIp && _ipCtrl.text.isEmpty)) &&
+        ctrl.vtsIpDraft.isNotEmpty) {
       _ipCtrl.text = ctrl.vtsIpDraft;
-      _portCtrl.text = '${ctrl.vtsPortDraft}';
+      if (!_userEditedPort) {
+        _portCtrl.text = '${ctrl.vtsPortDraft}';
+      }
       _syncedInitial = true;
     }
 
@@ -125,6 +130,13 @@ class _TrackingPanelState extends State<TrackingPanel> {
                 VlCard(
                   padding: VlCardPadding.sm,
                   title: ctrl.tr('连接设置 (VTube Studio iOS)', 'VTube Studio iOS Connection'),
+                  extra: ctrl.vtsIpDraft.isNotEmpty
+                      ? VlBadge(
+                          size: VlBadgeSize.xs,
+                          tone: VlTone.primary,
+                          child: Text(ctrl.tr('已自动记忆', 'Saved')),
+                        )
+                      : null,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -132,12 +144,50 @@ class _TrackingPanelState extends State<TrackingPanel> {
                         controller: _ipCtrl,
                         label: ctrl.tr('iPhone IP 地址', 'iPhone IP Address'),
                         placeholder: '192.168.1.xxx',
+                        onChanged: (value) {
+                          _userEditedIp = true;
+                          ctrl.rememberVtsDraft(ip: value);
+                        },
+                        onSubmitted: (_) {
+                          if (!vts.connected) {
+                            final port = int.tryParse(_portCtrl.text.trim()) ?? 21412;
+                            unawaited(ctrl.connectVts(_ipCtrl.text, port));
+                          }
+                        },
                       ),
+                      if (ctrl.vtsRecentIps.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final ip in ctrl.vtsRecentIps)
+                              VlTag(
+                                clickable: true,
+                                active: _ipCtrl.text.trim() == ip,
+                                tone: VlTone.primary,
+                                size: VlTagSize.sm,
+                                onTap: () {
+                                  _userEditedIp = true;
+                                  _ipCtrl.text = ip;
+                                  ctrl.rememberVtsDraft(ip: ip);
+                                  setState(() {});
+                                },
+                                child: Text(ip),
+                              ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       VlInput(
                         controller: _portCtrl,
                         label: ctrl.tr('UDP 端口', 'UDP Port'),
                         placeholder: '21412',
+                        onChanged: (value) {
+                          _userEditedPort = true;
+                          final p = int.tryParse(value.trim());
+                          if (p != null) ctrl.rememberVtsDraft(port: p);
+                        },
                       ),
                       const SizedBox(height: 12),
                       Row(

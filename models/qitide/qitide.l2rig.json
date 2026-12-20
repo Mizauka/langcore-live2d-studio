@@ -64,6 +64,7 @@
       "partSrcPrefix": "./characters/qitide/"
     }
   },
+  "sourcePsd": "qitide.psd",
   "canvas": {
     "width": 996,
     "height": 1328
@@ -1393,7 +1394,7 @@
       "nameZh": "最底层外层白青后发兜底（右）",
       "group": "hair",
       "role": "HAIR_BACK_STRAND",
-      "src": "parts/hair_back_outer_R.png",
+      "layer": "hair_back_outer_R",
       "zIndex": 0,
       "pivot": [
         477,
@@ -1417,7 +1418,7 @@
       "nameZh": "最底层外层白青后发兜底（左）",
       "group": "hair",
       "role": "HAIR_BACK_STRAND",
-      "src": "parts/hair_back_outer_L.png",
+      "layer": "hair_back_outer_L",
       "zIndex": 1,
       "pivot": [
         519,
@@ -1441,7 +1442,7 @@
       "nameZh": "内层深色长后发主体（顶部收敛）",
       "group": "hair",
       "role": "BACK_HAIR_WARP",
-      "src": "parts/back_hair.png",
+      "layer": "back_hair",
       "zIndex": 2,
       "pivot": [
         498.96,
@@ -1465,7 +1466,7 @@
       "nameZh": "内层深色后发中股飘发（右）",
       "group": "hair",
       "role": "HAIR_BACK_STRAND",
-      "src": "parts/hair_back_strand_R_mid.png",
+      "layer": "hair_back_strand_R_mid",
       "zIndex": 3,
       "pivot": [
         455,
@@ -1489,7 +1490,7 @@
       "nameZh": "内层深色后发中股飘发（左）",
       "group": "hair",
       "role": "HAIR_BACK_STRAND",
-      "src": "parts/hair_back_strand_L_mid.png",
+      "layer": "hair_back_strand_L_mid",
       "zIndex": 4,
       "pivot": [
         541,
@@ -1513,7 +1514,7 @@
       "nameZh": "内层深色后发外股飘丝（右）",
       "group": "hair",
       "role": "HAIR_BACK_STRAND",
-      "src": "parts/hair_back_strand_R_outer.png",
+      "layer": "hair_back_strand_R_outer",
       "zIndex": 5,
       "pivot": [
         451,
@@ -1537,7 +1538,7 @@
       "nameZh": "内层深色后发外股飘丝（左）",
       "group": "hair",
       "role": "HAIR_BACK_STRAND",
-      "src": "parts/hair_back_strand_L_outer.png",
+      "layer": "hair_back_strand_L_outer",
       "zIndex": 6,
       "pivot": [
         545,
@@ -1561,7 +1562,7 @@
       "nameZh": "白青毛绒尾巴（独立摆动）",
       "group": "accessory",
       "role": "TAIL",
-      "src": "parts/tail.png",
+      "layer": "tail",
       "zIndex": 7,
       "pivot": [
         559,
@@ -1584,7 +1585,7 @@
       "nameZh": "右运动服长袖与手部",
       "group": "body",
       "role": "ARM_LIMB",
-      "src": "parts/arm_R.png",
+      "layer": "arm_R",
       "zIndex": 8,
       "pivot": [
         442,
@@ -1607,7 +1608,7 @@
       "nameZh": "左运动服长袖与手部",
       "group": "body",
       "role": "ARM_LIMB",
-      "src": "parts/arm_L.png",
+      "layer": "arm_L",
       "zIndex": 9,
       "pivot": [
         557,
@@ -1630,7 +1631,7 @@
       "nameZh": "后立领内衬",
       "group": "body",
       "role": "CHEST_ACCESSORY",
-      "src": "parts/collar_back.png",
+      "layer": "collar_back",
       "zIndex": 10,
       "pivot": [
         498.96,
@@ -1653,7 +1654,7 @@
       "nameZh": "脖颈躯干与腿部鞋袜",
       "group": "body",
       "role": "BODY_INNER",
-      "src": "parts/body_inner.png",
+      "layer": "body_inner",
       "zIndex": 11,
       "pivot": [
         498.96,
@@ -1676,7 +1677,7 @@
       "nameZh": "动态下颌颈影（蒙版裁剪）",
       "group": "body",
       "role": "NECK_SHADOW",
-      "src": "parts/neck_shadow.png",
+      "layer": "neck_shadow",
       "zIndex": 12,
       "pivot": [
         498.96,
@@ -1700,7 +1701,7 @@
       "nameZh": "运动服女仆连衣裙主体",
       "group": "body",
       "role": "JACKET_TORSO",
-      "src": "parts/jacket_torso.png",
+      "layer": "jacket_torso",
       "zIndex": 13,
       "pivot": [
         498.96,
@@ -1723,7 +1724,7 @@
       "nameZh": "独立胸部图层（运动服柔光软体）",
       "group": "body",
       "role": "CHEST_ACCESSORY",
-      "src": "parts/bodice_chest.png",
+      "layer": "bodice_chest",
       "zIndex": 14,
       "pivot": [
         498.96,
@@ -1746,7 +1747,7 @@
       "nameZh": "右白色荷叶边背带（胸部联动）",
       "group": "body",
       "role": "CHEST_ACCESSORY",
-      "src": "parts/shoulder_lace_R.png",
+      "layer": "shoulder_lace_R",
       "zIndex": 15,
       "pivot": [
         436,
@@ -1769,7 +1770,7 @@
       "nameZh": "左白色荷叶边背带（胸部联动）",
       "group": "body",
       "role": "CHEST_ACCESSORY",
-      "src": "parts/shoulder_lace_L.png",
+      "layer": "shoulder_lace_L",
       "zIndex": 16,
       "pivot": [
         562.5,
@@ -1792,7 +1793,7 @@
       "nameZh": "领口青色拉链头（独立配饰）",
       "group": "accessory",
       "role": "CHEST_ACCESSORY",
-      "src": "parts/collar_zipper.png",
+      "layer": "collar_zipper",
       "zIndex": 17,
       "pivot": [
         499.5,
@@ -1815,7 +1816,7 @@
       "nameZh": "胸口青色蝴蝶结与“I”字胸牌（独立配饰）",
       "group": "accessory",
       "role": "CHEST_ACCESSORY",
-      "src": "parts/badge_chest.png",
+      "layer": "badge_chest",
       "zIndex": 18,
       "pivot": [
         528.5,
@@ -1838,7 +1839,7 @@
       "nameZh": "白色荷叶边围裙",
       "group": "body",
       "role": "SKIRT_PLEATED",
-      "src": "parts/skirt_pleated.png",
+      "layer": "skirt_pleated",
       "zIndex": 19,
       "pivot": [
         499.5,
@@ -1861,7 +1862,7 @@
       "nameZh": "围裙青色流苏吊牌（独立摆动配饰）",
       "group": "accessory",
       "role": "CLOTH_SWAY",
-      "src": "parts/skirt_ribbon_tassel.png",
+      "layer": "skirt_ribbon_tassel",
       "zIndex": 20,
       "pivot": [
         558.5,
@@ -1885,7 +1886,7 @@
       "nameZh": "脸后中层白发鬓发兜底（右）",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_R_back.png",
+      "layer": "hair_side_R_back",
       "zIndex": 21,
       "pivot": [
         454,
@@ -1908,7 +1909,7 @@
       "nameZh": "脸后中层白发鬓发兜底（左）",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_L_back.png",
+      "layer": "hair_side_L_back",
       "zIndex": 22,
       "pivot": [
         543,
@@ -1931,7 +1932,7 @@
       "nameZh": "右胸前深色内层长发（内股）",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_R_dark_inner.png",
+      "layer": "hair_side_R_dark_inner",
       "zIndex": 23,
       "pivot": [
         446.94,
@@ -1955,7 +1956,7 @@
       "nameZh": "左胸前深色内层长发（内股）",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_L_dark_inner.png",
+      "layer": "hair_side_L_dark_inner",
       "zIndex": 24,
       "pivot": [
         549.99,
@@ -1979,7 +1980,7 @@
       "nameZh": "右胸前深色内层长发（外股）",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_R_dark_outer.png",
+      "layer": "hair_side_R_dark_outer",
       "zIndex": 25,
       "pivot": [
         445.18,
@@ -2003,7 +2004,7 @@
       "nameZh": "左胸前深色内层长发（外股）",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_L_dark_outer.png",
+      "layer": "hair_side_L_dark_outer",
       "zIndex": 26,
       "pivot": [
         551.68,
@@ -2027,7 +2028,7 @@
       "nameZh": "右兽耳外耳壳（底层）",
       "group": "accessory",
       "role": "HEAD_FIN",
-      "src": "parts/head_fin_R_back.png",
+      "layer": "head_fin_R_back",
       "zIndex": 27,
       "pivot": [
         439,
@@ -2050,7 +2051,7 @@
       "nameZh": "左兽耳外耳壳（底层）",
       "group": "accessory",
       "role": "HEAD_FIN",
-      "src": "parts/head_fin_L_back.png",
+      "layer": "head_fin_L_back",
       "zIndex": 28,
       "pivot": [
         556,
@@ -2073,7 +2074,7 @@
       "nameZh": "右兽耳内侧青色绒毛（中层）",
       "group": "accessory",
       "role": "HEAD_FIN",
-      "src": "parts/head_fin_R_fluff.png",
+      "layer": "head_fin_R_fluff",
       "zIndex": 29,
       "pivot": [
         439,
@@ -2096,7 +2097,7 @@
       "nameZh": "左兽耳内侧青色绒毛（中层）",
       "group": "accessory",
       "role": "HEAD_FIN",
-      "src": "parts/head_fin_L_fluff.png",
+      "layer": "head_fin_L_fluff",
       "zIndex": 30,
       "pivot": [
         556,
@@ -2119,7 +2120,7 @@
       "nameZh": "右兽耳上缘折边（顶层）",
       "group": "accessory",
       "role": "HEAD_FIN",
-      "src": "parts/head_fin_R_front.png",
+      "layer": "head_fin_R_front",
       "zIndex": 31,
       "pivot": [
         439,
@@ -2142,7 +2143,7 @@
       "nameZh": "左兽耳上缘折边（顶层）",
       "group": "accessory",
       "role": "HEAD_FIN",
-      "src": "parts/head_fin_L_front.png",
+      "layer": "head_fin_L_front",
       "zIndex": 32,
       "pivot": [
         556,
@@ -2165,7 +2166,7 @@
       "nameZh": "白色荷叶边女仆发箍（位于耳前）",
       "group": "accessory",
       "role": "MAID_HEADDRESS",
-      "src": "parts/maid_headdress.png",
+      "layer": "maid_headdress",
       "zIndex": 33,
       "pivot": [
         498.96,
@@ -2188,7 +2189,7 @@
       "nameZh": "右最外层细鬓发（远侧脸后层）",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_R_outer_far608.png",
+      "layer": "hair_side_R_outer_far608",
       "zIndex": 34,
       "pivot": [
         427,
@@ -2219,7 +2220,7 @@
       "nameZh": "左最外层细鬓发（远侧脸后层）",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_L_outer_far994.png",
+      "layer": "hair_side_L_outer_far994",
       "zIndex": 35,
       "pivot": [
         569,
@@ -2250,7 +2251,7 @@
       "nameZh": "右外翘白青翼发（远侧脸后层）",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_R_wing_far132.png",
+      "layer": "hair_side_R_wing_far132",
       "zIndex": 36,
       "pivot": [
         487,
@@ -2281,7 +2282,7 @@
       "nameZh": "左外翘白青翼发（远侧脸后层）",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_L_wing_far1312.png",
+      "layer": "hair_side_L_wing_far1312",
       "zIndex": 37,
       "pivot": [
         508,
@@ -2312,7 +2313,7 @@
       "nameZh": "右外层白青主鬓发（远侧脸后层）",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_R_far1730.png",
+      "layer": "hair_side_R_far1730",
       "zIndex": 38,
       "pivot": [
         473,
@@ -2343,7 +2344,7 @@
       "nameZh": "左外层白青主鬓发（远侧脸后层）",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_L_far1533.png",
+      "layer": "hair_side_L_far1533",
       "zIndex": 39,
       "pivot": [
         523,
@@ -2374,7 +2375,7 @@
       "nameZh": "无耳脸部底模（3D 转向曲面）",
       "group": "head",
       "role": "FACE_BASE",
-      "src": "parts/face_base.png",
+      "layer": "face_base",
       "zIndex": 40,
       "pivot": [
         498.96,
@@ -2397,7 +2398,7 @@
       "nameZh": "鼻尖（高景深视差）",
       "group": "face",
       "role": "NOSE",
-      "src": "parts/nose.png",
+      "layer": "nose",
       "zIndex": 41,
       "pivot": [
         498.43,
@@ -2420,7 +2421,7 @@
       "nameZh": "右眼眼白（蒙版）",
       "group": "face",
       "role": "EYE_SCLERA",
-      "src": "parts/eye_R_sclera.png",
+      "layer": "eye_R_sclera",
       "zIndex": 42,
       "pivot": [
         465.9,
@@ -2443,7 +2444,7 @@
       "nameZh": "左眼眼白（蒙版）",
       "group": "face",
       "role": "EYE_SCLERA",
-      "src": "parts/eye_L_sclera.png",
+      "layer": "eye_L_sclera",
       "zIndex": 43,
       "pivot": [
         532.02,
@@ -2466,7 +2467,7 @@
       "nameZh": "右眼琥珀虹膜（果冻物理）",
       "group": "face",
       "role": "EYE_IRIS",
-      "src": "parts/eye_R_iris.png",
+      "layer": "eye_R_iris",
       "zIndex": 44,
       "pivot": [
         465.9,
@@ -2490,7 +2491,7 @@
       "nameZh": "左眼琥珀虹膜（果冻物理）",
       "group": "face",
       "role": "EYE_IRIS",
-      "src": "parts/eye_L_iris.png",
+      "layer": "eye_L_iris",
       "zIndex": 45,
       "pivot": [
         532.02,
@@ -2514,7 +2515,7 @@
       "nameZh": "右眼次高光",
       "group": "face",
       "role": "EYE_HIGHLIGHT_SUB",
-      "src": "parts/eye_R_highlight_sub.png",
+      "layer": "eye_R_highlight_sub",
       "zIndex": 46,
       "pivot": [
         465.9,
@@ -2538,7 +2539,7 @@
       "nameZh": "左眼次高光",
       "group": "face",
       "role": "EYE_HIGHLIGHT_SUB",
-      "src": "parts/eye_L_highlight_sub.png",
+      "layer": "eye_L_highlight_sub",
       "zIndex": 47,
       "pivot": [
         532.02,
@@ -2562,7 +2563,7 @@
       "nameZh": "右眼主高光",
       "group": "face",
       "role": "EYE_HIGHLIGHT_MAIN",
-      "src": "parts/eye_R_highlight_main.png",
+      "layer": "eye_R_highlight_main",
       "zIndex": 48,
       "pivot": [
         465.9,
@@ -2586,7 +2587,7 @@
       "nameZh": "左眼主高光",
       "group": "face",
       "role": "EYE_HIGHLIGHT_MAIN",
-      "src": "parts/eye_L_highlight_main.png",
+      "layer": "eye_L_highlight_main",
       "zIndex": 49,
       "pivot": [
         532.02,
@@ -2610,7 +2611,7 @@
       "nameZh": "右眼金青星芒（星星眼）",
       "group": "face",
       "role": "EYE_STARRY",
-      "src": "parts/eye_R_starry.png",
+      "layer": "eye_R_starry",
       "zIndex": 50,
       "pivot": [
         465.9,
@@ -2634,7 +2635,7 @@
       "nameZh": "左眼金青星芒（星星眼）",
       "group": "face",
       "role": "EYE_STARRY",
-      "src": "parts/eye_L_starry.png",
+      "layer": "eye_L_starry",
       "zIndex": 51,
       "pivot": [
         532.02,
@@ -2658,7 +2659,7 @@
       "nameZh": "右眼下睫毛",
       "group": "face",
       "role": "EYE_LASHES_LOWER",
-      "src": "parts/eye_R_lashes_lower.png",
+      "layer": "eye_R_lashes_lower",
       "zIndex": 52,
       "pivot": [
         465.9,
@@ -2681,7 +2682,7 @@
       "nameZh": "左眼下睫毛",
       "group": "face",
       "role": "EYE_LASHES_LOWER",
-      "src": "parts/eye_L_lashes_lower.png",
+      "layer": "eye_L_lashes_lower",
       "zIndex": 53,
       "pivot": [
         532.02,
@@ -2704,7 +2705,7 @@
       "nameZh": "右眼上睫毛（路径弯曲）",
       "group": "face",
       "role": "EYE_LASHES_UPPER",
-      "src": "parts/eye_R_lashes_upper.png",
+      "layer": "eye_R_lashes_upper",
       "zIndex": 54,
       "pivot": [
         465.9,
@@ -2727,7 +2728,7 @@
       "nameZh": "左眼上睫毛（路径弯曲）",
       "group": "face",
       "role": "EYE_LASHES_UPPER",
-      "src": "parts/eye_L_lashes_upper.png",
+      "layer": "eye_L_lashes_upper",
       "zIndex": 55,
       "pivot": [
         532.02,
@@ -2750,7 +2751,7 @@
       "nameZh": "右眼双眼皮褶皱",
       "group": "face",
       "role": "EYE_CREASE",
-      "src": "parts/eye_R_crease.png",
+      "layer": "eye_R_crease",
       "zIndex": 56,
       "pivot": [
         465.9,
@@ -2773,7 +2774,7 @@
       "nameZh": "左眼双眼皮褶皱",
       "group": "face",
       "role": "EYE_CREASE",
-      "src": "parts/eye_L_crease.png",
+      "layer": "eye_L_crease",
       "zIndex": 57,
       "pivot": [
         532.02,
@@ -2796,7 +2797,7 @@
       "nameZh": "右眼微笑闭眼",
       "group": "face",
       "role": "EYE_CLOSED",
-      "src": "parts/eye_R_closed.png",
+      "layer": "eye_R_closed",
       "zIndex": 58,
       "pivot": [
         465.9,
@@ -2819,7 +2820,7 @@
       "nameZh": "左眼微笑闭眼",
       "group": "face",
       "role": "EYE_CLOSED",
-      "src": "parts/eye_L_closed.png",
+      "layer": "eye_L_closed",
       "zIndex": 59,
       "pivot": [
         532.02,
@@ -2842,7 +2843,7 @@
       "nameZh": "口腔内壁（蒙版）",
       "group": "face",
       "role": "MOUTH_CAVITY",
-      "src": "parts/mouth_cavity.png",
+      "layer": "mouth_cavity",
       "zIndex": 60,
       "pivot": [
         498.96,
@@ -2865,7 +2866,7 @@
       "nameZh": "舌头（蒙版裁剪）",
       "group": "face",
       "role": "MOUTH_TONGUE",
-      "src": "parts/mouth_tongue.png",
+      "layer": "mouth_tongue",
       "zIndex": 61,
       "pivot": [
         498.96,
@@ -2889,7 +2890,7 @@
       "nameZh": "下唇线（连续张口）",
       "group": "face",
       "role": "MOUTH_CAVITY",
-      "src": "parts/mouth_lip_open.png",
+      "layer": "mouth_lip_open",
       "zIndex": 62,
       "pivot": [
         498.96,
@@ -2912,7 +2913,7 @@
       "nameZh": "嘟嘴圆唇（备用）",
       "group": "face",
       "role": "MOUTH_POUT",
-      "src": "parts/mouth_pout.png",
+      "layer": "mouth_pout",
       "zIndex": 63,
       "pivot": [
         498.96,
@@ -2935,7 +2936,7 @@
       "nameZh": "吐舌头（专用）",
       "group": "face",
       "role": "MOUTH_TONGUE_OUT",
-      "src": "parts/mouth_tongue_out.png",
+      "layer": "mouth_tongue_out",
       "zIndex": 64,
       "pivot": [
         498.96,
@@ -2958,7 +2959,7 @@
       "nameZh": "上唇/闭口唇线（连续变形）",
       "group": "face",
       "role": "MOUTH_CLOSED",
-      "src": "parts/mouth_closed.png",
+      "layer": "mouth_closed",
       "zIndex": 65,
       "pivot": [
         498.96,
@@ -2981,7 +2982,7 @@
       "nameZh": "右眉毛（三点曲线）",
       "group": "face",
       "role": "BROW",
-      "src": "parts/brow_R.png",
+      "layer": "brow_R",
       "zIndex": 66,
       "pivot": [
         464.62,
@@ -3004,7 +3005,7 @@
       "nameZh": "左眉毛（三点曲线）",
       "group": "face",
       "role": "BROW",
-      "src": "parts/brow_L.png",
+      "layer": "brow_L",
       "zIndex": 67,
       "pivot": [
         531.77,
@@ -3027,7 +3028,7 @@
       "nameZh": "头顶发冠无缝底发（防露头皮与发箍缝）",
       "group": "hair",
       "role": "HAIR_BANGS",
-      "src": "parts/hair_bangs_crown_base.png",
+      "layer": "hair_bangs_crown_base",
       "zIndex": 68,
       "pivot": [
         498.96,
@@ -3051,7 +3052,7 @@
       "nameZh": "右侧最外层细鬓发",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_R_outer.png",
+      "layer": "hair_side_R_outer",
       "zIndex": 69,
       "pivot": [
         427,
@@ -3082,7 +3083,7 @@
       "nameZh": "左侧最外层细鬓发",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_L_outer.png",
+      "layer": "hair_side_L_outer",
       "zIndex": 70,
       "pivot": [
         569,
@@ -3113,7 +3114,7 @@
       "nameZh": "右侧外翘白青翼发",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_R_wing.png",
+      "layer": "hair_side_R_wing",
       "zIndex": 71,
       "pivot": [
         487,
@@ -3144,7 +3145,7 @@
       "nameZh": "左侧外翘白青翼发",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_L_wing.png",
+      "layer": "hair_side_L_wing",
       "zIndex": 72,
       "pivot": [
         508,
@@ -3175,7 +3176,7 @@
       "nameZh": "右侧外层白青主鬓发",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_R.png",
+      "layer": "hair_side_R",
       "zIndex": 73,
       "pivot": [
         473,
@@ -3206,7 +3207,7 @@
       "nameZh": "左侧外层白青主鬓发",
       "group": "hair",
       "role": "HAIR_SIDE",
-      "src": "parts/hair_side_L.png",
+      "layer": "hair_side_L",
       "zIndex": 74,
       "pivot": [
         523,
@@ -3237,7 +3238,7 @@
       "nameZh": "右上侧前刘海分股",
       "group": "hair",
       "role": "HAIR_BANGS",
-      "src": "parts/hair_bangs_R_upper.png",
+      "layer": "hair_bangs_R_upper",
       "zIndex": 75,
       "pivot": [
         486,
@@ -3260,7 +3261,7 @@
       "nameZh": "左上侧前刘海分股",
       "group": "hair",
       "role": "HAIR_BANGS",
-      "src": "parts/hair_bangs_L_upper.png",
+      "layer": "hair_bangs_L_upper",
       "zIndex": 76,
       "pivot": [
         509,
@@ -3283,7 +3284,7 @@
       "nameZh": "右内侧细挑染鬓丝",
       "group": "hair",
       "role": "HAIR_BANGS",
-      "src": "parts/hair_bangs_R_inner.png",
+      "layer": "hair_bangs_R_inner",
       "zIndex": 77,
       "pivot": [
         482,
@@ -3306,7 +3307,7 @@
       "nameZh": "左内侧细挑染鬓丝",
       "group": "hair",
       "role": "HAIR_BANGS",
-      "src": "parts/hair_bangs_L_inner.png",
+      "layer": "hair_bangs_L_inner",
       "zIndex": 78,
       "pivot": [
         517,
@@ -3329,7 +3330,7 @@
       "nameZh": "中刘海与青色主挑染（底股）",
       "group": "hair",
       "role": "HAIR_BANGS",
-      "src": "parts/hair_bangs.png",
+      "layer": "hair_bangs",
       "zIndex": 79,
       "pivot": [
         498.96,
@@ -3352,7 +3353,7 @@
       "nameZh": "中刘海独立表层弧形发丝（独立物理摆动）",
       "group": "hair",
       "role": "TWINTAIL",
-      "src": "parts/twintail_L_center_wisp.png",
+      "layer": "twintail_L_center_wisp",
       "zIndex": 80,
       "pivot": [
         495,
@@ -3376,7 +3377,7 @@
       "nameZh": "头顶青绿色蝴蝶结发夹（独立配饰）",
       "group": "accessory",
       "role": "HAIR_BANGS",
-      "src": "parts/hair_bangs_bow.png",
+      "layer": "hair_bangs_bow",
       "zIndex": 81,
       "pivot": [
         554.36,
@@ -3399,7 +3400,7 @@
       "nameZh": "独立呆毛（根部高弹物理）",
       "group": "hair",
       "role": "AHOGE",
-      "src": "parts/ahoge.png",
+      "layer": "ahoge",
       "zIndex": 82,
       "pivot": [
         498,

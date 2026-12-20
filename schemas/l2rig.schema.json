@@ -392,6 +392,10 @@
         "mouthSensitivity": { "type": "number", "minimum": 0.25, "maximum": 2.5, "default": 1.15 }
       }
     },
+    "sourcePsd": {
+      "type": ["string", "null"],
+      "description": "Relative path to the standard human-editable layered Photoshop PSD/PSB source file (e.g. 'qitide.psd'). Runtime engines automatically unpack layers into the persistent application parts cache and hot-reload on PSD save."
+    },
     "head9AxisRef": {
       "type": ["string", "null"],
       "description": "Relative path to external 9-axis head Bezier delta grid JSON (e.g. 'head9axis.json') so the main .l2rig.json stays clean and human-readable."
@@ -412,14 +416,15 @@
       "description": "Ordered list of drawable artwork parts.",
       "items": {
         "type": "object",
-        "required": ["id", "group", "src", "zIndex", "pivot", "bounds", "meshCols", "meshRows", "visible", "opacity"],
+        "required": ["id", "group", "zIndex", "pivot", "bounds", "meshCols", "meshRows", "visible", "opacity"],
         "properties": {
           "id": { "type": "string", "minLength": 1 },
           "name": { "type": "string" },
           "nameZh": { "type": "string" },
           "group": { "enum": ["hair", "head", "face", "accessory", "body"] },
           "role": { "type": "string", "description": "Optional explicit semantic PartRole name (inferred from id/group when omitted)." },
-          "src": { "type": "string", "minLength": 1, "description": "Relative path to lossless PNG texture (e.g. 'parts/face_base.png')." },
+          "layer": { "type": "string", "minLength": 1, "description": "Layer name inside sourcePsd (defaults to part id when omitted)." },
+          "src": { "type": "string", "minLength": 1, "description": "Optional legacy relative path to standalone PNG texture (used only when sourcePsd is absent)." },
           "zIndex": { "type": "number" },
           "pivot": { "$ref": "#/$defs/vec2" },
           "bounds": { "$ref": "#/$defs/rect" },
