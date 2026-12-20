@@ -361,7 +361,9 @@ class SkullSurface {
   neckU = 0;
   /** Vertical shift the neck gives the whole head when it pitches, in span units. */
   neckV = 0;
+  crownSeal = false;
   private readonly hair = { du: 0, dv: 0 };
+  private readonly hairAlt = { du: 0, dv: 0 };
   /** Where a rigid part takes its offset, in span units; NaN to offset each point. */
   private anchorU = NaN;
   private anchorV = NaN;
@@ -509,6 +511,8 @@ class SkullSurface {
       if (!faceRole) {
         const outside = Math.max(l0 - u, u - r0, 0);
         corr *= (1 - this.smooth(outside / 0.6)) * (1 - this.smooth((v - p.bot) / 0.5));
+      } else if (this.crownSeal && (role === PartRole.FACE_BASE || role === PartRole.FACE_EXTRA)) {
+        corr *= 1 - this.smooth((-1.15 - v) / 0.45);
       }
       du += corr;
     }
@@ -539,7 +543,31 @@ class SkullSurface {
       // Offsets are measured on the canvas; the neck has already carried the head. An anchored
       // part stands on the edge of the crown: its band runs down the side of the head, so
       // turning it with the middle of the crown would swing that band out past the fringe.
-      hairKeyformOffset(HAIR_KEYFORMS[kind], u, v, this.yaw, this.pitch, this.hair, anchored);
+      if (this.crownSeal && !anchored) {
+        if (role === PartRole.MAID_HEADDRESS) {
+          hairKeyformOffset(HAIR_KEYFORMS.side, u, v, this.yaw, this.pitch, this.hair, false);
+          hairKeyformOffset(HAIR_KEYFORMS.headwear, u, v, this.yaw, this.pitch, this.hairAlt, false);
+          const sg = this.yaw < 0 ? -1 : 1;
+          const farT = this.smooth((u * sg - 0.25) / 0.90) * 0.45;
+          const upT = Math.max(0, Math.min(1, this.pitch)) * 0.55;
+          this.hair.du += (this.hairAlt.du - this.hair.du) * farT;
+          this.hair.dv += (this.hairAlt.dv - this.hair.dv) * upT;
+        } else if (role === PartRole.AHOGE) {
+          hairKeyformOffset(HAIR_KEYFORMS.side, u, v, this.yaw, this.pitch, this.hair, false);
+        } else if (role === PartRole.HAIR_BANGS) {
+          hairKeyformOffset(HAIR_KEYFORMS.bangs, u, v, this.yaw, this.pitch, this.hair, false);
+          const crownW = this.smooth((-1.15 - v) / 0.65);
+          if (crownW > 0) {
+            hairKeyformOffset(HAIR_KEYFORMS.side, u, v, this.yaw, this.pitch, this.hairAlt, false);
+            this.hair.du += (this.hairAlt.du - this.hair.du) * crownW;
+            this.hair.dv += (this.hairAlt.dv - this.hair.dv) * crownW;
+          }
+        } else {
+          hairKeyformOffset(HAIR_KEYFORMS[kind], u, v, this.yaw, this.pitch, this.hair, false);
+        }
+      } else {
+        hairKeyformOffset(HAIR_KEYFORMS[kind], u, v, this.yaw, this.pitch, this.hair, anchored);
+      }
       this.du = this.hair.du - this.neckU;
       this.dv = this.hair.dv - this.neckV;
       return;
@@ -647,6 +675,14 @@ class SkullSurface {
       const under = this.smooth((-0.95 - v)/0.65);
       if (under > 0) {
         hairKeyformOffset(HAIR_KEYFORMS.bangs, u, v, this.yaw, this.pitch, this.hair);
+        if (this.crownSeal) {
+          const crownW = this.smooth((-1.15 - v) / 0.65);
+          if (crownW > 0) {
+            hairKeyformOffset(HAIR_KEYFORMS.side, u, v, this.yaw, this.pitch, this.hairAlt, false);
+            this.hair.du += (this.hairAlt.du - this.hair.du) * crownW;
+            this.hair.dv += (this.hairAlt.dv - this.hair.dv) * crownW;
+          }
+        }
         du += (this.hair.du - this.neckU - du)*under;
         dv += (this.hair.dv - this.neckV - dv)*under;
       }
@@ -2908,6 +2944,7 @@ export class Live2DWebGLRenderer {
     const skullAx = this.fAx * this.fHead9AxisParallaxScale;
     const skullAy = this.fAy * this.fHead9AxisParallaxScale;
     this.skull.prepare(manifest, this.poseSpan, skullAx, skullAy);
+    this.skull.crownSeal = !active9Axis;
     this.skull.profile = this.faceProfileFor(manifest);
     this.shoulderLift = this.poseSpan * 0.06 * this.fAy * (1 - 0.65 * Math.min(1, Math.abs(this.fBy)));
     // The face slides toward the turn on its own; the shoulders stay where they are.
@@ -3328,7 +3365,7 @@ export class Live2DWebGLRenderer {
         part.meta.angleOpacity,
         p.ParamAngleX,
         p.ParamAngleY,
-        this.fHead9AxisActive
+        true
       );
     }
 
@@ -4840,7 +4877,7 @@ export class Live2DWebGLRenderer {
 
     let drawList = this.parts;
     let activeBangsList = this.allBangsParts;
-    if (active9Axis && this.hasDynamicZShift) {
+    if (this.hasDynamicZShift) {
       const safeAngleX = Number.isFinite(params.ParamAngleX) ? params.ParamAngleX : 0;
       if (head9AxisChanged || safeAngleX !== this.drawOrderAngleX) {
         sortDrawOrderInPlace(

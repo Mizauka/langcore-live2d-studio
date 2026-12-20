@@ -1701,7 +1701,41 @@ void SkullSurface::Offset(float u, float v, PartRole role, bool feature) {
       v = anchorV_;
     }
     float hdu = 0.0f, hdv = 0.0f;
-    HairKeyformOffset(kind, u, v, yaw_, pitch_, hdu, hdv, hasAnchor_);
+    if (crownSeal && !hasAnchor_) {
+      if (role == PartRole::MAID_HEADDRESS) {
+        // Seal the maid headband arch tightly to the near-side hair crown and downward
+        // pitch while preserving gentle HEADWEAR tuck on the far side and upward pitch
+        // for crisp 3D depth when 9-axis per-part FFD grids are disabled.
+        float sdu = 0.0f, sdv = 0.0f, wdu = 0.0f, wdv = 0.0f;
+        HairKeyformOffset(HairKind::SIDE, u, v, yaw_, pitch_, sdu, sdv, false);
+        HairKeyformOffset(HairKind::HEADWEAR, u, v, yaw_, pitch_, wdu, wdv, false);
+        const float sg = yaw_ < 0.0f ? -1.0f : 1.0f;
+        const float farT = Smooth((u * sg - 0.25f) / 0.90f) * 0.45f;
+        const float upT = Clamp01(pitch_) * 0.55f;
+        hdu = sdu + (wdu - sdu) * farT;
+        hdv = sdv + (wdv - sdv) * upT;
+      } else if (role == PartRole::AHOGE) {
+        // Keep the ahoge root seated on the sealed crown parting instead of lagging
+        // behind with back-of-head HEADWEAR offsets.
+        HairKeyformOffset(HairKind::SIDE, u, v, yaw_, pitch_, hdu, hdv, false);
+      } else if (role == PartRole::HAIR_BANGS) {
+        HairKeyformOffset(HairKind::BANGS, u, v, yaw_, pitch_, hdu, hdv, false);
+        // Keep 100% full 3D DomeTurn depth on forehead/eye bangs (v >= -1.15), while
+        // smoothly converging the top crown scalp (v < -1.15) into HairKind::SIDE so
+        // crown base, side hair, and headband never split apart on full-strength 3D turns.
+        const float crownW = Smooth((-1.15f - v) / 0.65f);
+        if (crownW > 0.0f) {
+          float sdu = 0.0f, sdv = 0.0f;
+          HairKeyformOffset(HairKind::SIDE, u, v, yaw_, pitch_, sdu, sdv, false);
+          hdu += (sdu - hdu) * crownW;
+          hdv += (sdv - hdv) * crownW;
+        }
+      } else {
+        HairKeyformOffset(kind, u, v, yaw_, pitch_, hdu, hdv, false);
+      }
+    } else {
+      HairKeyformOffset(kind, u, v, yaw_, pitch_, hdu, hdv, hasAnchor_);
+    }
     du_ = hdu - neckU;
     dv_ = hdv - neckV;
     return;
@@ -1801,6 +1835,15 @@ void SkullSurface::Offset(float u, float v, PartRole role, bool feature) {
     if (under > 0.0f) {
       float hdu = 0.0f, hdv = 0.0f;
       HairKeyformOffset(HairKind::BANGS, u, v, yaw_, pitch_, hdu, hdv, false);
+      if (crownSeal) {
+        const float crownW = Smooth((-1.15f - v) / 0.65f);
+        if (crownW > 0.0f) {
+          float sdu = 0.0f, sdv = 0.0f;
+          HairKeyformOffset(HairKind::SIDE, u, v, yaw_, pitch_, sdu, sdv, false);
+          hdu += (sdu - hdu) * crownW;
+          hdv += (sdv - hdv) * crownW;
+        }
+      }
       du += (hdu - neckU - du) * under;
       dv += (hdv - neckV - dv) * under;
     }
@@ -1856,6 +1899,8 @@ void SkullSurface::Project(float px, float py, PartRole role, bool feature) {
     if (!faceRole) {
       const float outside = std::max({l0 - u, u - r0, 0.0f});
       corr *= (1.0f - Smooth(outside / 0.6f)) * (1.0f - Smooth((v - profile->bot) / 0.5f));
+    } else if (crownSeal && (role == PartRole::FACE_BASE || role == PartRole::FACE_EXTRA)) {
+      corr *= 1.0f - Smooth((-1.15f - v) / 0.45f);
     }
     du += corr;
   }

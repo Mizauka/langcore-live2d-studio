@@ -394,6 +394,7 @@ class SkullSurface {
   float pivotU = 0.0f;
   float neckU = 0.0f;
   float neckV = 0.0f;
+  bool crownSeal = false;
 
   void AnchorAt(float px, float py, float lift);
   void ClearAnchor();

@@ -1715,6 +1715,7 @@ void LangRigEngine::PrepareFrameKinematics(const ParamValues& p, float timeSec, 
   const float skullAx = fAx_ * fHead9AxisParallaxScale_;
   const float skullAy = fAy_ * fHead9AxisParallaxScale_;
   skull_.Prepare(manifest_, poseSpan_, skullAx, skullAy, kin.head.turnRad, kin.head.turnSqueeze);
+  skull_.crownSeal = !active9Axis;
   skull_.profile = faceProfile_.valid ? &faceProfile_ : nullptr;
   shoulderLift_ = poseSpan_ * 0.06f * fAy_ * (1.0f - 0.65f * std::min(1.0f, std::fabs(fBy_)));
   skull_.pivotU = poseSpan_ > 0.0f ? (0.075f * skullAx) : 0.0f;
@@ -2015,7 +2016,9 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
     opacity *= ClampF(0.72f - ay * 0.35f, 0.35f, 1.0f);
   }
   if (part.meta.angleOpacity.has_value()) {
-    opacity *= EvaluateAngleOpacity(*part.meta.angleOpacity, p[ParamId::ParamAngleX], p[ParamId::ParamAngleY], fHead9AxisActive_);
+    // Evaluate angle-driven layering (e.g., face passing in front of far-side cheek hair)
+    // in both 9-axis and pure 3D skull turn modes so head turns always respect depth occlusion.
+    opacity *= EvaluateAngleOpacity(*part.meta.angleOpacity, p[ParamId::ParamAngleX], p[ParamId::ParamAngleY], true);
   }
 
   const float rootX = part.rootX;
@@ -3089,7 +3092,7 @@ void LangRigEngine::UpdateFrameDeformation(
   drawOrder_.resize(parts_.size());
   for (size_t i = 0; i < parts_.size(); ++i) drawOrder_[i] = i;
   const float angleXDeg = params[ParamId::ParamAngleX];
-  if (active9Axis && hasDynamicZShift_) {
+  if (hasDynamicZShift_) {
     std::stable_sort(drawOrder_.begin(), drawOrder_.end(), [&](size_t a, size_t b) {
       const float za = ComputeEffectivePartZIndex(parts_[a].meta.zIndex, parts_[a].meta.zShiftByAngleX, angleXDeg, true);
       const float zb = ComputeEffectivePartZIndex(parts_[b].meta.zIndex, parts_[b].meta.zShiftByAngleX, angleXDeg, true);
@@ -3098,7 +3101,7 @@ void LangRigEngine::UpdateFrameDeformation(
   }
 
   activeBangs_ = allBangsIndices_;
-  if (active9Axis && hasDynamicZShift_) {
+  if (hasDynamicZShift_) {
     std::stable_sort(activeBangs_.begin(), activeBangs_.end(), [&](size_t a, size_t b) {
       const float za = ComputeEffectivePartZIndex(parts_[a].meta.zIndex, parts_[a].meta.zShiftByAngleX, angleXDeg, true);
       const float zb = ComputeEffectivePartZIndex(parts_[b].meta.zIndex, parts_[b].meta.zShiftByAngleX, angleXDeg, true);
