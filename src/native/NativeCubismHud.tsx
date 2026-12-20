@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Cpu, FolderOpen, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Cpu, FolderOpen, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import {
   nativeCubismBridge,
   type NativeCubismStatus,
@@ -25,7 +25,7 @@ export const NativeCubismHud: React.FC<NativeCubismHudProps> = ({
     const unsubLoad = nativeCubismBridge.subscribeModelLoad((res) => {
       setStatus(res.cubism);
       if (res.ok) {
-        onToast?.(`已加载 Cubism 原生模型：${res.cubism.modelName}`);
+        onToast?.(`已加载 LangRig 原生模型：${res.cubism.modelName}`);
       } else if (res.error) {
         onToast?.(`模型加载失败：${res.error}`);
       }
@@ -39,11 +39,11 @@ export const NativeCubismHud: React.FC<NativeCubismHudProps> = ({
 
   if (chromeHidden) return null;
 
-  const coreReady = Boolean(status?.coreLoaded);
+  const engineReady = Boolean(status?.coreLoaded);
   const modelReady = Boolean(status?.modelLoaded);
 
-  // Compact bottom-left status pill when C++ Cubism model is actively rendering in D3D11
-  if (coreReady && modelReady && status) {
+  // Compact bottom-left status pill when C++20 D3D11 LangRig model is actively rendering
+  if (engineReady && modelReady && status) {
     return (
       <div
         onMouseDown={(e) => e.stopPropagation()}
@@ -51,15 +51,33 @@ export const NativeCubismHud: React.FC<NativeCubismHudProps> = ({
       >
         <Cpu className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />
         <span className="font-medium text-[var(--md-sys-color-on-surface)]">
-          C++ D3D11 Cubism
+          C++20 D3D11 LangRig
         </span>
         <span className="text-[var(--md-sys-color-on-surface-variant)]">
-          {status.modelName} · {status.drawableCount} meshes · {status.fps} FPS
+          {status.modelName} · {status.drawableCount} layers · {status.fps} FPS
+          {status.hotReloadCount && status.hotReloadCount > 0
+            ? ` · reload #${status.hotReloadCount}`
+            : ''}
         </span>
         <button
           type="button"
+          onClick={() => {
+            nativeCubismBridge.reloadRig();
+            onToast?.('已触发 LangRig 热重载');
+          }}
+          className="md3-interactive px-1.5 py-0.5 rounded-full text-[11px] font-medium cursor-pointer inline-flex items-center gap-1"
+          style={{
+            background: 'var(--md-sys-color-surface-container-highest)',
+            color: 'var(--md-sys-color-on-surface)',
+          }}
+          title="重新加载当前 .l2rig.json"
+        >
+          <RefreshCw className="w-3 h-3" />
+        </button>
+        <button
+          type="button"
           onClick={() => nativeCubismBridge.openModelDialog()}
-          className="md3-interactive ml-1 px-2 py-0.5 rounded-full text-[11px] font-medium cursor-pointer"
+          className="md3-interactive px-2 py-0.5 rounded-full text-[11px] font-medium cursor-pointer"
           style={{
             background: 'var(--md-sys-color-secondary-container)',
             color: 'var(--md-sys-color-on-secondary-container)',
@@ -72,7 +90,7 @@ export const NativeCubismHud: React.FC<NativeCubismHudProps> = ({
     );
   }
 
-  // Setup guide overlay when waiting for Live2DCubismCore or initial .model3.json/.moc3
+  // Setup guide overlay when waiting for a .l2rig.json model
   return (
     <div
       onMouseDown={(e) => e.stopPropagation()}
@@ -90,10 +108,10 @@ export const NativeCubismHud: React.FC<NativeCubismHudProps> = ({
         </div>
         <div className="flex flex-col">
           <h2 className="text-[15.5px] font-semibold text-[var(--md-sys-color-on-surface)]">
-            Cubism SDK C++ Native (Direct3D 11)
+            LangRig Native Engine (C++20 / Direct3D 11)
           </h2>
           <span className="text-[12px] text-[var(--md-sys-color-on-surface-variant)]">
-            纯 C++ 原生硬件渲染 · 零 WebAssembly / WebGL
+            开放 Agent-Native 格式 · 零 Cubism SDK / 零 WebAssembly
           </span>
         </div>
       </div>
@@ -103,19 +121,17 @@ export const NativeCubismHud: React.FC<NativeCubismHudProps> = ({
           className="rounded-2xl p-3 flex items-start gap-2.5"
           style={{ background: 'var(--md-sys-color-surface-container)' }}
         >
-          {coreReady ? (
+          {engineReady ? (
             <CheckCircle2 className="w-4 h-4 mt-0.5 text-emerald-500 shrink-0" />
           ) : (
             <AlertCircle className="w-4 h-4 mt-0.5 text-amber-500 shrink-0" />
           )}
           <div className="flex flex-col gap-1">
             <span className="font-medium text-[var(--md-sys-color-on-surface)]">
-              1. Live2DCubismCore C++ 运行库：{coreReady ? '已就绪' : '待放入'}
+              1. LangRig C++20 Direct3D 11 渲染引擎：{engineReady ? '已就绪' : '初始化中'}
             </span>
             <span className="text-[11.5px] leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-              {coreReady
-                ? status?.coreDllPath || 'Official Live2DCubismCore C++ active'
-                : '将官网下载的 CubismSdkForNative-5 中的 Core 文件夹放入 native/third_party/Core（或把 Live2DCubismCore.dll 放到 exe 同目录）。'}
+              原生 Direct3D 11 网格变形 + 480Hz 多段物理 + 250ms 热重载 + VTS iOS ARKit 52 接收。
             </span>
           </div>
         </div>
@@ -131,10 +147,10 @@ export const NativeCubismHud: React.FC<NativeCubismHudProps> = ({
           )}
           <div className="flex flex-col gap-1">
             <span className="font-medium text-[var(--md-sys-color-on-surface)]">
-              2. Cubism 模型（.model3.json + .moc3）：{modelReady ? '已加载' : '待加载'}
+              2. LangRig 模型（.l2rig.json）：{modelReady ? '已加载' : '待加载'}
             </span>
             <span className="text-[11.5px] leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-              默认自动扫描 models/ 目录下的 .model3.json，也可点击下方按钮或按 Ctrl+O 直接打开任意 Cubism 模型。
+              默认自动扫描 models/ 目录下的 .l2rig.json，也可点击下方按钮或按 Ctrl+O 直接打开任意 LangRig 模型，并支持实时修改配置文件热更新。
             </span>
           </div>
         </div>
@@ -151,7 +167,7 @@ export const NativeCubismHud: React.FC<NativeCubismHudProps> = ({
           }}
         >
           <FolderOpen className="w-4 h-4" />
-          <span>打开 .model3.json 模型 (Ctrl+O)</span>
+          <span>打开 .l2rig.json 模型 (Ctrl+O)</span>
         </button>
       </div>
     </div>

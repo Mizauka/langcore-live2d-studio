@@ -18,6 +18,10 @@ export interface NativeVtsRawPacket {
 }
 
 export interface NativeCubismStatus {
+  engine?: string;
+  format?: string;
+  rigVersion?: string;
+  hotReloadCount?: number;
   renderer: string;
   wasm: boolean;
   coreLoaded: boolean;
@@ -44,6 +48,8 @@ export interface NativeViewSyncInput {
   bgHex?: string | null;
   darkTheme: boolean;
   renderPaused: boolean;
+  showMeshWireframe?: boolean;
+  head9AxisEnabled?: boolean;
 }
 
 interface WebView2ChromeBridge {
@@ -219,11 +225,25 @@ class NativeCubismBridgeClient {
       ...(view.bgHex ? { bgHex: view.bgHex } : {}),
       darkTheme: view.darkTheme,
       renderPaused: view.renderPaused,
+      ...(typeof view.showMeshWireframe === 'boolean'
+        ? { showMeshWireframe: view.showMeshWireframe }
+        : {}),
+      ...(typeof view.head9AxisEnabled === 'boolean'
+        ? { head9AxisEnabled: view.head9AxisEnabled }
+        : {}),
     };
     const encoded = JSON.stringify(payload);
     if (encoded === this.lastSentViewJson) return;
     this.lastSentViewJson = encoded;
     window.chrome!.webview!.postMessage(encoded);
+  }
+
+  public patchRig(path: string, value: unknown, save = false): void {
+    this.post({ type: 'rig:patch', path, value, save });
+  }
+
+  public reloadRig(): void {
+    this.post({ type: 'rig:reload' });
   }
 
   public openModelDialog(): void {

@@ -10,6 +10,7 @@
 #include <shobjidl.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -20,7 +21,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "cubism_engine.hpp"
+#include "langrig_engine.hpp"
 #include "vts_udp_tracker.hpp"
 #include "webview_overlay.hpp"
 
@@ -29,12 +30,12 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-std::wstring Utf8ToWide(const std::string& s) {
-  if (s.empty()) return {};
-  int len = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+std::string WideToUtf8(const std::wstring& w) {
+  if (w.empty()) return {};
+  int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
   if (len <= 0) return {};
-  std::wstring out(static_cast<size_t>(len), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), len);
+  std::string out(static_cast<size_t>(len), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
   return out;
 }
 
@@ -51,12 +52,46 @@ bool ParseHexColorRgb(const std::string& hex, float& r, float& g, float& b) {
   return false;
 }
 
+bool CreateD3D11DeviceOnly(ComPtr<ID3D11Device>& outDevice, ComPtr<ID3D11DeviceContext>& outContext) {
+  UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+  D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+  D3D_FEATURE_LEVEL createdLevel = D3D_FEATURE_LEVEL_11_0;
+  HRESULT hr = D3D11CreateDevice(
+      nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels, ARRAYSIZE(levels),
+      D3D11_SDK_VERSION, &outDevice, &createdLevel, &outContext);
+  if (FAILED(hr)) {
+    hr = D3D11CreateDevice(
+        nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, levels, ARRAYSIZE(levels),
+        D3D11_SDK_VERSION, &outDevice, &createdLevel, &outContext);
+  }
+  return SUCCEEDED(hr) && outDevice && outContext;
+}
+
+struct CliOptions {
+  fs::path initialModelArg;
+  fs::path uiDistDir;
+  std::wstring devUrlOverride;
+  bool headlessSmokeTest = false;
+  bool renderPoseMode = false;
+  std::string renderPoseJson;
+  fs::path renderPoseFile;
+  bool renderSheetMode = false;
+  fs::path renderSheetSpec;
+  fs::path outPngPath;
+  uint32_t outWidth = 996;
+  uint32_t outHeight = 1328;
+  float zoom = 1.0f;
+  float panX = 0.0f;
+  float panY = 0.0f;
+  std::string bgHex;
+  bool transparentBg = false;
+};
+
 struct AppContext {
   HWND hwnd = nullptr;
   uint32_t width = 1360;
   uint32_t height = 860;
   bool running = true;
-  bool headlessSmokeTest = false;
 
   fs::path exeDir;
   fs::path uiDistDir;
@@ -71,53 +106,23 @@ struct AppContext {
   ComPtr<IDCompositionDevice> dcompDevice;
   ComPtr<IDCompositionTarget> dcompTarget;
   ComPtr<IDCompositionVisual> rootVisual;
-  ComPtr<IDCompositionVisual> cubismVisual;
+  ComPtr<IDCompositionVisual> rigVisual;
   ComPtr<IDCompositionVisual> uiVisual;
 
-  qitide::NativeCubismEngine cubism;
+  langrig::LangRigEngine rig;
   qitide::VtsUdpTracker vts;
   qitide::WebViewOverlay webview;
-  qitide::NativeViewConfig viewCfg;
+  langrig::ViewConfig viewCfg;
 
   float currentFps = 60.0f;
 
   bool CreateD3D11AndComposition() {
-    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-    D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
-    D3D_FEATURE_LEVEL createdLevel = D3D_FEATURE_LEVEL_11_0;
-
-    HRESULT hr = D3D11CreateDevice(
-        nullptr,
-        D3D_DRIVER_TYPE_HARDWARE,
-        nullptr,
-        flags,
-        levels,
-        ARRAYSIZE(levels),
-        D3D11_SDK_VERSION,
-        &d3dDevice,
-        &createdLevel,
-        &d3dContext);
-    if (FAILED(hr)) {
-      hr = D3D11CreateDevice(
-          nullptr,
-          D3D_DRIVER_TYPE_WARP,
-          nullptr,
-          flags,
-          levels,
-          ARRAYSIZE(levels),
-          D3D11_SDK_VERSION,
-          &d3dDevice,
-          &createdLevel,
-          &d3dContext);
-      if (FAILED(hr)) return false;
-    }
+    if (!CreateD3D11DeviceOnly(d3dDevice, d3dContext)) return false;
 
     ComPtr<IDXGIDevice> dxgiDevice;
     if (FAILED(d3dDevice.As(&dxgiDevice))) return false;
-
     ComPtr<IDXGIAdapter> adapter;
     if (FAILED(dxgiDevice->GetAdapter(&adapter))) return false;
-
     ComPtr<IDXGIFactory2> factory2;
     if (FAILED(adapter->GetParent(IID_PPV_ARGS(&factory2)))) return false;
 
@@ -133,25 +138,23 @@ struct AppContext {
     scDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     scDesc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
 
-    hr = factory2->CreateSwapChainForComposition(d3dDevice.Get(), &scDesc, nullptr, &swapChain);
+    HRESULT hr = factory2->CreateSwapChainForComposition(d3dDevice.Get(), &scDesc, nullptr, &swapChain);
     if (FAILED(hr) || !swapChain) return false;
-
     if (!RecreateRenderTargetView()) return false;
 
     hr = DCompositionCreateDevice(dxgiDevice.Get(), IID_PPV_ARGS(&dcompDevice));
     if (FAILED(hr) || !dcompDevice) return false;
-
     hr = dcompDevice->CreateTargetForHwnd(hwnd, TRUE, &dcompTarget);
     if (FAILED(hr) || !dcompTarget) return false;
 
     dcompDevice->CreateVisual(&rootVisual);
-    dcompDevice->CreateVisual(&cubismVisual);
+    dcompDevice->CreateVisual(&rigVisual);
     dcompDevice->CreateVisual(&uiVisual);
 
-    cubismVisual->SetContent(swapChain.Get());
-    // Layer order: Bottom = D3D11 Pure C++ Cubism SwapChain; Top = Transparent WebView2 React UI
-    rootVisual->AddVisual(cubismVisual.Get(), FALSE, nullptr);
-    rootVisual->AddVisual(uiVisual.Get(), TRUE, cubismVisual.Get());
+    rigVisual->SetContent(swapChain.Get());
+    // Layer order: Bottom = Pure C++20 Direct3D 11 LangRig SwapChain; Top = Transparent WebView2 React UI
+    rootVisual->AddVisual(rigVisual.Get(), FALSE, nullptr);
+    rootVisual->AddVisual(uiVisual.Get(), TRUE, rigVisual.Get());
 
     dcompTarget->SetRoot(rootVisual.Get());
     dcompDevice->Commit();
@@ -177,7 +180,7 @@ struct AppContext {
     if (SUCCEEDED(swapChain->ResizeBuffers(2, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0))) {
       RecreateRenderTargetView();
     }
-    cubism.OnResize(width, height);
+    rig.OnResize(width, height);
     webview.Resize(static_cast<int>(width), static_cast<int>(height));
     if (dcompDevice) dcompDevice->Commit();
   }
@@ -186,7 +189,7 @@ struct AppContext {
     if (!webview.IsReady()) return;
     nlohmann::json msg = {
         {"type", "native:status"},
-        {"cubism", cubism.GetStatusJson(currentFps)},
+        {"cubism", rig.GetStatusJson(currentFps)},
         {"vts", vts.GetStatusJson()},
     };
     webview.PostJsonMessage(msg.dump());
@@ -198,11 +201,11 @@ struct AppContext {
       return;
     }
     COMDLG_FILTERSPEC filters[] = {
-        {L"Live2D Cubism Model (*.model3.json)", L"*.model3.json"},
+        {L"LangRig Character Model (*.l2rig.json)", L"*.l2rig.json"},
         {L"All Files (*.*)", L"*.*"},
     };
     dlg->SetFileTypes(ARRAYSIZE(filters), filters);
-    dlg->SetTitle(L"选择 Live2D Cubism 模型 (.model3.json)");
+    dlg->SetTitle(L"选择 LangRig 模型 (.l2rig.json)");
     if (SUCCEEDED(dlg->Show(hwnd))) {
       ComPtr<IShellItem> item;
       if (SUCCEEDED(dlg->GetResult(&item)) && item) {
@@ -211,14 +214,14 @@ struct AppContext {
           fs::path p(filePath);
           CoTaskMemFree(filePath);
           std::string err;
-          bool ok = cubism.LoadModelFromFile(p, &err);
+          bool ok = rig.LoadModelFromFile(p, &err);
           PushNativeStatusToUi();
           if (webview.IsReady()) {
             nlohmann::json res = {
                 {"type", "native:model-load-result"},
                 {"ok", ok},
                 {"error", err},
-                {"cubism", cubism.GetStatusJson(currentFps)},
+                {"cubism", rig.GetStatusJson(currentFps)},
             };
             webview.PostJsonMessage(res.dump());
           }
@@ -243,27 +246,25 @@ struct AppContext {
         const auto& p = j["params"];
         patch.reserve(p.size());
         for (auto it = p.begin(); it != p.end(); ++it) {
-          if (it.value().is_number()) {
-            patch[it.key()] = it.value().get<float>();
-          }
+          if (it.value().is_number()) patch[it.key()] = it.value().get<float>();
         }
-        cubism.SetParametersPatch(patch, type == "params:frame");
+        rig.SetParametersPatch(patch, type == "params:frame");
       }
       return;
     }
 
     if (type == "expression:set") {
-      cubism.SetExpression(j.value("id", "default"));
+      rig.SetExpression(j.value("id", "default"));
       return;
     }
 
     if (type == "ear:twitch") {
-      cubism.TriggerEarTwitch(j.value("side", "both"), j.value("strength", 1.0f));
+      rig.TriggerEarTwitch(j.value("side", "both"), j.value("strength", 1.0f));
       return;
     }
 
     if (type == "tail:wag") {
-      cubism.TriggerTailWag(j.value("strength", 1.0f));
+      rig.TriggerTailWag(j.value("strength", 1.0f));
       return;
     }
 
@@ -272,34 +273,35 @@ struct AppContext {
         std::unordered_map<std::string, std::pair<bool, float>> patch;
         for (auto it = j["parts"].begin(); it != j["parts"].end(); ++it) {
           if (!it.value().is_object()) continue;
-          const bool vis = it.value().value("visible", true);
-          const float op = it.value().value("opacity", 1.0f);
-          patch[it.key()] = {vis, op};
+          patch[it.key()] = {it.value().value("visible", true), it.value().value("opacity", 1.0f)};
         }
-        cubism.SetPartVisibilityPatch(patch);
+        rig.SetPartVisibilityPatch(patch);
       }
       return;
     }
 
     if (type == "physics:config") {
-      qitide::NativePhysicsConfig pc;
+      langrig::PhysicsConfig pc;
       pc.enabled = j.value("enabled", true);
       pc.hairStiffness = j.value("hairStiffness", 1.0f);
       pc.hairDamping = j.value("hairDamping", 0.72f);
+      pc.eyeJellyIntensity = j.value("eyeJellyIntensity", 1.0f);
       pc.clothIntensity = j.value("clothIntensity", 1.15f);
       pc.earBounce = j.value("earBounce", 1.1f);
       pc.bustIntensity = j.value("bustIntensity", 1.0f);
+      pc.bustSoftness = j.value("bustSoftness", 1.0f);
       pc.breathEnabled = j.value("breathEnabled", true);
       pc.breathSpeed = j.value("breathSpeed", 1.0f);
       pc.breathAmp = j.value("breathAmp", 1.0f);
       pc.autoBlink = j.value("autoBlink", true);
       pc.blinkInterval = j.value("blinkInterval", 3.4f);
-      cubism.SetPhysicsConfig(pc);
+      pc.ledPulse = j.value("ledPulse", true);
+      rig.SetPhysicsConfig(pc);
       return;
     }
 
     if (type == "physics:reset") {
-      cubism.ResetPhysics();
+      rig.ResetPhysics();
       return;
     }
 
@@ -309,6 +311,8 @@ struct AppContext {
       viewCfg.panY = j.value("panY", viewCfg.panY);
       const std::string bgStyle = j.value("backgroundStyle", "studio");
       viewCfg.transparentBg = (bgStyle == "transparent") || j.value("transparent", false);
+      viewCfg.showMeshWireframe = j.value("showMeshWireframe", viewCfg.showMeshWireframe);
+      viewCfg.head9AxisEnabled = j.value("head9AxisEnabled", viewCfg.head9AxisEnabled);
       viewCfg.renderPaused = j.value("renderPaused", false);
       if (j.contains("bgHex") && j["bgHex"].is_string()) {
         ParseHexColorRgb(j["bgHex"].get<std::string>(), viewCfg.bgR, viewCfg.bgG, viewCfg.bgB);
@@ -321,7 +325,7 @@ struct AppContext {
         viewCfg.bgG = 0.965f;
         viewCfg.bgB = 0.984f;
       }
-      cubism.SetViewConfig(viewCfg);
+      rig.SetViewConfig(viewCfg);
       return;
     }
 
@@ -334,15 +338,71 @@ struct AppContext {
       const std::string pathUtf8 = j.value("path", "");
       if (!pathUtf8.empty()) {
         std::string err;
-        bool ok = cubism.LoadModelFromFile(fs::u8path(pathUtf8), &err);
+        bool ok = rig.LoadModelFromFile(fs::u8path(pathUtf8), &err);
         nlohmann::json res = {
             {"type", "native:model-load-result"},
             {"ok", ok},
             {"error", err},
-            {"cubism", cubism.GetStatusJson(currentFps)},
+            {"cubism", rig.GetStatusJson(currentFps)},
         };
         webview.PostJsonMessage(res.dump());
       }
+      return;
+    }
+
+    // Agent-native LangRig inspection & live patching over WebView2 bridge
+    if (type == "rig:get") {
+      nlohmann::json res = {
+          {"type", "rig:data"},
+          {"reqId", j.value("reqId", 0)},
+          {"rig", rig.GetRigJson()},
+      };
+      webview.PostJsonMessage(res.dump());
+      return;
+    }
+
+    if (type == "rig:patch") {
+      std::string err;
+      const bool ok = rig.PatchRigDotPath(
+          j.value("path", ""),
+          j.contains("value") ? j["value"] : nlohmann::json(nullptr),
+          j.value("save", false),
+          &err);
+      nlohmann::json res = {
+          {"type", "rig:patch-result"},
+          {"reqId", j.value("reqId", 0)},
+          {"ok", ok},
+          {"error", err},
+          {"cubism", rig.GetStatusJson(currentFps)},
+      };
+      webview.PostJsonMessage(res.dump());
+      return;
+    }
+
+    if (type == "rig:reload") {
+      std::string err;
+      const bool ok = rig.ReloadCurrentModel(&err);
+      PushNativeStatusToUi();
+      nlohmann::json res = {
+          {"type", "rig:reload-result"},
+          {"reqId", j.value("reqId", 0)},
+          {"ok", ok},
+          {"error", err},
+      };
+      webview.PostJsonMessage(res.dump());
+      return;
+    }
+
+    if (type == "rig:save") {
+      std::string err;
+      const bool ok = rig.SaveRigToDisk(&err);
+      nlohmann::json res = {
+          {"type", "rig:save-result"},
+          {"reqId", j.value("reqId", 0)},
+          {"ok", ok},
+          {"error", err},
+      };
+      webview.PostJsonMessage(res.dump());
       return;
     }
 
@@ -364,7 +424,7 @@ struct AppContext {
 
     if (type == "vts:disconnect") {
       vts.Disconnect();
-      cubism.SetVtsParameters({}, false);
+      rig.SetVtsParameters({}, false);
       nlohmann::json res = {
           {"type", "vts:status"},
           {"reqId", j.value("reqId", 0)},
@@ -383,10 +443,10 @@ struct AppContext {
     if (type == "vts:config") {
       qitide::VtsTrackerConfig tc;
       tc.mirror = j.value("mirror", true);
-      tc.smoothing = j.value("smoothing", 0.42f);
-      tc.headSensitivity = j.value("headSensitivity", 1.0f);
-      tc.eyeSensitivity = j.value("eyeSensitivity", 1.0f);
-      tc.mouthSensitivity = j.value("mouthSensitivity", 1.0f);
+      tc.smoothing = j.value("smoothing", 0.35f);
+      tc.headSensitivity = j.value("headSensitivity", 1.15f);
+      tc.eyeSensitivity = j.value("eyeSensitivity", 1.15f);
+      tc.mouthSensitivity = j.value("mouthSensitivity", 1.15f);
       vts.SetConfig(tc);
       return;
     }
@@ -447,39 +507,130 @@ fs::path ResolveUiDistDirectory(const fs::path& exeDir) {
   return exeDir / "ui";
 }
 
+CliOptions ParseCommandLine() {
+  CliOptions opt;
+  int argc = 0;
+  LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  if (!argv) return opt;
+
+  auto nextVal = [&](int& i, const std::wstring& arg, const std::wstring& keyEq, const std::wstring& keyFlag) -> std::optional<std::wstring> {
+    if (arg.rfind(keyEq, 0) == 0) return arg.substr(keyEq.size());
+    if (arg == keyFlag && i + 1 < argc) return std::wstring(argv[++i]);
+    return std::nullopt;
+  };
+
+  for (int i = 1; i < argc; ++i) {
+    std::wstring arg(argv[i]);
+    if (auto v = nextVal(i, arg, L"--url=", L"--url")) opt.devUrlOverride = *v;
+    else if (auto v = nextVal(i, arg, L"--model=", L"--model")) opt.initialModelArg = fs::path(*v);
+    else if (auto v = nextVal(i, arg, L"--ui=", L"--ui")) opt.uiDistDir = fs::path(*v);
+    else if (auto v = nextVal(i, arg, L"--render-pose=", L"--render-pose")) {
+      opt.renderPoseMode = true;
+      opt.renderPoseJson = WideToUtf8(*v);
+    } else if (auto v = nextVal(i, arg, L"--render-pose-file=", L"--render-pose-file")) {
+      opt.renderPoseMode = true;
+      opt.renderPoseFile = fs::path(*v);
+    } else if (auto v = nextVal(i, arg, L"--render-sheet=", L"--render-sheet")) {
+      opt.renderSheetMode = true;
+      opt.renderSheetSpec = fs::path(*v);
+    } else if (auto v = nextVal(i, arg, L"--out=", L"--out")) opt.outPngPath = fs::path(*v);
+    else if (auto v = nextVal(i, arg, L"--width=", L"--width")) opt.outWidth = static_cast<uint32_t>(std::stoul(*v));
+    else if (auto v = nextVal(i, arg, L"--height=", L"--height")) opt.outHeight = static_cast<uint32_t>(std::stoul(*v));
+    else if (auto v = nextVal(i, arg, L"--zoom=", L"--zoom")) opt.zoom = std::stof(*v);
+    else if (auto v = nextVal(i, arg, L"--pan-x=", L"--pan-x")) opt.panX = std::stof(*v);
+    else if (auto v = nextVal(i, arg, L"--pan-y=", L"--pan-y")) opt.panY = std::stof(*v);
+    else if (auto v = nextVal(i, arg, L"--bg=", L"--bg")) opt.bgHex = WideToUtf8(*v);
+    else if (arg == L"--transparent") opt.transparentBg = true;
+    else if (arg == L"--smoke-test") opt.headlessSmokeTest = true;
+  }
+
+  LocalFree(argv);
+  return opt;
+}
+
+int RunHeadlessCli(const CliOptions& opt, const fs::path& exeDir) {
+  ComPtr<ID3D11Device> device;
+  ComPtr<ID3D11DeviceContext> context;
+  if (!CreateD3D11DeviceOnly(device, context)) return 10;
+
+  langrig::LangRigEngine engine;
+  if (!engine.Initialize(device.Get(), context.Get(), exeDir.wstring(), opt.outWidth, opt.outHeight)) {
+    return 11;
+  }
+  if (!engine.AutoDiscoverAndLoadModel(opt.initialModelArg)) {
+    return 12;
+  }
+
+  langrig::ViewConfig view;
+  view.zoom = opt.zoom;
+  view.panX = opt.panX;
+  view.panY = opt.panY;
+  view.transparentBg = opt.transparentBg;
+  if (!opt.bgHex.empty()) {
+    ParseHexColorRgb(opt.bgHex, view.bgR, view.bgG, view.bgB);
+  }
+
+  if (opt.renderSheetMode) {
+    if (opt.outPngPath.empty()) return 13;
+    std::string err;
+    const bool ok = engine.RenderSheetToPng(opt.renderSheetSpec, opt.outPngPath, &err);
+    engine.Shutdown();
+    return ok ? 0 : 14;
+  }
+
+  if (opt.renderPoseMode) {
+    if (opt.outPngPath.empty()) return 15;
+    nlohmann::json poseJson = nlohmann::json::object();
+    if (!opt.renderPoseFile.empty()) {
+      std::ifstream ifs(opt.renderPoseFile, std::ios::binary);
+      if (ifs) poseJson = nlohmann::json::parse(ifs, nullptr, false);
+    } else if (!opt.renderPoseJson.empty()) {
+      poseJson = nlohmann::json::parse(opt.renderPoseJson, nullptr, false);
+    }
+    if (poseJson.is_discarded() || !poseJson.is_object()) poseJson = nlohmann::json::object();
+    const bool ok = engine.RenderPoseToPng(poseJson, opt.outWidth, opt.outHeight, opt.outPngPath, &view);
+    engine.Shutdown();
+    return ok ? 0 : 16;
+  }
+
+  // Headless --smoke-test: render a neutral D3D11 offscreen frame and write smoke-report.json
+  std::vector<uint8_t> rgba;
+  const bool ok = engine.RenderPoseToRgba(nlohmann::json::object(), 512, 680, rgba, &view);
+  qitide::VtsUdpTracker vts;
+  nlohmann::json report = {
+      {"cubism", engine.GetStatusJson(60.0f)},
+      {"vts", vts.GetStatusJson()},
+      {"renderOk", ok && !rgba.empty()},
+  };
+  const std::string dump = report.dump(2) + "\n";
+  std::ofstream ofs(exeDir / L"smoke-report.json", std::ios::binary);
+  if (ofs) ofs.write(dump.data(), static_cast<std::streamsize>(dump.size()));
+  engine.Shutdown();
+  return ok ? 0 : 17;
+}
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-  AppContext app;
-
   wchar_t exePathBuf[MAX_PATH] = {};
   GetModuleFileNameW(nullptr, exePathBuf, MAX_PATH);
-  app.exeDir = fs::path(exePathBuf).parent_path();
+  const fs::path exeDir = fs::path(exePathBuf).parent_path();
 
-  int argc = 0;
-  LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-  if (argv) {
-    for (int i = 1; i < argc; ++i) {
-      std::wstring arg(argv[i]);
-      if (arg.rfind(L"--url=", 0) == 0) {
-        app.devUrlOverride = arg.substr(6);
-      } else if (arg.rfind(L"--model=", 0) == 0) {
-        app.initialModelArg = fs::path(arg.substr(8));
-      } else if (arg.rfind(L"--ui=", 0) == 0) {
-        app.uiDistDir = fs::path(arg.substr(5));
-      } else if (arg == L"--smoke-test") {
-        app.headlessSmokeTest = true;
-      }
-    }
-    LocalFree(argv);
+  const CliOptions cli = ParseCommandLine();
+  if (cli.headlessSmokeTest || cli.renderPoseMode || cli.renderSheetMode) {
+    const int code = RunHeadlessCli(cli, exeDir);
+    CoUninitialize();
+    return code;
   }
 
-  if (app.uiDistDir.empty()) {
-    app.uiDistDir = ResolveUiDistDirectory(app.exeDir);
-  }
+  AppContext app;
+  app.exeDir = exeDir;
+  app.initialModelArg = cli.initialModelArg;
+  app.devUrlOverride = cli.devUrlOverride;
+  app.uiDistDir = cli.uiDistDir.empty() ? ResolveUiDistDirectory(exeDir) : cli.uiDistDir;
 
   WNDCLASSEXW wc = {};
   wc.cbSize = sizeof(wc);
@@ -496,7 +647,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
   app.hwnd = CreateWindowExW(
       WS_EX_NOREDIRECTIONBITMAP,
       wc.lpszClassName,
-      L"亓月 QiTide Studio — Native Cubism SDK (C++ / Direct3D 11)",
+      L"亓月 QiTide Studio — LangRig Native (C++20 / Direct3D 11)",
       WS_OVERLAPPEDWINDOW,
       CW_USEDEFAULT,
       CW_USEDEFAULT,
@@ -523,26 +674,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     return 2;
   }
 
-  app.cubism.Initialize(app.d3dDevice.Get(), app.d3dContext.Get(), app.exeDir.wstring(), app.width, app.height);
-  app.cubism.AutoDiscoverAndLoadModel(app.initialModelArg);
+  app.rig.Initialize(app.d3dDevice.Get(), app.d3dContext.Get(), app.exeDir.wstring(), app.width, app.height);
+  app.rig.AutoDiscoverAndLoadModel(app.initialModelArg);
 
-  if (!app.headlessSmokeTest) {
-    app.webview.Initialize(
-        app.hwnd,
-        app.uiVisual.Get(),
-        app.dcompDevice.Get(),
-        app.uiDistDir,
-        app.devUrlOverride,
-        [&app](const std::string& msg) { app.HandleUiBridgeMessage(msg); });
-    ShowWindow(app.hwnd, nCmdShow);
-    UpdateWindow(app.hwnd);
-  }
+  app.webview.Initialize(
+      app.hwnd,
+      app.uiVisual.Get(),
+      app.dcompDevice.Get(),
+      app.uiDistDir,
+      app.devUrlOverride,
+      [&app](const std::string& msg) { app.HandleUiBridgeMessage(msg); });
+  ShowWindow(app.hwnd, nCmdShow);
+  UpdateWindow(app.hwnd);
 
   using clock = std::chrono::steady_clock;
   auto prevTime = clock::now();
   auto lastStatusBroadcast = prevTime;
-  int smokeFrames = 0;
-
   std::unordered_map<std::string, float> vtsSampled;
 
   MSG msg = {};
@@ -563,11 +710,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     if (dt <= 0.0f) dt = 1.0f / 240.0f;
     app.currentFps = app.currentFps * 0.92f + (1.0f / std::max(0.001f, dt)) * 0.08f;
 
-    // Sample C++ native iPhone VTS UDP ARKit 52 stream directly on render thread
     int hotkey = -1;
     nlohmann::json vtsTelemetry;
     const bool vtsLive = app.vts.SampleParameters(dt, vtsSampled, &hotkey, &vtsTelemetry);
-    app.cubism.SetVtsParameters(vtsSampled, vtsLive);
+    app.rig.SetVtsParameters(vtsSampled, vtsLive);
 
     if (app.webview.IsReady()) {
       nlohmann::json rawPkt;
@@ -585,27 +731,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
       }
     }
 
-    app.cubism.UpdateAndRender(dt, app.backbufferRtv.Get(), app.width, app.height);
+    app.rig.UpdateAndRender(dt, app.backbufferRtv.Get(), app.width, app.height);
     app.swapChain->Present(1, 0);
-
-    if (app.headlessSmokeTest && ++smokeFrames >= 5) {
-      nlohmann::json report = {
-          {"cubism", app.cubism.GetStatusJson(app.currentFps)},
-          {"vts", app.vts.GetStatusJson()},
-      };
-      const std::string dump = report.dump(2) + "\n";
-      std::ofstream ofs(app.exeDir / L"smoke-report.json", std::ios::binary);
-      if (ofs) ofs.write(dump.data(), static_cast<std::streamsize>(dump.size()));
-      app.running = false;
-    }
   }
 
   app.webview.Shutdown();
-  app.cubism.Shutdown();
+  app.rig.Shutdown();
   app.backbufferRtv.Reset();
   app.swapChain.Reset();
   app.uiVisual.Reset();
-  app.cubismVisual.Reset();
+  app.rigVisual.Reset();
   app.rootVisual.Reset();
   app.dcompTarget.Reset();
   app.dcompDevice.Reset();

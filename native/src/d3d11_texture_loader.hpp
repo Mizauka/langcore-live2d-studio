@@ -3,7 +3,9 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <cstdint>
 #include <filesystem>
+#include <vector>
 
 namespace qitide {
 
@@ -16,13 +18,27 @@ struct LoadedTextureD3D11 {
 
 /**
  * Decodes PNG/WebP/JPEG via Windows Imaging Component (WIC), converts straight alpha to
- * premultiplied 32-bit BGRA (`GUID_WICPixelFormat32bppPBGRA`), uploads to D3D11 with hardware
- * mipmaps, and returns the shader resource view ready for `CubismRenderer_D3D11::BindTexture`.
+ * premultiplied 32-bit RGBA (`GUID_WICPixelFormat32bppPRGBA`), uploads to D3D11 with hardware
+ * mipmaps, and optionally extracts the 1-byte-per-pixel alpha channel for contour/lid/mouth analysis.
  */
 bool LoadPremultipliedTextureD3D11(
     ID3D11Device* device,
     ID3D11DeviceContext* context,
     const std::filesystem::path& filePath,
-    LoadedTextureD3D11& outTexture);
+    LoadedTextureD3D11& outTexture,
+    std::vector<uint8_t>* outAlphaMap = nullptr);
+
+/**
+ * Encodes an 8-bit RGBA or BGRA pixel buffer to a lossless PNG file via Windows Imaging Component (WIC).
+ * When `unpremultiply` is true, converts premultiplied color channels back to straight alpha cleanly.
+ */
+bool SavePixelBufferToPngWic(
+    const uint8_t* pixels,
+    uint32_t width,
+    uint32_t height,
+    uint32_t stride,
+    bool isBgra,
+    bool unpremultiply,
+    const std::filesystem::path& outPath);
 
 }  // namespace qitide

@@ -18,7 +18,11 @@
     "workshop:sync": "node scripts/sync-workshop.mjs",
     "workshop:inbox": "node scripts/check-workshop-inbox.mjs",
     "texture-viewer": "node scripts/texture-viewer/server.mjs",
-    "native:export": "node scripts/export-cubism-cli.mjs",
+    "rig:export": "node scripts/l2rig-convert.mjs export",
+    "rig:import": "node scripts/l2rig-convert.mjs import",
+    "rig:cli": "node scripts/l2rig-cli.mjs",
+    "rig:validate": "node scripts/l2rig-cli.mjs validate models/qitide/qitide.l2rig.json",
+    "native:export": "node scripts/l2rig-convert.mjs export qitide",
     "native:build": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-native.ps1",
     "native:run": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-native.ps1 -Run"
   },

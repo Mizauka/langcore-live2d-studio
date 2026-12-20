@@ -2682,6 +2682,8 @@ export function App() {
           bgHex,
           darkTheme: themeRef.current === 'dark',
           renderPaused: obsPauseRenderRef.current,
+          showMeshWireframe: effectiveOpts.showMeshWireframe,
+          head9AxisEnabled: effectiveOpts.head9AxisEnabled,
         });
       } else if (loopPolicy.renderMiniStage) {
         miniStageRenderRef.current?.(finalParams);

@@ -272,13 +272,15 @@ void VtsUdpTracker::Calibrate() {
   calibration_.eyeRightPitch = latestPacket_.eyeRight.x;
   calibration_.eyeRightYaw = latestPacket_.eyeRight.y;
   calibration_.bsGazeLX =
-      ReadShape(latestPacket_.blendShapes, "eyeLookInLeft") - ReadShape(latestPacket_.blendShapes, "eyeLookOutLeft");
+      (ReadShape(latestPacket_.blendShapes, "eyeLookOutLeft") - ReadShape(latestPacket_.blendShapes, "eyeLookInLeft")) * 1.8f;
   calibration_.bsGazeLY =
-      ReadShape(latestPacket_.blendShapes, "eyeLookUpLeft") - ReadShape(latestPacket_.blendShapes, "eyeLookDownLeft");
+      (ReadShape(latestPacket_.blendShapes, "eyeLookUpLeft") - ReadShape(latestPacket_.blendShapes, "eyeLookDownLeft")) * 1.25f;
   calibration_.bsGazeRX =
-      ReadShape(latestPacket_.blendShapes, "eyeLookOutRight") - ReadShape(latestPacket_.blendShapes, "eyeLookInRight");
+      (ReadShape(latestPacket_.blendShapes, "eyeLookInRight") - ReadShape(latestPacket_.blendShapes, "eyeLookOutRight")) * 1.8f;
   calibration_.bsGazeRY =
-      ReadShape(latestPacket_.blendShapes, "eyeLookUpRight") - ReadShape(latestPacket_.blendShapes, "eyeLookDownRight");
+      (ReadShape(latestPacket_.blendShapes, "eyeLookUpRight") - ReadShape(latestPacket_.blendShapes, "eyeLookDownRight")) * 1.25f;
+  lastOpenEyeLX_ = lastOpenEyeLY_ = lastOpenEyeRX_ = lastOpenEyeRY_ = 0.0f;
+  hasLastOpenEye_ = true;
   filters_.clear();
 }
 
@@ -531,11 +533,11 @@ bool VtsUdpTracker::SampleParameters(
   const float rollDeg = SoftClampCpp(
       WrapAngleDeltaDeg(pkt.rotation.z - calibration_.roll) * 1.0f * headSens * mirrorSign, 30.0f, 0.65f);
 
-  // 2. 6DoF Body Position & Soft-clamped Body Angles
+  // 2. 6DoF Body Position & Soft-clamped Body Angles (matches iphoneTracker.ts)
   const float sensGain = 0.55f + 0.45f * headSens;
-  const float dxPos = ApplyDeadzone((pkt.position.x - calibration_.posX) * screenRightSign, 0.25f);
+  const float dxPos = ApplyDeadzone((pkt.position.x - calibration_.posX) * mirrorSign, 0.25f);
   const float dyPos = ApplyDeadzone(pkt.position.y - calibration_.posY, 0.25f);
-  const float dzPos = ApplyDeadzone(pkt.position.z - calibration_.posZ, 0.35f);
+  const float dzPos = ApplyDeadzone(-(pkt.position.z - calibration_.posZ), 0.25f);
   const float bodyPosX = ClampF(std::tanh((dxPos / 6.0f) * sensGain), -1.0f, 1.0f);
   const float bodyPosY = ClampF(std::tanh((dyPos / 5.0f) * sensGain), -1.0f, 1.0f);
   const float bodyPosZ = ClampF(std::tanh((dzPos / 5.0f) * sensGain), -1.0f, 1.0f);
@@ -545,7 +547,7 @@ bool VtsUdpTracker::SampleParameters(
   const float bodyAngleY = SoftClampCpp(pitchDeg * 0.24f, 10.0f, 0.65f);
   const float bodyAngleZ = SoftClampCpp(rollDeg * 0.44f + posLeanX * 0.35f, 12.0f, 0.65f);
 
-  // 3. Eyes Open + Wide + Blink-gated 3D Gaze
+  // 3. Eyes Open + Wide + Blink-gated 3D Gaze + Differential Vergence (matches iphoneTracker.ts)
   const float vtsBlinkL = ReadShape(bs, "eyeBlinkLeft");
   const float vtsBlinkR = ReadShape(bs, "eyeBlinkRight");
   const float wideL = std::max(0.0f, ReadShape(bs, "eyeWideLeft") - 0.04f);
@@ -557,47 +559,67 @@ bool VtsUdpTracker::SampleParameters(
 
   float rawLX = 0.0f, rawLY = 0.0f, rawRX = 0.0f, rawRY = 0.0f;
   if (has3DEyeSignal_) {
-    rawLX = (WrapAngleDeltaDeg(pkt.eyeLeft.y - calibration_.eyeLeftYaw) / 18.0f) * eyeSens;
-    rawLY = (-WrapAngleDeltaDeg(pkt.eyeLeft.x - calibration_.eyeLeftPitch) / 14.0f) * eyeSens;
-    rawRX = (WrapAngleDeltaDeg(pkt.eyeRight.y - calibration_.eyeRightYaw) / 18.0f) * eyeSens;
-    rawRY = (-WrapAngleDeltaDeg(pkt.eyeRight.x - calibration_.eyeRightPitch) / 14.0f) * eyeSens;
+    rawLX = (WrapAngleDeltaDeg(pkt.eyeLeft.y - calibration_.eyeLeftYaw) / 22.0f) * eyeSens;
+    rawLY = (-WrapAngleDeltaDeg(pkt.eyeLeft.x - calibration_.eyeLeftPitch) / 18.0f) * eyeSens;
+    rawRX = (WrapAngleDeltaDeg(pkt.eyeRight.y - calibration_.eyeRightYaw) / 22.0f) * eyeSens;
+    rawRY = (-WrapAngleDeltaDeg(pkt.eyeRight.x - calibration_.eyeRightPitch) / 18.0f) * eyeSens;
   } else {
-    const float bsLX = ReadShape(bs, "eyeLookInLeft") - ReadShape(bs, "eyeLookOutLeft");
-    const float bsLY = ReadShape(bs, "eyeLookUpLeft") - ReadShape(bs, "eyeLookDownLeft");
-    const float bsRX = ReadShape(bs, "eyeLookOutRight") - ReadShape(bs, "eyeLookInRight");
-    const float bsRY = ReadShape(bs, "eyeLookUpRight") - ReadShape(bs, "eyeLookDownRight");
-    rawLX = (bsLX - calibration_.bsGazeLX) * eyeSens * 1.35f;
-    rawLY = (bsLY - calibration_.bsGazeLY) * eyeSens * 1.35f;
-    rawRX = (bsRX - calibration_.bsGazeRX) * eyeSens * 1.35f;
-    rawRY = (bsRY - calibration_.bsGazeRY) * eyeSens * 1.35f;
+    const float bsLX = (ReadShape(bs, "eyeLookOutLeft") - ReadShape(bs, "eyeLookInLeft")) * 1.8f;
+    const float bsLY = (ReadShape(bs, "eyeLookUpLeft") - ReadShape(bs, "eyeLookDownLeft")) * 1.25f;
+    const float bsRX = (ReadShape(bs, "eyeLookInRight") - ReadShape(bs, "eyeLookOutRight")) * 1.8f;
+    const float bsRY = (ReadShape(bs, "eyeLookUpRight") - ReadShape(bs, "eyeLookDownRight")) * 1.25f;
+    rawLX = (bsLX - calibration_.bsGazeLX) * eyeSens;
+    rawLY = (bsLY - calibration_.bsGazeLY) * eyeSens;
+    rawRX = (bsRX - calibration_.bsGazeRX) * eyeSens;
+    rawRY = (bsRY - calibration_.bsGazeRY) * eyeSens;
   }
   rawLX = ClampF(rawLX, -1.0f, 1.0f);
   rawLY = ClampF(rawLY, -1.0f, 1.0f);
   rawRX = ClampF(rawRX, -1.0f, 1.0f);
   rawRY = ClampF(rawRY, -1.0f, 1.0f);
 
-  const float freezeL = ClampF((vtsBlinkL - 0.35f) / 0.35f, 0.0f, 1.0f);
-  const float freezeR = ClampF((vtsBlinkR - 0.35f) / 0.35f, 0.0f, 1.0f);
-  if (freezeL == 0.0f && freezeR == 0.0f) {
-    lastOpenEyeLX_ = rawLX;
-    lastOpenEyeLY_ = rawLY;
-    lastOpenEyeRX_ = rawRX;
-    lastOpenEyeRY_ = rawRY;
-    hasLastOpenEye_ = true;
-  }
+  const float freezeL = ClampF((vtsBlinkL - 0.30f) / (0.55f - 0.30f), 0.0f, 1.0f);
+  const float freezeR = ClampF((vtsBlinkR - 0.30f) / (0.55f - 0.30f), 0.0f, 1.0f);
   float gatedLX = rawLX, gatedLY = rawLY, gatedRX = rawRX, gatedRY = rawRY;
   if (freezeL > 0.0f && freezeR > 0.0f && hasLastOpenEye_) {
     gatedLX = rawLX + (lastOpenEyeLX_ - rawLX) * freezeL;
     gatedLY = rawLY + (lastOpenEyeLY_ - rawLY) * freezeL;
     gatedRX = rawRX + (lastOpenEyeRX_ - rawRX) * freezeR;
     gatedRY = rawRY + (lastOpenEyeRY_ - rawRY) * freezeR;
+  } else if (freezeL > 0.0f) {
+    gatedLX = rawLX + (rawRX - rawLX) * freezeL;
+    gatedLY = rawLY + (rawRY - rawLY) * freezeL;
+  } else if (freezeR > 0.0f) {
+    gatedRX = rawRX + (rawLX - rawRX) * freezeR;
+    gatedRY = rawRY + (rawLY - rawRY) * freezeR;
   }
+  if (freezeL == 0.0f) {
+    lastOpenEyeLX_ = rawLX;
+    lastOpenEyeLY_ = rawLY;
+    hasLastOpenEye_ = true;
+  } else if (freezeL >= 1.0f && freezeR == 0.0f) {
+    lastOpenEyeLX_ = rawRX;
+    lastOpenEyeLY_ = rawRY;
+    hasLastOpenEye_ = true;
+  }
+  if (freezeR == 0.0f) {
+    lastOpenEyeRX_ = rawRX;
+    lastOpenEyeRY_ = rawRY;
+    hasLastOpenEye_ = true;
+  } else if (freezeR >= 1.0f && freezeL == 0.0f) {
+    lastOpenEyeRX_ = rawLX;
+    lastOpenEyeRY_ = rawLY;
+    hasLastOpenEye_ = true;
+  }
+
   const float avatarLX = (mirror ? gatedLX : gatedRX) * screenRightSign;
   const float avatarLY = mirror ? gatedLY : gatedRY;
   const float avatarRX = (mirror ? gatedRX : gatedLX) * screenRightSign;
   const float avatarRY = mirror ? gatedRY : gatedLY;
   const float gazeX = ClampF((avatarLX + avatarRX) * 0.5f, -1.0f, 1.0f);
   const float gazeY = ClampF((avatarLY + avatarRY) * 0.5f, -1.0f, 1.0f);
+  const float gazeDiffX = ClampF((avatarLX - avatarRX) * 0.5f, -0.5f, 0.2f);
+  const float gazeDiffY = ClampF((avatarLY - avatarRY) * 0.5f, -0.25f, 0.25f);
 
   // 4. Brows
   const float browUpInner = ReadShape(bs, "browInnerUp");
@@ -612,60 +634,95 @@ bool VtsUdpTracker::SampleParameters(
   const float rawBrowLForm = SoftClampCpp((browUpL + browUpInner * 0.58f - browDownL) * 0.85f, 1.0f, 0.72f);
   const float rawBrowRForm = SoftClampCpp((browUpR + browUpInner * 0.58f - browDownR) * 0.85f, 1.0f, 0.72f);
 
-  // 5. Mouth, Shock/Funnel decoupling, TongueOut & Cheek
+  // 5. Mouth, Jaw, Shock/Funnel decoupling, TongueOut, Cheek & Eye-Smile (exact arkitMouthCheek.ts IPHONE_PROFILE)
   const float rawJaw = ReadShape(bs, "jawOpen");
   const float mouthClose = ReadShape(bs, "mouthClose");
-  const float effectiveJaw = std::max(0.0f, rawJaw - calibration_.jawOpen * 0.85f - mouthClose * 0.55f);
-  float mouthOpenY = effectiveJaw <= 0.032f ? 0.0f : ClampF((effectiveJaw - 0.032f) * 1.56f * mouthSens, 0.0f, 1.0f);
+  const float effectiveJaw = std::max(0.0f, rawJaw - calibration_.jawOpen * 0.6f - mouthClose * 0.45f);
+  float mouthOpenY = effectiveJaw <= 0.055f ? 0.0f : ClampF((effectiveJaw - 0.055f) * 1.65f * mouthSens, 0.0f, 1.0f);
 
-  const float smileL = SuppressFloor(ReadShape(bs, "mouthSmileLeft"), 0.14f);
-  const float smileR = SuppressFloor(ReadShape(bs, "mouthSmileRight"), 0.14f);
+  const float smileL = ReadShape(bs, "mouthSmileLeft");
+  const float smileR = ReadShape(bs, "mouthSmileRight");
   const float smileAvg = (smileL + smileR) * 0.5f;
-  const float frownAvg = (SuppressFloor(ReadShape(bs, "mouthFrownLeft"), 0.08f) +
-                          SuppressFloor(ReadShape(bs, "mouthFrownRight"), 0.08f)) * 0.5f;
-  const float stretchAvg = (SuppressFloor(ReadShape(bs, "mouthStretchLeft"), 0.18f) +
-                            SuppressFloor(ReadShape(bs, "mouthStretchRight"), 0.18f)) * 0.5f;
-  const float pucker = ClampF(ReadShape(bs, "mouthPucker") * 1.25f * mouthSens, 0.0f, 1.0f);
-  const float rawFunnel = ClampF(ReadShape(bs, "mouthFunnel") * 1.32f * mouthSens, 0.0f, 1.0f);
+  const float frownAvg = (ReadShape(bs, "mouthFrownLeft") + ReadShape(bs, "mouthFrownRight")) * 0.5f;
+  const float pucker = ClampF(ReadShape(bs, "mouthPucker") * 1.35f * mouthSens, 0.0f, 1.0f);
+  const float rawFunnel = ClampF(ReadShape(bs, "mouthFunnel") * 1.4f * mouthSens, 0.0f, 1.0f);
 
-  const float shockEye = std::max(0.0f, ((wideL + wideR) * 0.5f) - 0.05f);
-  const float shockBrow = std::max(0.0f, browUpInner - 0.12f);
-  const float shockJaw = std::max(0.0f, mouthOpenY - 0.18f);
+  const float eyeWideAvg = (ReadShape(bs, "eyeWideLeft") + ReadShape(bs, "eyeWideRight")) * 0.5f;
+  const float browUpAvg = (browUpInner + 0.5f * (browUpL + browUpR)) * 0.5f;
+  const float shockEye = SuppressFloor(eyeWideAvg, 0.12f);
+  const float shockBrow = SuppressFloor(browUpAvg, 0.22f);
+  const float shockJaw = SuppressFloor(rawJaw, 0.14f);
   const float deliberateGrin = ClampF((smileAvg - 0.30f) / 0.24f, 0.0f, 1.0f);
   const float shockFace = ClampF(shockEye * 1.35f + shockBrow * 0.65f, 0.0f, 1.0f);
   const float shockMouth = ClampF(shockFace * shockJaw * 2.4f, 0.0f, 1.0f) * (1.0f - deliberateGrin);
   const float funnel = ClampF(rawFunnel + shockMouth * 0.42f, 0.0f, 1.0f);
 
-  const float smileSuppress = 1.0f - ClampF(frownAvg * 1.4f + pucker * 0.6f + rawFunnel * 0.65f + shockMouth * 1.1f, 0.0f, 1.0f);
+  const float stretchAvg = (SuppressFloor(ReadShape(bs, "mouthStretchLeft"), 0.03f) +
+                            SuppressFloor(ReadShape(bs, "mouthStretchRight"), 0.03f)) * 0.5f;
+  const float dimpleAvg = (SuppressFloor(ReadShape(bs, "mouthDimpleLeft"), 0.04f) +
+                           SuppressFloor(ReadShape(bs, "mouthDimpleRight"), 0.04f)) * 0.5f;
+  const float formPositiveGate =
+      1.0f - ClampF(frownAvg * 1.4f + pucker * 0.6f + rawFunnel * 0.65f + shockMouth * 1.1f, 0.0f, 1.0f);
+  const float shockOrFunnelMask = ClampF(shockMouth + rawFunnel * 0.65f, 0.0f, 1.0f) * (1.0f - deliberateGrin);
+  const float effectiveBias = 0.12f * (1.0f - shockOrFunnelMask);
+  const float effectiveSmileAvg = smileAvg * (1.0f - shockMouth * 0.80f);
   const float mouthForm = ClampF(
-      smileAvg * 1.55f * smileSuppress -
-          frownAvg * 1.42f -
-          stretchAvg * 0.35f * (1.0f - deliberateGrin) -
-          pucker * 0.45f -
-          funnel * 0.38f -
-          shockMouth * 0.45f,
-      -1.0f,
-      1.0f);
+      effectiveBias + effectiveSmileAvg * 1.25f +
+          (stretchAvg * 0.38f + dimpleAvg * 0.24f) * formPositiveGate -
+          frownAvg * 1.05f - pucker * 0.5f -
+          (rawFunnel * 0.38f + shockMouth * 0.52f) * (1.0f - deliberateGrin),
+      -1.0f, 1.0f);
 
-  const float mouthLateral = (ReadShape(bs, "mouthRight") - ReadShape(bs, "mouthLeft")) * 1.25f +
-                             (ReadShape(bs, "jawRight") - ReadShape(bs, "jawLeft")) * 0.85f;
-  const float mouthX = SoftClampCpp(mouthLateral * screenRightSign, 1.0f, 0.72f);
+  // VTS iOS swapped L/R naming
+  const float mouthDelta = ReadShape(bs, "mouthLeft") - ReadShape(bs, "mouthRight");
+  const float jawDelta = SuppressFloor(ReadShape(bs, "jawLeft"), 0.02f) - SuppressFloor(ReadShape(bs, "jawRight"), 0.02f);
+  const float baseMouthX = ClampF((mouthDelta * 1.1f + jawDelta * 0.55f) * screenRightSign, -1.0f, 1.0f);
+
+  // VBridger fine mouth & nose sneer (matches vbridgerMouth.ts iphone profile)
+  const float pressAvg = (ReadShape(bs, "mouthPressLeft") + ReadShape(bs, "mouthPressRight")) * 0.5f;
+  const float rollAvg = (ReadShape(bs, "mouthRollUpper") + ReadShape(bs, "mouthRollLower")) * 0.5f;
+  const float rawPress = std::min(1.0f, std::max(pressAvg, rollAvg) + std::min(pressAvg, rollAvg) * 0.35f);
+  const float shrugLower = ReadShape(bs, "mouthShrugLower");
+  const float shrugSec = std::max(ReadShape(bs, "mouthShrugUpper") * 0.85f, ReadShape(bs, "jawForward") * 0.75f);
+  const float rawShrug = std::min(1.0f, std::max(shrugLower, shrugSec) + std::min(shrugLower, shrugSec) * 0.3f);
+  const float upperUpL = ReadShape(bs, "mouthUpperUpLeft");
+  const float upperUpR = ReadShape(bs, "mouthUpperUpRight");
+  const float sneerL = ReadShape(bs, "noseSneerLeft");
+  const float sneerR = ReadShape(bs, "noseSneerRight");
+  const float mouthPress = ClampF(SuppressFloor(rawPress, 0.04f) * 1.25f * mouthSens, 0.0f, 1.0f);
+  const float mouthShrug = ClampF(SuppressFloor(rawShrug, 0.05f) * 1.22f * mouthSens, 0.0f, 1.0f);
+  const float mouthUpperUp = ClampF(SuppressFloor((upperUpL + upperUpR) * 0.5f, 0.04f) * 1.35f * mouthSens, 0.0f, 1.0f);
+  const float mouthLowerDown = ClampF(
+      SuppressFloor((ReadShape(bs, "mouthLowerDownLeft") + ReadShape(bs, "mouthLowerDownRight")) * 0.5f, 0.04f) * 1.3f * mouthSens,
+      0.0f, 1.0f);
+  const float noseSneer = ClampF(SuppressFloor((sneerL + sneerR) * 0.5f, 0.05f) * 1.35f * mouthSens, 0.0f, 1.0f);
+  const float rawAsym = (upperUpL - upperUpR) * 0.65f + (sneerL - sneerR) * 0.35f;
+  const float asymMag = ClampF(SuppressFloor(std::fabs(rawAsym), 0.06f) * 0.32f * mouthSens, 0.0f, 1.0f);
+  const float asymMouthX = asymMag == 0.0f ? 0.0f : (rawAsym >= 0.0f ? 1.0f : -1.0f) * std::min(0.28f, asymMag) * screenRightSign;
+  const float mouthX = SoftClampCpp(baseMouthX + asymMouthX, 1.0f, 0.72f);
 
   const float rawTongue = ReadShape(bs, "tongueOut");
-  const float tongueOut = rawTongue <= 0.08f ? 0.0f : ClampF(((rawTongue - 0.08f) / 0.62f) * mouthSens, 0.0f, 1.0f);
-  if (tongueOut > 0.02f) {
-    mouthOpenY = std::max(mouthOpenY, std::min(0.75f, 0.22f + tongueOut * 0.48f));
+  const float tongueOut = rawTongue <= 0.08f ? 0.0f : ClampF(((rawTongue - 0.08f) / 0.92f) * 1.25f * mouthSens, 0.0f, 1.0f);
+  if (tongueOut > 0.001f) {
+    const float tt = ClampF((tongueOut - 0.02f) / 0.18f, 0.0f, 1.0f);
+    const float tongueFloor = tt * tt * (3.0f - 2.0f * tt) * 0.30f;
+    mouthOpenY = std::max(mouthOpenY, tongueFloor);
   }
 
-  const float squintL = SuppressFloor(ReadShape(bs, "eyeSquintLeft"), 0.22f);
-  const float squintR = SuppressFloor(ReadShape(bs, "eyeSquintRight"), 0.22f);
-  const float wideSuppressL = 1.0f - ClampF(wideL * 2.0f, 0.0f, 1.0f) * (1.0f - deliberateGrin);
-  const float wideSuppressR = 1.0f - ClampF(wideR * 2.0f, 0.0f, 1.0f) * (1.0f - deliberateGrin);
-  const float rawEyeSmileL = ClampF((squintL * 0.52f + smileL * 0.65f) * wideSuppressL, 0.0f, 1.0f);
-  const float rawEyeSmileR = ClampF((squintR * 0.52f + smileR * 0.65f) * wideSuppressR, 0.0f, 1.0f);
+  const float cheekSquintL = ReadShape(bs, "cheekSquintLeft");
+  const float cheekSquintR = ReadShape(bs, "cheekSquintRight");
+  const float cheekSquintAvg = (cheekSquintL + cheekSquintR) * 0.5f;
+  const float cheekPuff = ClampF(ReadShape(bs, "cheekPuff") * 1.4f, 0.0f, 1.0f);
+  const float cheek = ClampF(0.2f + effectiveSmileAvg * 0.45f + cheekPuff * 0.35f + cheekSquintAvg * 0.28f, 0.0f, 0.85f);
 
-  const float cheekPuff = ClampF(ReadShape(bs, "cheekPuff") * 1.35f, 0.0f, 1.0f);
-  const float cheek = ClampF(smileAvg * 0.85f * smileSuppress + cheekPuff * 0.35f, 0.0f, 1.0f);
+  const float eyeSquintL = ReadShape(bs, "eyeSquintLeft");
+  const float eyeSquintR = ReadShape(bs, "eyeSquintRight");
+  const float eyeWideL = SuppressFloor(ReadShape(bs, "eyeWideLeft"), 0.12f);
+  const float eyeWideR = SuppressFloor(ReadShape(bs, "eyeWideRight"), 0.12f);
+  const float wideSuppressL = 1.0f - ClampF(eyeWideL * 2.0f, 0.0f, 1.0f) * (1.0f - deliberateGrin);
+  const float wideSuppressR = 1.0f - ClampF(eyeWideR * 2.0f, 0.0f, 1.0f) * (1.0f - deliberateGrin);
+  const float rawEyeSmileL = ClampF((smileL * 0.45f + eyeSquintL * 0.40f + cheekSquintL * 0.22f) * 0.85f, 0.0f, 0.65f) * wideSuppressL;
+  const float rawEyeSmileR = ClampF((smileR * 0.45f + eyeSquintR * 0.40f + cheekSquintR * 0.22f) * 0.85f, 0.0f, 0.65f) * wideSuppressR;
 
   const std::pair<const char*, float> targets[] = {
       {"ParamAngleX", yawDeg},
@@ -683,6 +740,8 @@ bool VtsUdpTracker::SampleParameters(
       {"ParamEyeRSmile", mirror ? rawEyeSmileR : rawEyeSmileL},
       {"ParamEyeBallX", gazeX},
       {"ParamEyeBallY", gazeY},
+      {"ParamEyeBallDiffX", gazeDiffX},
+      {"ParamEyeBallDiffY", gazeDiffY},
       {"ParamBrowLY", mirror ? rawBrowLY : rawBrowRY},
       {"ParamBrowRY", mirror ? rawBrowRY : rawBrowLY},
       {"ParamBrowLAngle", mirror ? rawBrowLAngle : rawBrowRAngle},
@@ -695,6 +754,11 @@ bool VtsUdpTracker::SampleParameters(
       {"ParamMouthPucker", pucker},
       {"ParamMouthX", mouthX},
       {"ParamMouthTongueOut", tongueOut},
+      {"ParamMouthPress", mouthPress},
+      {"ParamMouthShrug", mouthShrug},
+      {"ParamMouthUpperUp", mouthUpperUp},
+      {"ParamMouthLowerDown", mouthLowerDown},
+      {"ParamNoseSneer", noseSneer},
       {"ParamCheekPuff", cheekPuff},
       {"ParamCheek", cheek},
   };
@@ -705,7 +769,8 @@ bool VtsUdpTracker::SampleParameters(
 
   for (const auto& [key, val] : targets) {
     std::string k(key);
-    const bool isEye = k.find("Eye") != std::string::npos;
+    const bool isEyeDiff = k == "ParamEyeBallDiffX" || k == "ParamEyeBallDiffY";
+    const bool isEye = !isEyeDiff && k.find("Eye") != std::string::npos;
     const bool isMouth = k.find("Mouth") != std::string::npos;
     const bool isPos = k.rfind("ParamBodyPos", 0) == 0;
     const float minC = isEye ? baseMinCutoff * 1.75f : (isMouth || isPos) ? baseMinCutoff * 0.78f : baseMinCutoff;

@@ -1,7 +1,6 @@
-param(
+﻿param(
   [ValidateSet("Release", "Debug")]
   [string]$Config = "Release",
-  [string]$CubismCoreDir = "",
   [switch]$Clean,
   [switch]$Run,
   [switch]$SmokeTest
@@ -32,16 +31,10 @@ if ($Clean -and (Test-Path $BuildDir)) {
   Remove-Item -Recurse -Force $BuildDir
 }
 
-$CoreArg = ""
-if ($CubismCoreDir) {
-  $ResolvedCore = (Resolve-Path $CubismCoreDir).Path.Replace('\', '/')
-  $CoreArg = "-DCUBISM_CORE_DIR=`"$ResolvedCore`""
-}
-
 Write-Host "[native] Visual Studio Toolchain: $VsPath" -ForegroundColor Cyan
-Write-Host "[native] Configuring & Compiling QiTideNativeStudio ($Config)..." -ForegroundColor Cyan
+Write-Host "[native] Configuring & Compiling QiTideNativeStudio — LangRig Native C++20/D3D11 ($Config)..." -ForegroundColor Cyan
 
-$CmdLine = "call `"$VcVars64`" >nul && cmake -S `"$NativeDir`" -B `"$BuildDir`" -G Ninja -DCMAKE_BUILD_TYPE=$Config $CoreArg && cmake --build `"$BuildDir`" --config $Config"
+$CmdLine = "call `"$VcVars64`" >nul && cmake -S `"$NativeDir`" -B `"$BuildDir`" -G Ninja -DCMAKE_BUILD_TYPE=$Config && cmake --build `"$BuildDir`" --config $Config"
 cmd.exe /d /s /c "$CmdLine"
 if ($LASTEXITCODE -ne 0) {
   throw "CMake / Ninja C++ build failed with exit code $LASTEXITCODE"
@@ -64,22 +57,24 @@ if (Test-Path (Join-Path $DistDir "index.html")) {
   Write-Host "[native] Synced React UI dist/ -> $TargetUiDir" -ForegroundColor Green
 }
 
-# Sync models/ into native/build/bin/models/ if present
+# Clean-sync LangRig models/ into native/build/bin/models/
 $RepoModelsDir = Join-Path $RepoRoot "models"
 if (Test-Path $RepoModelsDir) {
   $TargetModelsDir = Join-Path $BinDir "models"
-  New-Item -ItemType Directory -Force -Path $TargetModelsDir | Out-Null
-  Copy-Item -Recurse -Force (Join-Path $RepoModelsDir "*") $TargetModelsDir
-  Write-Host "[native] Synced Cubism models/ -> $TargetModelsDir" -ForegroundColor Green
+  if (Test-Path $TargetModelsDir) {
+    Remove-Item -Recurse -Force $TargetModelsDir
+  }
+  Copy-Item -Recurse -Force $RepoModelsDir $TargetModelsDir
+  Write-Host "[native] Synced LangRig models/ -> $TargetModelsDir" -ForegroundColor Green
 }
 
 Write-Host "[native] Build succeeded: $ExePath" -ForegroundColor Green
 
 if ($SmokeTest) {
-  Write-Host "[native] Running D3D11 + CubismFramework smoke test..." -ForegroundColor Cyan
+  Write-Host "[native] Running LangRig Native D3D11 headless smoke test..." -ForegroundColor Cyan
   $ReportPath = Join-Path $BinDir "smoke-report.json"
   if (Test-Path $ReportPath) { Remove-Item -Force $ReportPath }
-  $Proc = Start-Process -FilePath $ExePath -ArgumentList "--smoke-test" -Wait -PassThru
+  $Proc = Start-Process -FilePath $ExePath -ArgumentList "--smoke-test" -WorkingDirectory $BinDir -Wait -PassThru
   if ($Proc.ExitCode -ne 0) {
     throw ("Smoke test exited with code {0} (0x{0:X8})" -f $Proc.ExitCode)
   }
@@ -89,5 +84,5 @@ if ($SmokeTest) {
   }
   Write-Host "[native] Smoke test passed (exit 0)!" -ForegroundColor Green
 } elseif ($Run) {
-  Start-Process -FilePath $ExePath
+  Start-Process -FilePath $ExePath -WorkingDirectory $BinDir
 }
