@@ -1,6 +1,7 @@
 #include "stage_swapchain_window.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace qitide {
 
@@ -140,6 +141,8 @@ bool StageSwapChainWindow::EnsureCreated(HWND parent_hwnd,
     last_y_ = pt.y;
     last_win_w_ = width;
     last_win_h_ = height;
+    last_buf_w_ = width;
+    last_buf_h_ = height;
     last_win_vis_ = false;
   }
 
@@ -149,6 +152,10 @@ bool StageSwapChainWindow::EnsureCreated(HWND parent_hwnd,
   desired_h_.store(height, std::memory_order_release);
   visible_.store(false, std::memory_order_release);
   return true;
+}
+
+void StageSwapChainWindow::SetRenderScale(float scale) {
+  render_scale_.store(std::clamp(scale, 0.5f, 1.0f), std::memory_order_release);
 }
 
 void StageSwapChainWindow::SetPendingSize(uint32_t width, uint32_t height) {
@@ -180,8 +187,14 @@ void StageSwapChainWindow::SetGeometry(int x, int y, uint32_t width, uint32_t he
       stage_visual_->SetOffsetY(static_cast<float>(pt.y));
     }
     if (size_changed) {
-      const D2D_RECT_F clip = {0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)};
+      const uint32_t bw = last_buf_w_ > 0 ? last_buf_w_ : width;
+      const uint32_t bh = last_buf_h_ > 0 ? last_buf_h_ : height;
+      const D2D_RECT_F clip = {0.0f, 0.0f, static_cast<float>(bw), static_cast<float>(bh)};
       stage_visual_->SetClip(clip);
+      D2D_MATRIX_3X2_F mat = {};
+      mat._11 = static_cast<float>(width) / static_cast<float>(std::max(1u, bw));
+      mat._22 = static_cast<float>(height) / static_cast<float>(std::max(1u, bh));
+      stage_visual_->SetTransform(mat);
     }
     if (vis_changed) {
       stage_visual_->SetContent(visible ? swap_chain_.Get() : nullptr);
@@ -217,9 +230,12 @@ bool StageSwapChainWindow::PrepareTarget(ID3D11Device* device,
   if (!device || !context || !swap_chain_) return false;
   if (!allow_hidden && !visible_.load(std::memory_order_acquire)) return false;
 
-  const uint32_t want_w = desired_w_.load(std::memory_order_acquire);
-  const uint32_t want_h = desired_h_.load(std::memory_order_acquire);
-  if (want_w == 0 || want_h == 0) return false;
+  const uint32_t disp_w = desired_w_.load(std::memory_order_acquire);
+  const uint32_t disp_h = desired_h_.load(std::memory_order_acquire);
+  if (disp_w == 0 || disp_h == 0) return false;
+  const float scale = std::clamp(render_scale_.load(std::memory_order_acquire), 0.5f, 1.0f);
+  const uint32_t want_w = std::clamp(static_cast<uint32_t>(std::lround(disp_w * scale)), 64u, 4096u);
+  const uint32_t want_h = std::clamp(static_cast<uint32_t>(std::lround(disp_h * scale)), 64u, 4096u);
 
   if (want_w != cur_w_ || want_h != cur_h_ || !rtv_) {
     ID3D11RenderTargetView* null_rtv = nullptr;
@@ -232,6 +248,21 @@ bool StageSwapChainWindow::PrepareTarget(ID3D11Device* device,
     }
     cur_w_ = want_w;
     cur_h_ = want_h;
+
+    std::lock_guard<std::mutex> lock(dcomp_mutex_);
+    if (dcomp_device_ && stage_visual_) {
+      const uint32_t tw = last_win_w_ > 0 ? last_win_w_ : disp_w;
+      const uint32_t th = last_win_h_ > 0 ? last_win_h_ : disp_h;
+      const D2D_RECT_F clip = {0.0f, 0.0f, static_cast<float>(cur_w_), static_cast<float>(cur_h_)};
+      stage_visual_->SetClip(clip);
+      D2D_MATRIX_3X2_F mat = {};
+      mat._11 = static_cast<float>(tw) / static_cast<float>(std::max(1u, cur_w_));
+      mat._22 = static_cast<float>(th) / static_cast<float>(std::max(1u, cur_h_));
+      stage_visual_->SetTransform(mat);
+      dcomp_device_->Commit();
+      last_buf_w_ = cur_w_;
+      last_buf_h_ = cur_h_;
+    }
   }
 
   out_rtv = rtv_.Get();

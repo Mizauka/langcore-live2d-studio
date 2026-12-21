@@ -2998,7 +2998,20 @@ void LangRigEngine::SetViewConfig(const ViewConfig& viewCfg) {
   const uint32_t prevMaxTex = viewCfg_.maxTextureSize;
   const bool prevBake = viewCfg_.bakeCoMovingStacks;
   const bool prevStaticCache = viewCfg_.staticCacheEnabled;
+  const int prevStaticTier = viewCfg_.staticCacheTier;
+  const int prevPartialTier = viewCfg_.partialDeformTier;
+  const int prevDeformThreads = viewCfg_.deformThreads;
   viewCfg_ = viewCfg;
+  viewCfg_.staticCacheTier = std::clamp(viewCfg_.staticCacheTier, 0, 2);
+  viewCfg_.partialDeformTier = std::clamp(viewCfg_.partialDeformTier, 0, 2);
+  viewCfg_.deformThreads = std::clamp(viewCfg_.deformThreads, 0, 8);
+  // Keep legacy bool staticCacheEnabled in sync with staticCacheTier
+  if (!viewCfg_.staticCacheEnabled) {
+    viewCfg_.staticCacheTier = 0;
+  } else if (viewCfg_.staticCacheTier == 0 && !prevStaticCache) {
+    viewCfg_.staticCacheTier = 1;
+  }
+  viewCfg_.staticCacheEnabled = (viewCfg_.staticCacheTier > 0);
   if (viewCfg_.maxTextureSize > 0) {
     viewCfg_.maxTextureSize = std::clamp<uint32_t>(viewCfg_.maxTextureSize, 256u, 16384u);
   }
@@ -3009,10 +3022,13 @@ void LangRigEngine::SetViewConfig(const ViewConfig& viewCfg) {
   if (viewCfg_.bakeCoMovingStacks != prevBake && modelLoaded_) {
     BuildCoMovingBakedStacks();
   }
-  if (viewCfg_.staticCacheEnabled != prevStaticCache) {
-    InvalidateAllStaticBands(/*releaseGpu=*/!viewCfg_.staticCacheEnabled);
+  if (viewCfg_.deformThreads != prevDeformThreads) {
+    StopDeformWorkers();
+  }
+  if (viewCfg_.staticCacheTier != prevStaticTier || viewCfg_.partialDeformTier != prevPartialTier) {
+    InvalidateAllStaticBands(/*releaseGpu=*/viewCfg_.staticCacheTier == 0);
     forceFullDeform_ = true;
-    if (!viewCfg_.staticCacheEnabled && context_) {
+    if (viewCfg_.staticCacheTier == 0 && context_) {
       FlushAndSyncGpu(true);
       TrimDxgiDevice();
     }
@@ -4970,7 +4986,12 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p, bool neck
 void LangRigEngine::EnsureDeformWorkers() {
   if (!deformWorkers_.empty()) return;
   const unsigned int hw = std::thread::hardware_concurrency();
-  const size_t totalCores = std::clamp<size_t>(hw == 0 ? 4u : hw, 2u, 8u);
+  const size_t autoCores = std::clamp<size_t>(hw == 0 ? 4u : hw, 2u, 8u);
+  const size_t totalCores =
+      viewCfg_.deformThreads > 0
+          ? std::clamp<size_t>(static_cast<size_t>(viewCfg_.deformThreads), 1u, 8u)
+          : autoCores;
+  if (totalCores <= 1u) return;
   const size_t bgWorkers = totalCores - 1;  // Main thread also participates!
   deformStop_ = false;
   deformWorkers_.reserve(bgWorkers);
@@ -5413,17 +5434,17 @@ void LangRigEngine::UpdateFrameDeformation(
   constexpr uint32_t kDmAll = 0x3FFFu;
 
   const bool hasSkull3D = manifest_.faceTurn.has_value() && manifest_.kinematics.head.skull3D;
+  const int partialTier = std::clamp(viewCfg_.partialDeformTier, 0, 2);
   const bool useDomainCache =
-      viewCfg_.staticCacheEnabled && !forceExact && !forceFullDeform_ &&
+      (partialTier > 0) && !forceExact && !forceFullDeform_ &&
       hasLastDeformDomains_ && hasDeformedFrame_ && (active9Axis == lastDeformActive9Axis_);
 
-  // Dual-tier phase-synchronized cadence:
-  // - 30 Hz ambient slot (~32ms): coalesces slow breathing, ambient wind, LED pulse, low-freq body sway.
-  // - 60 Hz fast-physics slot (~15.5ms): phase-locks high-energy secondary pendulums (hair/cloth/bust/tail/eyeJelly)
-  //   to iPhone 60Hz VTS & 60Hz gaze glide so 120/144/180 FPS displays get ~50% Zero-Submit Skip even during
-  //   active tracking, while direct head/eye/mouth inputs still fire with zero latency!
-  const bool ambientSlotDue = (lastAmbientSyncSec_ < 0.0f) || ((timeSec - lastAmbientSyncSec_) >= 0.032f);
-  const bool fastPhysDue = (lastFastPhysicsSec_ < 0.0f) || ((timeSec - lastFastPhysicsSec_) >= 0.0155f);
+  // Dual-tier phase-synchronized cadence (scales cleanly for Balanced vs Eco partial deform tiers):
+  const float ambientIntervalSec = (partialTier == 2) ? 0.048f : 0.032f;   // 21 Hz eco / 30 Hz balanced
+  const float fastPhysIntervalSec = (partialTier == 2) ? 0.022f : 0.0155f; // 45 Hz eco / 60 Hz balanced
+  const float epsScale = (partialTier == 2) ? 1.55f : 1.0f;
+  const bool ambientSlotDue = (lastAmbientSyncSec_ < 0.0f) || ((timeSec - lastAmbientSyncSec_) >= ambientIntervalSec);
+  const bool fastPhysDue = (lastFastPhysicsSec_ < 0.0f) || ((timeSec - lastFastPhysicsSec_) >= fastPhysIntervalSec);
   bool consumedAmbientSlot = false;
   bool consumedFastPhysSlot = false;
 
@@ -5438,20 +5459,20 @@ void LangRigEngine::UpdateFrameDeformation(
       return mx;
     };
     auto checkList = [&](std::initializer_list<ParamId> ids, float eps) -> bool {
-      return maxDeltaList(ids) > eps;
+      return maxDeltaList(ids) > (eps * epsScale);
     };
 
     const float bodyAngDelta = maxDeltaList({ParamId::ParamBodyAngleX, ParamId::ParamBodyAngleY, ParamId::ParamBodyAngleZ});
     const float bodyPosDelta = maxDeltaList({ParamId::ParamBodyPosX, ParamId::ParamBodyPosY, ParamId::ParamBodyPosZ});
-    if ((fastPhysDue && (bodyAngDelta > 0.65f || bodyPosDelta > 0.03f)) ||
-        (ambientSlotDue && (bodyAngDelta > 0.04f || bodyPosDelta > 0.002f))) {
+    if ((fastPhysDue && (bodyAngDelta > 0.65f * epsScale || bodyPosDelta > 0.03f * epsScale)) ||
+        (ambientSlotDue && (bodyAngDelta > 0.04f * epsScale || bodyPosDelta > 0.002f * epsScale))) {
       dirtyDomains |= kDmBodyPose;
       if (ambientSlotDue) consumedAmbientSlot = true;
       if (fastPhysDue) consumedFastPhysSlot = true;
     }
 
     const float breathDelta = std::fabs(params[ParamId::ParamBreath] - lastDeformDomainParams_[ParamId::ParamBreath]);
-    if ((fastPhysDue && breathDelta > 0.045f) || (ambientSlotDue && breathDelta > 0.008f)) {
+    if ((fastPhysDue && breathDelta > 0.045f * epsScale) || (ambientSlotDue && breathDelta > 0.008f * epsScale)) {
       dirtyDomains |= kDmBreath;
       if (ambientSlotDue) consumedAmbientSlot = true;
       if (fastPhysDue) consumedFastPhysSlot = true;
@@ -5460,8 +5481,8 @@ void LangRigEngine::UpdateFrameDeformation(
     if (hasSkull3D) {
       const float shYDelta = std::fabs(params[ParamId::ParamAngleY] - lastShoulderAngleY_);
       const float shZDelta = std::fabs(params[ParamId::ParamAngleZ] - lastShoulderAngleZ_);
-      if ((fastPhysDue && (shYDelta > 1.2f || shZDelta > 0.8f)) ||
-          (ambientSlotDue && (shYDelta > 0.20f || shZDelta > 0.12f))) {
+      if ((fastPhysDue && (shYDelta > 1.2f * epsScale || shZDelta > 0.8f * epsScale)) ||
+          (ambientSlotDue && (shYDelta > 0.20f * epsScale || shZDelta > 0.12f * epsScale))) {
         dirtyDomains |= kDmShoulderPitch;
         if (ambientSlotDue) consumedAmbientSlot = true;
         if (fastPhysDue) consumedFastPhysSlot = true;
@@ -5469,28 +5490,28 @@ void LangRigEngine::UpdateFrameDeformation(
     }
 
     const float bustDelta = maxDeltaList({ParamId::ParamBustX, ParamId::ParamBustY});
-    if ((fastPhysDue && bustDelta > 0.018f) || (ambientSlotDue && bustDelta > 0.003f)) {
+    if ((fastPhysDue && bustDelta > 0.018f * epsScale) || (ambientSlotDue && bustDelta > 0.003f * epsScale)) {
       dirtyDomains |= kDmBust;
       if (ambientSlotDue) consumedAmbientSlot = true;
       if (fastPhysDue) consumedFastPhysSlot = true;
     }
 
     const float clothDelta = maxDeltaList({ParamId::ParamSkirtSway, ParamId::ParamRibbonSway});
-    if ((fastPhysDue && clothDelta > 0.018f) || (ambientSlotDue && clothDelta > 0.003f)) {
+    if ((fastPhysDue && clothDelta > 0.018f * epsScale) || (ambientSlotDue && clothDelta > 0.003f * epsScale)) {
       dirtyDomains |= kDmCloth;
       if (ambientSlotDue) consumedAmbientSlot = true;
       if (fastPhysDue) consumedFastPhysSlot = true;
     }
 
     const float armsDelta = maxDeltaList({ParamId::ParamArmL, ParamId::ParamArmR});
-    if ((fastPhysDue && armsDelta > 0.018f) || (ambientSlotDue && armsDelta > 0.003f)) {
+    if ((fastPhysDue && armsDelta > 0.018f * epsScale) || (ambientSlotDue && armsDelta > 0.003f * epsScale)) {
       dirtyDomains |= kDmArms;
       if (ambientSlotDue) consumedAmbientSlot = true;
       if (fastPhysDue) consumedFastPhysSlot = true;
     }
 
     if (checkList({ParamId::ParamAngleX, ParamId::ParamAngleY, ParamId::ParamAngleZ}, 0.04f) ||
-        std::fabs(params[ParamId::ParamCheek] - lastDeformDomainParams_[ParamId::ParamCheek]) > 0.004f ||
+        std::fabs(params[ParamId::ParamCheek] - lastDeformDomainParams_[ParamId::ParamCheek]) > 0.004f * epsScale ||
         checkList({ParamId::ParamCheekPuff, ParamId::ParamNoseSneer}, 0.003f)) {
       dirtyDomains |= kDmHead;
     }
@@ -5507,8 +5528,8 @@ void LangRigEngine::UpdateFrameDeformation(
     const float eyePhysDelta = maxDeltaList({
         ParamId::ParamEyeJellyX, ParamId::ParamEyeJellyY, ParamId::ParamLashWiggle});
     if (directEyeDirty ||
-        (fastPhysDue && eyePhysDelta > 0.012f) ||
-        (ambientSlotDue && eyePhysDelta > 0.003f)) {
+        (fastPhysDue && eyePhysDelta > 0.012f * epsScale) ||
+        (ambientSlotDue && eyePhysDelta > 0.003f * epsScale)) {
       dirtyDomains |= kDmEyes;
       if (!directEyeDirty && fastPhysDue) consumedFastPhysSlot = true;
       if (!directEyeDirty && ambientSlotDue) consumedAmbientSlot = true;
@@ -5529,7 +5550,7 @@ void LangRigEngine::UpdateFrameDeformation(
         ParamId::ParamHairSideR1, ParamId::ParamHairSideR2,
         ParamId::ParamHairBack1, ParamId::ParamHairBack2,
         ParamId::ParamAhoge, ParamId::ParamCatEarBounce});
-    if ((fastPhysDue && hairDelta > 0.015f) || (ambientSlotDue && hairDelta > 0.003f)) {
+    if ((fastPhysDue && hairDelta > 0.015f * epsScale) || (ambientSlotDue && hairDelta > 0.003f * epsScale)) {
       dirtyDomains |= kDmHair;
       if (ambientSlotDue) consumedAmbientSlot = true;
       if (fastPhysDue) consumedFastPhysSlot = true;
@@ -5542,7 +5563,7 @@ void LangRigEngine::UpdateFrameDeformation(
         std::fabs(params[ParamId::ParamEyeLSmile] - lastEarSmileL_),
         std::fabs(params[ParamId::ParamEyeRSmile] - lastEarSmileR_),
     });
-    if ((fastPhysDue && earsDelta > 0.015f) || (ambientSlotDue && earsDelta > 0.004f)) {
+    if ((fastPhysDue && earsDelta > 0.015f * epsScale) || (ambientSlotDue && earsDelta > 0.004f * epsScale)) {
       dirtyDomains |= kDmEars;
       if (ambientSlotDue) consumedAmbientSlot = true;
       if (fastPhysDue) consumedFastPhysSlot = true;
@@ -5550,7 +5571,7 @@ void LangRigEngine::UpdateFrameDeformation(
 
     const float ledGlowDelta =
         std::fabs(params[ParamId::ParamCatEarGlow] - lastDeformDomainParams_[ParamId::ParamCatEarGlow]);
-    if ((fastPhysDue && ledGlowDelta > 0.12f) || (ambientSlotDue && ledGlowDelta > 0.015f)) {
+    if ((fastPhysDue && ledGlowDelta > 0.12f * epsScale) || (ambientSlotDue && ledGlowDelta > 0.015f * epsScale)) {
       dirtyDomains |= kDmLedGlow;
       if (ambientSlotDue) consumedAmbientSlot = true;
       if (fastPhysDue) consumedFastPhysSlot = true;
@@ -5559,14 +5580,14 @@ void LangRigEngine::UpdateFrameDeformation(
     const float tailDelta = maxDeltaList({
         ParamId::ParamTailSide, ParamId::ParamTailPos, ParamId::ParamTailHeight,
         ParamId::ParamTailWag, ParamId::ParamTailSway});
-    if ((fastPhysDue && (tailDelta > 0.018f || params[ParamId::ParamTailWag] > 0.02f)) ||
-        (ambientSlotDue && tailDelta > 0.003f)) {
+    if ((fastPhysDue && (tailDelta > 0.018f * epsScale || params[ParamId::ParamTailWag] > 0.02f)) ||
+        (ambientSlotDue && tailDelta > 0.003f * epsScale)) {
       dirtyDomains |= kDmTail;
       if (ambientSlotDue) consumedAmbientSlot = true;
       if (fastPhysDue) consumedFastPhysSlot = true;
     }
 
-    if (ambientSlotDue && std::fabs(timeSec - lastDeformTimeSec_) >= 0.032f) {
+    if (ambientSlotDue && std::fabs(timeSec - lastDeformTimeSec_) >= ambientIntervalSec) {
       dirtyDomains |= kDmTime;
       consumedAmbientSlot = true;
       if (std::fabs(lastDeformDomainParams_[ParamId::ParamTailSway]) > 0.002f ||
@@ -5861,10 +5882,12 @@ void LangRigEngine::UpdateFrameDeformation(
   }
 
   if (deformedCount > 0) {
-    // Only wake parallel deform workers on heavy multi-hundred-layer rigs (>=40k deformed verts & >=96 parts).
-    // Standard ~80-layer rigs (~14k verts) finish in ~0.18ms single-threaded with ZERO OS thread wakeups/spin!
-    if (deformedVerts >= 40000 && deformedCount >= 96) {
+    // Respect user deformThreads cap: 1 = strictly single-threaded (game-safe, zero worker wakeups).
+    // For auto (0) or multi-thread (>=2), only wake workers on heavy multi-hundred-layer rigs (>=40k verts & >=96 parts).
+    const bool allowParallelDeform = (viewCfg_.deformThreads != 1);
+    if (allowParallelDeform && deformedVerts >= 40000 && deformedCount >= 96) {
       EnsureDeformWorkers();
+      if (!deformWorkers_.empty()) {
       deformJobParams_ = &effParams;
       deformNextPart_.store(0, std::memory_order_relaxed);
       deformRemainingWorkers_.store(deformWorkers_.size(), std::memory_order_release);
@@ -5893,6 +5916,14 @@ void LangRigEngine::UpdateFrameDeformation(
 
       while (deformRemainingWorkers_.load(std::memory_order_acquire) > 0) {
         _mm_pause();
+      }
+      } else {
+        SkullSurface localSkull = skull_;
+        ScopedThreadSkull skullScope(&localSkull, PartRole::FACE_BASE);
+        for (size_t idx = 0; idx < parts_.size(); ++idx) {
+          if (!deformRunMask_[idx]) continue;
+          DeformPart(parts_[idx], effParams, deformRunMask_[idx] == 2);
+        }
       }
     } else {
       SkullSurface localSkull = skull_;
@@ -6720,6 +6751,13 @@ void LangRigEngine::RenderDeformed(
     auto& band0 = activeAuxPtr->staticBands[0];
     auto& band1 = activeAuxPtr->staticBands[1];
 
+    // Anti-thrash static band hysteresis: in Balanced tier (1), require >=8 draws/cost, >=24 stable frames,
+    // and a 30-frame rebuild cooldown after invalidation so idle blinks/breathing NEVER spike GPU fillrate!
+    const bool aggressiveStaticBand = (viewCfg_.staticCacheTier >= 2);
+    const uint32_t minBandCost = aggressiveStaticBand ? 4u : 8u;
+    const uint32_t minStableFrames = aggressiveStaticBand ? 10u : 24u;
+    const uint32_t rebuildCooldown = aggressiveStaticBand ? 6u : 30u;
+
     uint32_t b0Cost = 0, b0Draws = 0;
     bool b0Stencil = false;
     bool b0Handled = false;
@@ -6733,25 +6771,34 @@ void LangRigEngine::RenderDeformed(
       midStart = band0.orderEnd;
       b0Handled = true;
     } else {
-      analyzeSpan(0, prefixEnd, b0Cost, b0Draws, b0Stencil);
-      if (b0Cost >= 4) {
-        if (band0.candidateStart == 0 && band0.candidateEnd == prefixEnd) {
-          band0.stableFrames++;
-        } else {
-          band0.candidateStart = 0;
-          band0.candidateEnd = prefixEnd;
-          band0.stableFrames = 1;
-        }
-        if (band0.stableFrames >= 12 && captureBand(band0, 0, prefixEnd, true, b0Draws, b0Stencil)) {
-          BlitStaticBandToTarget(band0, sceneRtv, activeSceneDsv, width, height);
-          midStart = prefixEnd;
-          b0Handled = true;
-        }
-      } else {
+      if (band0.valid) {
         band0.valid = false;
         band0.stableFrames = 0;
-        band0.unusedFrames++;
-        if (band0.tex && band0.unusedFrames >= 180) band0.ReleaseGpu();
+        band0.cooldownFrames = rebuildCooldown;
+      }
+      if (band0.cooldownFrames > 0) {
+        band0.cooldownFrames--;
+      } else {
+        analyzeSpan(0, prefixEnd, b0Cost, b0Draws, b0Stencil);
+        if (b0Cost >= minBandCost) {
+          if (band0.candidateStart == 0 && band0.candidateEnd == prefixEnd) {
+            band0.stableFrames++;
+          } else {
+            band0.candidateStart = 0;
+            band0.candidateEnd = prefixEnd;
+            band0.stableFrames = 1;
+          }
+          if (band0.stableFrames >= minStableFrames && captureBand(band0, 0, prefixEnd, true, b0Draws, b0Stencil)) {
+            BlitStaticBandToTarget(band0, sceneRtv, activeSceneDsv, width, height);
+            midStart = prefixEnd;
+            b0Handled = true;
+          }
+        } else {
+          band0.valid = false;
+          band0.stableFrames = 0;
+          band0.unusedFrames++;
+          if (band0.tex && band0.unusedFrames >= 180) band0.ReleaseGpu();
+        }
       }
     }
     if (!b0Handled) {
@@ -6770,19 +6817,33 @@ void LangRigEngine::RenderDeformed(
         midEnd = band1.orderStart;
         b1HitOrCaptured = true;
         b1WasCacheHit = true;
-      } else if (suffixStart >= midStart && suffixStart < nOrder) {
-        analyzeSpan(suffixStart, nOrder, b1Cost, b1Draws, b1Stencil);
-        if (b1Cost >= 4 && !b1Stencil) {
-          if (band1.candidateStart == suffixStart && band1.candidateEnd == nOrder) {
-            band1.stableFrames++;
+      } else {
+        if (band1.valid) {
+          band1.valid = false;
+          band1.stableFrames = 0;
+          band1.cooldownFrames = rebuildCooldown;
+        }
+        if (band1.cooldownFrames > 0) {
+          band1.cooldownFrames--;
+        } else if (suffixStart >= midStart && suffixStart < nOrder) {
+          analyzeSpan(suffixStart, nOrder, b1Cost, b1Draws, b1Stencil);
+          if (b1Cost >= minBandCost && !b1Stencil) {
+            if (band1.candidateStart == suffixStart && band1.candidateEnd == nOrder) {
+              band1.stableFrames++;
+            } else {
+              band1.candidateStart = suffixStart;
+              band1.candidateEnd = nOrder;
+              band1.stableFrames = 1;
+            }
+            if (band1.stableFrames >= minStableFrames && captureBand(band1, suffixStart, nOrder, false, b1Draws, false)) {
+              midEnd = suffixStart;
+              b1HitOrCaptured = true;
+            }
           } else {
-            band1.candidateStart = suffixStart;
-            band1.candidateEnd = nOrder;
-            band1.stableFrames = 1;
-          }
-          if (band1.stableFrames >= 12 && captureBand(band1, suffixStart, nOrder, false, b1Draws, false)) {
-            midEnd = suffixStart;
-            b1HitOrCaptured = true;
+            band1.valid = false;
+            band1.stableFrames = 0;
+            band1.unusedFrames++;
+            if (band1.tex && band1.unusedFrames >= 180) band1.ReleaseGpu();
           }
         } else {
           band1.valid = false;
@@ -6790,11 +6851,6 @@ void LangRigEngine::RenderDeformed(
           band1.unusedFrames++;
           if (band1.tex && band1.unusedFrames >= 180) band1.ReleaseGpu();
         }
-      } else {
-        band1.valid = false;
-        band1.stableFrames = 0;
-        band1.unusedFrames++;
-        if (band1.tex && band1.unusedFrames >= 180) band1.ReleaseGpu();
       }
     } else {
       band1.valid = false;

@@ -32,6 +32,7 @@ struct VtsBridgeStatus {
   int pps = 0;
   int parsedPps = 0;
   int filterHz = 0;
+  int adaptiveTier = 1;  // 0 = off (1:1 full), 1 = balanced, 2 = eco
   std::vector<std::string> pcIps;
   std::string lastError;
   bool faceFound = false;
@@ -90,6 +91,8 @@ class VtsUdpTracker {
   void Disconnect();
   void Calibrate();
   void SetConfig(const VtsTrackerConfig& cfg);
+  void SetAdaptiveTier(int tier) { adaptiveTier_.store(tier < 0 ? 0 : (tier > 2 ? 2 : tier), std::memory_order_relaxed); }
+  int GetAdaptiveTier() const { return adaptiveTier_.load(std::memory_order_relaxed); }
 
   // Lock-free hot check so disconnected RenderLoop skips mutex acquisition completely.
   bool IsConnected() const { return connectedAtomic_.load(std::memory_order_acquire); }
@@ -170,6 +173,7 @@ class VtsUdpTracker {
   mutable std::mutex mutex_;
   std::atomic<bool> running_{false};
   std::atomic<bool> connectedAtomic_{false};
+  std::atomic<int> adaptiveTier_{1};  // 0 = off (no skip), 1 = balanced, 2 = eco
   std::thread worker_;
 
   uintptr_t socketHandle_ = ~static_cast<uintptr_t>(0);

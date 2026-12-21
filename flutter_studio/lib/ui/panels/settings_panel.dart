@@ -165,6 +165,41 @@ class SettingsPanel extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 12),
+                VlSectionHeader(
+                  title: ctrl.tr('资源分配档位 (游戏直播防抢占)', 'Resource Allocation Profile'),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final item in [
+                      ('low', ctrl.tr('低 · 游戏优先', 'Low / Game-Safe'), VlTone.success),
+                      ('balanced', ctrl.tr('均衡推荐', 'Balanced'), VlTone.primary),
+                      ('high', ctrl.tr('高 · 零跳过', 'High / Zero-Skip'), VlTone.secondary),
+                    ])
+                      VlTag(
+                        clickable: true,
+                        active: ctrl.view.resourceProfile == item.$1,
+                        tone: item.$3,
+                        size: VlTagSize.sm,
+                        onTap: () => unawaited(ctrl.applyResourceProfile(item.$1)),
+                        child: Text(item.$2),
+                      ),
+                    VlTag(
+                      clickable: true,
+                      active: false,
+                      tone: VlTone.neutral,
+                      size: VlTagSize.sm,
+                      onTap: () {
+                        ctrl.setPerfSubTab('tuning');
+                        ctrl.selectLeftSection('perf');
+                      },
+                      child: Text(ctrl.tr('细项优化 →', 'Fine-Tune →')),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
                 VlSwitch(
                   value: ctrl.view.bakeCoMovingStacks,
                   label: ctrl.tr('共动堆叠自动烘焙 (挡位1 · 4K 混色加速 & 省显存)', 'Co-Moving Stack Baking (Tier 1 · 4K Blend & VRAM)'),
@@ -172,7 +207,7 @@ class SettingsPanel extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 VlSwitch(
-                  value: ctrl.view.staticCacheEnabled,
+                  value: ctrl.view.staticCacheTier > 0,
                   label: ctrl.tr('静态/缓动图层组跨帧缓存 (挡位2 · 跳过静止运算)', 'Quasi-Static Band & Deform Cache (Tier 2)'),
                   onChanged: (v) => unawaited(ctrl.setStaticCacheEnabled(v)),
                 ),

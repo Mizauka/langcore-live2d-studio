@@ -16,6 +16,77 @@ class PerformancePanel extends StatelessWidget {
     final t = context.vl;
     final scale = context.vlScale;
     final p = ctrl.perf;
+    final isTuning = ctrl.perfSubTab == 'tuning';
+
+    final profileBadge = switch (ctrl.view.resourceProfile) {
+      'low' => ctrl.tr('低 · 游戏优先', 'LOW · GAME'),
+      'high' => ctrl.tr('高 · 零跳过', 'HIGH · 1:1'),
+      'custom' => ctrl.tr('自定义', 'CUSTOM'),
+      _ => ctrl.tr('均衡', 'BALANCED'),
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        VlPanelHeader(
+          title: ctrl.tr('性能与资源调度', 'Performance & QoS'),
+          badge: p.presentedFps > 0
+              ? '${p.presentedFps.round()} FPS'
+              : '${p.fps.round()} FPS',
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(scale.panePad, 6, scale.panePad, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: _SubTabPill(
+                  label: ctrl.tr('实时监控', 'Live Monitor'),
+                  active: !isTuning,
+                  t: t,
+                  scale: scale,
+                  onTap: () => ctrl.setPerfSubTab('monitor'),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _SubTabPill(
+                  label: ctrl.tr('资源与优化', 'QoS & Tuning'),
+                  active: isTuning,
+                  t: t,
+                  scale: scale,
+                  onTap: () => ctrl.setPerfSubTab('tuning'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const VlDivider(),
+        Expanded(
+          child: isTuning
+              ? _TuningView(ctrl: ctrl, t: t, scale: scale, profileBadge: profileBadge)
+              : _MonitorView(ctrl: ctrl, t: t, scale: scale, profileBadge: profileBadge),
+        ),
+      ],
+    );
+  }
+}
+
+class _MonitorView extends StatelessWidget {
+  const _MonitorView({
+    required this.ctrl,
+    required this.t,
+    required this.scale,
+    required this.profileBadge,
+  });
+
+  final StudioController ctrl;
+  final VlThemeTokens t;
+  final VlScaleMetrics scale;
+  final String profileBadge;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ctrl.perf;
     final eng = ctrl.engineStatus;
     final vram = ctrl.vramBreakdown;
 
@@ -42,14 +113,457 @@ class PerformancePanel extends StatelessWidget {
     final overheadMB =
         (vram['flutterAndDriverOverheadMB'] as num?)?.toDouble() ?? 0.0;
 
+    final ambientSlotLabel = (p.ambientHz == 0 && p.fastPhysicsHz == 0)
+        ? ctrl.tr('全量直刷', 'Full')
+        : '${p.ambientHz} / ${p.fastPhysicsHz} Hz';
+
+    return VlScrollArea(
+      padding: EdgeInsets.all(scale.panePad),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Quick Resource Profile Strip
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: t.bgSurface,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: t.dividerHairline),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        ctrl.tr('资源分配档位', 'Resource Profile'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: t.textPrimary,
+                          fontSize: scale.fontXs,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    VlBadge(
+                      size: VlBadgeSize.xs,
+                      tone: ctrl.view.resourceProfile == 'low'
+                          ? VlTone.success
+                          : (ctrl.view.resourceProfile == 'high'
+                              ? VlTone.secondary
+                              : VlTone.primary),
+                      child: Text(profileBadge),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final item in [
+                      ('low', ctrl.tr('低 · 游戏优先', 'Low'), VlTone.success),
+                      ('balanced', ctrl.tr('均衡', 'Balanced'), VlTone.primary),
+                      ('high', ctrl.tr('高 · 零跳过', 'High'), VlTone.secondary),
+                    ])
+                      VlTag(
+                        clickable: true,
+                        active: ctrl.view.resourceProfile == item.$1,
+                        tone: item.$3,
+                        size: VlTagSize.sm,
+                        onTap: () => unawaited(ctrl.applyResourceProfile(item.$1)),
+                        child: Text(item.$2),
+                      ),
+                    VlTag(
+                      clickable: true,
+                      active: false,
+                      tone: VlTone.neutral,
+                      size: VlTagSize.sm,
+                      onTap: () => ctrl.setPerfSubTab('tuning'),
+                      child: Text(ctrl.tr('细项 →', 'Tune →')),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // 1. FPS & Frame Pipeline
+          VlCard(
+            padding: VlCardPadding.sm,
+            title: ctrl.tr('帧率与渲染 (FPS)', 'Frame Rate (FPS)'),
+            extra: VlBadge(
+              size: VlBadgeSize.xs,
+              tone: p.skipPct >= 25.0 ? VlTone.success : VlTone.primary,
+              child: Text(
+                ctrl.tr(
+                  '跳过 ${p.skipPct.round()}%',
+                  'Skip ${p.skipPct.round()}%',
+                ),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: _BigMetric(
+                        label: ctrl.tr('实际提交帧率', 'Presented FPS'),
+                        value: p.presentedFps.toStringAsFixed(1),
+                        unit: 'FPS',
+                        accent: t.primary.base,
+                        t: t,
+                        scale: scale,
+                      ),
+                    ),
+                    Expanded(
+                      child: _BigMetric(
+                        label: ctrl.tr('循环步进 / 上限', 'Tick / Cap'),
+                        value: p.fps.round().toString(),
+                        unit: '/ $fpsCapLabel',
+                        accent: t.textPrimary,
+                        t: t,
+                        scale: scale,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                _Sparkline(
+                  values: ctrl.perfFpsHistory,
+                  color: t.primary.base,
+                  gridColor: t.dividerHairline,
+                  bgColor: t.bgActivity,
+                ),
+                const SizedBox(height: 10),
+                _KeyValueRow(
+                  label: ctrl.tr('单帧 CPU 耗时', 'Frame CPU Time'),
+                  value: '${p.renderMs.toStringAsFixed(2)} ms',
+                  t: t,
+                  scale: scale,
+                ),
+                _KeyValueRow(
+                  label: ctrl.tr('变形/绘制/呈现', 'Deform/Draw/Pres'),
+                  value:
+                      '${p.deformMs.toStringAsFixed(2)}/${p.drawMs.toStringAsFixed(2)}/${p.presentMs.toStringAsFixed(2)}ms',
+                  t: t,
+                  scale: scale,
+                ),
+                _KeyValueRow(
+                  label: ctrl.tr('局部刷新', 'Partial Deform'),
+                  value:
+                      '${p.deformedParts}/${eng.partCount} · ${p.deformedVerts}/${p.totalVertices}V',
+                  t: t,
+                  scale: scale,
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final cap in kTargetFpsPresets)
+                      VlTag(
+                        clickable: true,
+                        active: ctrl.view.targetFps == cap,
+                        tone: cap == 0 || cap >= 120
+                            ? VlTone.secondary
+                            : VlTone.primary,
+                        size: VlTagSize.sm,
+                        onTap: () => unawaited(ctrl.setTargetFps(cap)),
+                        child: Text(
+                          cap == 0 ? ctrl.tr('不限', 'MAX') : '$cap',
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // 2. Sampling Rates (VTS + Mouse Gaze + Adaptive Partial Refresh)
+          VlCard(
+            padding: VlCardPadding.sm,
+            title: ctrl.tr('采样与刷新率', 'Sampling Rates'),
+            extra: VlBadge(
+              size: VlBadgeSize.xs,
+              tone: ctrl.vtsStatus.receiving
+                  ? VlTone.success
+                  : (ctrl.view.gazeFollowCursor
+                      ? VlTone.primary
+                      : VlTone.neutral),
+              child: Text(
+                ctrl.vtsStatus.receiving
+                    ? 'VTS LIVE'
+                    : (ctrl.view.gazeFollowCursor
+                        ? ctrl.tr('鼠标跟随', 'GAZE')
+                        : ctrl.tr('待机', 'IDLE')),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _KeyValueRow(
+                  label: ctrl.tr('面捕 收/解/滤', 'VTS UDP/Parse/Flt'),
+                  value:
+                      '${p.vtsRawPps}/${p.vtsParsedPps}/${p.vtsFilterHz} Hz',
+                  t: t,
+                  scale: scale,
+                ),
+                _KeyValueRow(
+                  label: ctrl.tr('鼠标 IPC / 平滑', 'Gaze IPC / Glide'),
+                  value:
+                      '${p.gazeIpcHz.toStringAsFixed(0)} / ${p.gazeGlideHz.toStringAsFixed(0)} Hz',
+                  t: t,
+                  scale: scale,
+                ),
+                _KeyValueRow(
+                  label: ctrl.tr('网格变形刷新率', 'Mesh Deform Rate'),
+                  value: '${p.deformHz.toStringAsFixed(1)} Hz',
+                  t: t,
+                  scale: scale,
+                ),
+                _KeyValueRow(
+                  label: ctrl.tr('环境 / 次级物理', 'Ambient / Fast'),
+                  value: ambientSlotLabel,
+                  t: t,
+                  scale: scale,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // 3. CPU & GPU Utilization
+          VlCard(
+            padding: VlCardPadding.sm,
+            title: ctrl.tr('CPU 与 GPU 占用', 'CPU & GPU Usage'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _MeterHeader(
+                  title: ctrl.tr('CPU 进程', 'CPU Process'),
+                  value:
+                      '${p.cpuPct.toStringAsFixed(2)}% (1C ${p.cpuOneCorePct.toStringAsFixed(1)}%)',
+                  t: t,
+                  scale: scale,
+                ),
+                const SizedBox(height: 4),
+                _MeterBar(
+                  ratio: cpuRatio,
+                  fillColor: t.primary.base,
+                  trackColor: t.bgActivity,
+                ),
+                const SizedBox(height: 6),
+                _Sparkline(
+                  values: ctrl.perfCpuHistory,
+                  color: t.primary.base,
+                  gridColor: t.dividerHairline,
+                  bgColor: t.bgActivity,
+                  maxCeiling: 20.0,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  ctrl.tr(
+                    '逻辑核心：${p.cpuCores} 线程 · ${_cpuPrioShort(ctrl, ctrl.view.cpuPriority)} · ${_gpuPrioShort(ctrl, ctrl.view.gpuPriority)}',
+                    '${p.cpuCores} cores · ${_cpuPrioShort(ctrl, ctrl.view.cpuPriority)} · ${_gpuPrioShort(ctrl, ctrl.view.gpuPriority)}',
+                  ),
+                  style: TextStyle(
+                    color: t.textMuted,
+                    fontSize: scale.fontXs,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const VlDivider(),
+                const SizedBox(height: 10),
+                _MeterHeader(
+                  title: ctrl.tr('GPU 渲染', 'GPU Render'),
+                  value:
+                      '${p.gpuUtilPct.toStringAsFixed(1)}% · ${p.gpuFrameMs.toStringAsFixed(2)}ms',
+                  t: t,
+                  scale: scale,
+                ),
+                const SizedBox(height: 4),
+                _MeterBar(
+                  ratio: gpuRatio,
+                  fillColor: t.secondary.base,
+                  trackColor: t.bgActivity,
+                ),
+                const SizedBox(height: 6),
+                _Sparkline(
+                  values: ctrl.perfGpuHistory,
+                  color: t.secondary.base,
+                  gridColor: t.dividerHairline,
+                  bgColor: t.bgActivity,
+                  maxCeiling: 20.0,
+                ),
+                if (p.gpuName.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    p.gpuIdleClockLikely
+                        ? ctrl.tr(
+                            '${p.gpuName} · 显卡节能低频(P8)，切入高负载/游戏时单帧将降至 ~0.2ms',
+                            '${p.gpuName} · Idle P-State clock (drops to ~0.2ms under load)',
+                          )
+                        : p.gpuName,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: t.textMuted,
+                      fontSize: scale.fontXs,
+                      fontFamily: 'Consolas',
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // 4. RAM & VRAM
+          VlCard(
+            padding: VlCardPadding.sm,
+            title: ctrl.tr('内存与显存占用', 'Memory & VRAM'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _MeterHeader(
+                  title: ctrl.tr('应用内存 (RAM)', 'Process RAM'),
+                  value: '${p.ramWorkingSetMB.toStringAsFixed(1)} MB',
+                  t: t,
+                  scale: scale,
+                ),
+                const SizedBox(height: 4),
+                _MeterBar(
+                  ratio: ramRatio,
+                  fillColor: t.primary.base,
+                  trackColor: t.bgActivity,
+                ),
+                const SizedBox(height: 6),
+                _KeyValueRow(
+                  label: ctrl.tr('私有 / 工作集', 'Private / WS'),
+                  value:
+                      '${p.ramPrivateMB.toStringAsFixed(1)} / ${p.ramWorkingSetMB.toStringAsFixed(1)} MB',
+                  t: t,
+                  scale: scale,
+                ),
+                _KeyValueRow(
+                  label: ctrl.tr('系统内存', 'System RAM'),
+                  value:
+                      '${p.sysRamUsedGB.toStringAsFixed(1)}/${p.sysRamTotalGB.toStringAsFixed(1)}GB (${p.sysRamLoadPct}%)',
+                  t: t,
+                  scale: scale,
+                ),
+                const SizedBox(height: 10),
+                const VlDivider(),
+                const SizedBox(height: 10),
+                _MeterHeader(
+                  title: ctrl.tr('应用显存 (VRAM)', 'Process VRAM'),
+                  value: p.vramBudgetMB > 0
+                      ? '${p.vramLocalMB.toStringAsFixed(1)} / ${(p.vramBudgetMB / 1024.0).toStringAsFixed(1)} GB'
+                      : '${p.vramLocalMB.toStringAsFixed(1)} MB',
+                  t: t,
+                  scale: scale,
+                ),
+                const SizedBox(height: 4),
+                _MeterBar(
+                  ratio: vramRatio,
+                  fillColor: t.secondary.base,
+                  trackColor: t.bgActivity,
+                ),
+                const SizedBox(height: 6),
+                _KeyValueRow(
+                  label: ctrl.tr('共享显存 (Shared)', 'Shared VRAM'),
+                  value: '${p.vramSharedMB.toStringAsFixed(1)} MB',
+                  t: t,
+                  scale: scale,
+                ),
+                _KeyValueRow(
+                  label: ctrl.tr('贴图/烘焙/舞台', 'Tex/Bake/Stage'),
+                  value:
+                      '${partsTexMB.toStringAsFixed(1)}/${bakedMB.toStringAsFixed(1)}/${stageMB.toStringAsFixed(1)}MB',
+                  t: t,
+                  scale: scale,
+                ),
+                _KeyValueRow(
+                  label: ctrl.tr('缓存FX / 驱动', 'AuxFX / Driver'),
+                  value:
+                      '${auxCacheMB.toStringAsFixed(1)} / ${overheadMB.toStringAsFixed(1)} MB',
+                  t: t,
+                  scale: scale,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TuningView extends StatelessWidget {
+  const _TuningView({
+    required this.ctrl,
+    required this.t,
+    required this.scale,
+    required this.profileBadge,
+  });
+
+  final StudioController ctrl;
+  final VlThemeTokens t;
+  final VlScaleMetrics scale;
+  final String profileBadge;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ctrl.perf;
+    final v = ctrl.view;
+
+    final profileHint = switch (v.resourceProfile) {
+      'low' => ctrl.tr(
+          '游戏直播优先：启用 Win11 EcoQoS + 低于正常线程优先级 + DXGI GPU 让路(-4) + 单线程变形 + 省电采样，避免与 3D 游戏或 OBS 抢占核心与显存队列。',
+          'Game-Safe Eco: Win11 EcoQoS + Below-Normal thread + DXGI GPU yield (-4) + single-thread deform so games & OBS keep full FPS.',
+        ),
+      'high' => ctrl.tr(
+          '高响应零跳过：高优先级 CPU/GPU 队列，完全关闭面捕采样跳过、关闭局部域跳过、关闭零提交跳过，每包 1:1 全量解析与渲染。',
+          'High / Zero-Skip: Above-Normal CPU + High DXGI GPU priority, 100% 1:1 VTS/mouse parsing and full 83-part every-frame deform.',
+        ),
+      'custom' => ctrl.tr(
+          '自定义组合：已按下方独立开关与分档生效，所有设置自动持久化记住。',
+          'Custom mix: active per-optimization switches & QoS settings below are persisted automatically.',
+        ),
+      _ => ctrl.tr(
+          '均衡推荐：正常 CPU/GPU 调度 (MaxLatency=1 消除 GPU 突发波动)，自适应面捕采样 + 14 域局部刷新 + 抗抖动静态缓存。',
+          'Balanced: Normal CPU/GPU with MaxLatency=1 smoothing, adaptive VTS/gaze, 14-domain partial deform & anti-thrash static cache.',
+        ),
+    };
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        VlPanelHeader(
-          title: ctrl.tr('性能监控', 'Performance Monitor'),
-          badge: p.presentedFps > 0
-              ? '${p.presentedFps.round()} FPS'
-              : '${p.fps.round()} FPS',
+        // Pinned compact live telemetry strip so user sees immediate impact of every toggle!
+        Container(
+          padding: EdgeInsets.symmetric(horizontal: scale.panePad, vertical: 6),
+          color: t.bgActivity,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              '${p.presentedFps.toStringAsFixed(0)} FPS  ·  CPU ${p.cpuPct.toStringAsFixed(2)}%  ·  GPU ${p.gpuUtilPct.toStringAsFixed(1)}% (${p.gpuFrameMs.toStringAsFixed(2)}ms)  ·  VRAM ${p.vramLocalMB.toStringAsFixed(0)}MB',
+              style: TextStyle(
+                color: t.textSecondary,
+                fontSize: scale.fontXs,
+                fontFamily: 'Consolas',
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
         ),
         const VlDivider(),
         Expanded(
@@ -58,308 +572,252 @@ class PerformancePanel extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // 1. FPS & Frame Pipeline
+                // Card 1: Resource Allocation Profile (Low / Balanced / High / Custom)
                 VlCard(
                   padding: VlCardPadding.sm,
-                  title: ctrl.tr('帧率与渲染 (FPS)', 'Frame Rate (FPS)'),
+                  title: ctrl.tr('资源分配档位', 'Resource Allocation'),
                   extra: VlBadge(
                     size: VlBadgeSize.xs,
-                    tone: p.skipPct >= 25.0 ? VlTone.success : VlTone.primary,
-                    child: Text(
-                      ctrl.tr(
-                        '跳过 ${p.skipPct.round()}%',
-                        'Skip ${p.skipPct.round()}%',
-                      ),
-                    ),
+                    tone: v.resourceProfile == 'low'
+                        ? VlTone.success
+                        : (v.resourceProfile == 'high'
+                            ? VlTone.secondary
+                            : VlTone.primary),
+                    child: Text(profileBadge),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Expanded(
-                            child: _BigMetric(
-                              label: ctrl.tr('实际提交帧率', 'Presented FPS'),
-                              value: p.presentedFps.toStringAsFixed(1),
-                              unit: 'FPS',
-                              accent: t.primary.base,
-                              t: t,
-                              scale: scale,
-                            ),
-                          ),
-                          Expanded(
-                            child: _BigMetric(
-                              label: ctrl.tr('循环步进 / 上限', 'Tick / Cap'),
-                              value: p.fps.round().toString(),
-                              unit: '/ $fpsCapLabel',
-                              accent: t.textPrimary,
-                              t: t,
-                              scale: scale,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      _Sparkline(
-                        values: ctrl.perfFpsHistory,
-                        color: t.primary.base,
-                        gridColor: t.dividerHairline,
-                        bgColor: t.bgActivity,
-                      ),
-                      const SizedBox(height: 10),
-                      _KeyValueRow(
-                        label: ctrl.tr('单帧 CPU 耗时', 'Frame CPU Time'),
-                        value: '${p.renderMs.toStringAsFixed(2)} ms',
-                        t: t,
-                        scale: scale,
-                      ),
-                      _KeyValueRow(
-                        label: ctrl.tr('变形/绘制/呈现', 'Deform/Draw/Pres'),
-                        value:
-                            '${p.deformMs.toStringAsFixed(2)}/${p.drawMs.toStringAsFixed(2)}/${p.presentMs.toStringAsFixed(2)}ms',
-                        t: t,
-                        scale: scale,
-                      ),
-                      _KeyValueRow(
-                        label: ctrl.tr('局部刷新', 'Partial Deform'),
-                        value:
-                            '${p.deformedParts}/${eng.partCount} · ${p.deformedVerts}/${p.totalVertices}V',
-                        t: t,
-                        scale: scale,
-                      ),
-                      const SizedBox(height: 8),
                       Wrap(
                         spacing: 6,
                         runSpacing: 6,
                         children: [
-                          for (final cap in kTargetFpsPresets)
+                          for (final item in [
+                            ('low', ctrl.tr('低 · 游戏优先', 'Low · Game-Safe'), VlTone.success),
+                            ('balanced', ctrl.tr('中 · 均衡推荐', 'Balanced'), VlTone.primary),
+                            ('high', ctrl.tr('高 · 零跳过', 'High · Zero-Skip'), VlTone.secondary),
+                          ])
                             VlTag(
                               clickable: true,
-                              active: ctrl.view.targetFps == cap,
-                              tone: cap == 0 || cap >= 120
-                                  ? VlTone.secondary
-                                  : VlTone.primary,
+                              active: v.resourceProfile == item.$1,
+                              tone: item.$3,
                               size: VlTagSize.sm,
-                              onTap: () => unawaited(ctrl.setTargetFps(cap)),
-                              child: Text(
-                                cap == 0
-                                    ? ctrl.tr('不限', 'MAX')
-                                    : '$cap',
-                              ),
+                              onTap: () => unawaited(ctrl.applyResourceProfile(item.$1)),
+                              child: Text(item.$2),
                             ),
                         ],
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                // 2. Sampling Rates (VTS + Mouse Gaze + Adaptive Partial Refresh)
-                VlCard(
-                  padding: VlCardPadding.sm,
-                  title: ctrl.tr('采样与刷新率', 'Sampling Rates'),
-                  extra: VlBadge(
-                    size: VlBadgeSize.xs,
-                    tone: ctrl.vtsStatus.receiving
-                        ? VlTone.success
-                        : (ctrl.view.gazeFollowCursor
-                            ? VlTone.primary
-                            : VlTone.neutral),
-                    child: Text(
-                      ctrl.vtsStatus.receiving
-                          ? 'VTS LIVE'
-                          : (ctrl.view.gazeFollowCursor
-                              ? ctrl.tr('鼠标跟随', 'GAZE')
-                              : ctrl.tr('待机', 'IDLE')),
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _KeyValueRow(
-                        label: ctrl.tr('面捕 收/解/滤', 'VTS UDP/Parse/Flt'),
-                        value:
-                            '${p.vtsRawPps}/${p.vtsParsedPps}/${p.vtsFilterHz} Hz',
-                        t: t,
-                        scale: scale,
-                      ),
-                      _KeyValueRow(
-                        label: ctrl.tr('鼠标 IPC / 平滑', 'Gaze IPC / Glide'),
-                        value:
-                            '${p.gazeIpcHz.toStringAsFixed(0)} / ${p.gazeGlideHz.toStringAsFixed(0)} Hz',
-                        t: t,
-                        scale: scale,
-                      ),
-                      _KeyValueRow(
-                        label: ctrl.tr('网格变形刷新率', 'Mesh Deform Rate'),
-                        value: '${p.deformHz.toStringAsFixed(1)} Hz',
-                        t: t,
-                        scale: scale,
-                      ),
-                      _KeyValueRow(
-                        label: ctrl.tr('环境 / 次级物理', 'Ambient / Fast'),
-                        value: '${p.ambientHz} / ${p.fastPhysicsHz} Hz',
-                        t: t,
-                        scale: scale,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                // 3. CPU & GPU Utilization
-                VlCard(
-                  padding: VlCardPadding.sm,
-                  title: ctrl.tr('CPU 与 GPU 占用', 'CPU & GPU Usage'),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _MeterHeader(
-                        title: ctrl.tr('CPU 进程', 'CPU Process'),
-                        value:
-                            '${p.cpuPct.toStringAsFixed(2)}% (1C ${p.cpuOneCorePct.toStringAsFixed(1)}%)',
-                        t: t,
-                        scale: scale,
-                      ),
-                      const SizedBox(height: 4),
-                      _MeterBar(
-                        ratio: cpuRatio,
-                        fillColor: t.primary.base,
-                        trackColor: t.bgActivity,
-                      ),
-                      const SizedBox(height: 6),
-                      _Sparkline(
-                        values: ctrl.perfCpuHistory,
-                        color: t.primary.base,
-                        gridColor: t.dividerHairline,
-                        bgColor: t.bgActivity,
-                        maxCeiling: 20.0,
-                      ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 8),
                       Text(
-                        ctrl.tr(
-                          '逻辑核心：${p.cpuCores} 线程 · 原生 DirectComposition 零 Flutter 栅格化',
-                          '${p.cpuCores} logical cores · DirectComposition stage',
-                        ),
+                        profileHint,
                         style: TextStyle(
                           color: t.textMuted,
                           fontSize: scale.fontXs,
+                          height: 1.4,
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      const VlDivider(),
-                      const SizedBox(height: 10),
-                      _MeterHeader(
-                        title: ctrl.tr('GPU 渲染', 'GPU Render'),
-                        value:
-                            '${p.gpuUtilPct.toStringAsFixed(1)}% · ${p.gpuFrameMs.toStringAsFixed(2)}ms',
-                        t: t,
-                        scale: scale,
-                      ),
-                      const SizedBox(height: 4),
-                      _MeterBar(
-                        ratio: gpuRatio,
-                        fillColor: t.secondary.base,
-                        trackColor: t.bgActivity,
-                      ),
-                      const SizedBox(height: 6),
-                      _Sparkline(
-                        values: ctrl.perfGpuHistory,
-                        color: t.secondary.base,
-                        gridColor: t.dividerHairline,
-                        bgColor: t.bgActivity,
-                        maxCeiling: 30.0,
-                      ),
-                      if (p.gpuName.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          p.gpuName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: t.textMuted,
-                            fontSize: scale.fontXs,
-                            fontFamily: 'Consolas',
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                 ),
                 const SizedBox(height: 12),
 
-                // 4. RAM & VRAM
+                // Card 2: OS CPU / GPU / Thread Scheduling (Anti-Contention)
                 VlCard(
                   padding: VlCardPadding.sm,
-                  title: ctrl.tr('内存与显存占用', 'Memory & VRAM'),
+                  title: ctrl.tr('进程调度与防抢占', 'OS Process QoS'),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _MeterHeader(
-                        title: ctrl.tr('应用内存 (RAM)', 'Process RAM'),
-                        value: '${p.ramWorkingSetMB.toStringAsFixed(1)} MB',
+                      _OptionGroup(
+                        title: ctrl.tr('CPU 线程优先级', 'CPU Thread Priority'),
+                        hint: ctrl.tr(
+                          '低档启用 Win11 EcoQoS，优先让路给前台游戏',
+                          'Eco uses Win11 EcoQoS to yield boost cores to games',
+                        ),
                         t: t,
                         scale: scale,
-                      ),
-                      const SizedBox(height: 4),
-                      _MeterBar(
-                        ratio: ramRatio,
-                        fillColor: t.primary.base,
-                        trackColor: t.bgActivity,
-                      ),
-                      const SizedBox(height: 6),
-                      _KeyValueRow(
-                        label: ctrl.tr('私有 / 工作集', 'Private / WS'),
-                        value:
-                            '${p.ramPrivateMB.toStringAsFixed(1)} / ${p.ramWorkingSetMB.toStringAsFixed(1)} MB',
-                        t: t,
-                        scale: scale,
-                      ),
-                      _KeyValueRow(
-                        label: ctrl.tr('系统内存', 'System RAM'),
-                        value:
-                            '${p.sysRamUsedGB.toStringAsFixed(1)}/${p.sysRamTotalGB.toStringAsFixed(1)}GB (${p.sysRamLoadPct}%)',
-                        t: t,
-                        scale: scale,
+                        tags: [
+                          (0, ctrl.tr('低 (EcoQoS)', 'Low (EcoQoS)'), VlTone.success),
+                          (1, ctrl.tr('正常', 'Normal'), VlTone.primary),
+                          (2, ctrl.tr('高响应', 'High'), VlTone.secondary),
+                        ],
+                        selected: v.cpuPriority,
+                        onSelect: (val) => unawaited(ctrl.setCpuPriority(val)),
                       ),
                       const SizedBox(height: 10),
-                      const VlDivider(),
+                      _OptionGroup(
+                        title: ctrl.tr('GPU 渲染队列优先级', 'GPU Queue Priority'),
+                        hint: ctrl.tr(
+                          'DXGI 队列权重与帧排队上限 (MaxLatency=1 稳帧防突发)',
+                          'DXGI GPU priority & max frame latency (prevents bursts)',
+                        ),
+                        t: t,
+                        scale: scale,
+                        tags: [
+                          (0, ctrl.tr('低 · 让路游戏', 'Low (-4)'), VlTone.success),
+                          (1, ctrl.tr('正常 (0)', 'Normal (0)'), VlTone.primary),
+                          (2, ctrl.tr('高 (+2)', 'High (+2)'), VlTone.secondary),
+                        ],
+                        selected: v.gpuPriority,
+                        onSelect: (val) => unawaited(ctrl.setGpuPriority(val)),
+                      ),
                       const SizedBox(height: 10),
-                      _MeterHeader(
-                        title: ctrl.tr('应用显存 (VRAM)', 'Process VRAM'),
-                        value: p.vramBudgetMB > 0
-                            ? '${p.vramLocalMB.toStringAsFixed(1)} / ${(p.vramBudgetMB / 1024.0).toStringAsFixed(1)} GB'
-                            : '${p.vramLocalMB.toStringAsFixed(1)} MB',
+                      _OptionGroup(
+                        title: ctrl.tr('网格变形并发线程', 'Deform Worker Threads'),
+                        hint: ctrl.tr(
+                          '单线程零唤醒不抢游戏核心；超多图层可按需开多线程',
+                          '1 thread avoids waking extra cores alongside games',
+                        ),
                         t: t,
                         scale: scale,
+                        tags: [
+                          (1, ctrl.tr('单线程', '1T'), VlTone.success),
+                          (2, ctrl.tr('2 线程', '2T'), VlTone.primary),
+                          (4, ctrl.tr('4 线程', '4T'), VlTone.primary),
+                          (0, ctrl.tr('自动', 'Auto'), VlTone.secondary),
+                        ],
+                        selected: v.deformThreads,
+                        onSelect: (val) => unawaited(ctrl.setDeformThreads(val)),
                       ),
-                      const SizedBox(height: 4),
-                      _MeterBar(
-                        ratio: vramRatio,
-                        fillColor: t.secondary.base,
-                        trackColor: t.bgActivity,
-                      ),
-                      const SizedBox(height: 6),
-                      _KeyValueRow(
-                        label: ctrl.tr('共享显存 (Shared)', 'Shared VRAM'),
-                        value: '${p.vramSharedMB.toStringAsFixed(1)} MB',
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Card 3: Tracking & Deformation Optimizations (Individually Toggleable & Tiered!)
+                VlCard(
+                  padding: VlCardPadding.sm,
+                  title: ctrl.tr('采样与变形优化', 'Tracking & Deform Opts'),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _OptionGroup(
+                        title: ctrl.tr('面捕 / 鼠标采样优化', 'VTS & Gaze Sampling'),
+                        hint: ctrl.tr(
+                          '关闭时 100% 全包 1:1 解析且不做静息死区跳过',
+                          'Off = 100% 1:1 packet parse & zero deadband skipping',
+                        ),
                         t: t,
                         scale: scale,
+                        tags: [
+                          (0, ctrl.tr('关闭 · 1:1全量', 'Off (1:1)'), VlTone.secondary),
+                          (1, ctrl.tr('均衡自适应', 'Balanced'), VlTone.primary),
+                          (2, ctrl.tr('省电强滤', 'Eco'), VlTone.success),
+                        ],
+                        selected: v.trackingOptTier,
+                        onSelect: (val) => unawaited(ctrl.setTrackingOptTier(val)),
                       ),
-                      _KeyValueRow(
-                        label: ctrl.tr('贴图/烘焙/舞台', 'Tex/Bake/Stage'),
-                        value:
-                            '${partsTexMB.toStringAsFixed(1)}/${bakedMB.toStringAsFixed(1)}/${stageMB.toStringAsFixed(1)}MB',
+                      const SizedBox(height: 10),
+                      _OptionGroup(
+                        title: ctrl.tr('14 域局部变形刷新', '14-Domain Partial Deform'),
+                        hint: ctrl.tr(
+                          '关闭时每帧全量计算全部部件；开启后仅刷新变化部位',
+                          'Off = deform all parts every frame; Balanced/Eco skips idle domains',
+                        ),
                         t: t,
                         scale: scale,
+                        tags: [
+                          (0, ctrl.tr('关闭 · 全量', 'Off (Full)'), VlTone.secondary),
+                          (1, ctrl.tr('均衡局部', 'Balanced'), VlTone.primary),
+                          (2, ctrl.tr('省电积极', 'Eco'), VlTone.success),
+                        ],
+                        selected: v.partialDeformTier,
+                        onSelect: (val) => unawaited(ctrl.setPartialDeformTier(val)),
                       ),
-                      _KeyValueRow(
-                        label: ctrl.tr('缓存FX / 驱动', 'AuxFX / Driver'),
-                        value:
-                            '${auxCacheMB.toStringAsFixed(1)} / ${overheadMB.toStringAsFixed(1)} MB',
+                      const SizedBox(height: 10),
+                      VlSwitch(
+                        value: v.zeroSubmitSkip,
+                        label: ctrl.tr(
+                          '零变动帧跳过提交（静止时跳过 GPU 绘制）',
+                          'Zero-Submit Skip (skip GPU draw when identical)',
+                        ),
+                        onChanged: (val) => unawaited(ctrl.setZeroSubmitSkip(val)),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Card 4: GPU Caching, Texture Cap & FPS Cap
+                VlCard(
+                  padding: VlCardPadding.sm,
+                  title: ctrl.tr('GPU 缓存与画质上限', 'GPU Cache & Caps'),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      VlSwitch(
+                        value: v.bakeCoMovingStacks,
+                        label: ctrl.tr(
+                          '同动图层栈 GPU 烘焙（降 DrawCall 省显存）',
+                          'Co-Moving Stack GPU Baking',
+                        ),
+                        onChanged: (val) => unawaited(ctrl.setBakeCoMovingStacks(val)),
+                      ),
+                      const SizedBox(height: 10),
+                      _OptionGroup(
+                        title: ctrl.tr('准静态分层缓存', 'Quasi-Static Band Cache'),
+                        hint: ctrl.tr(
+                          '关闭=单通道直绘零重建突发；均衡=抗抖动防闪烁；积极=适合 4K 超多图层',
+                          'Off = direct single-pass; Balanced = anti-thrash; Aggressive = 4K heavy PSD',
+                        ),
                         t: t,
                         scale: scale,
+                        tags: [
+                          (0, ctrl.tr('关闭 · 直绘', 'Off'), VlTone.secondary),
+                          (1, ctrl.tr('均衡抗抖', 'Balanced'), VlTone.primary),
+                          (2, ctrl.tr('积极 · 4K', 'Aggressive'), VlTone.success),
+                        ],
+                        selected: v.staticCacheTier,
+                        onSelect: (val) => unawaited(ctrl.setStaticCacheTier(val)),
+                      ),
+                      const SizedBox(height: 10),
+                      _OptionGroup(
+                        title: ctrl.tr('舞台内部渲染缩放 (降 GPU 负载)', 'Stage Render Scale (GPU Load)'),
+                        hint: ctrl.tr(
+                          'DirectComposition 硬件无额外着色器缩放；75% 可降低 44% GPU 像素填充率',
+                          'Hardware DComp scaling; 75% cuts GPU pixel fillrate by 44%',
+                        ),
+                        t: t,
+                        scale: scale,
+                        tags: [
+                          (75, '75%', VlTone.success),
+                          (85, '85%', VlTone.primary),
+                          (100, ctrl.tr('100% 原生', '100%'), VlTone.secondary),
+                        ],
+                        selected: (v.renderScale * 100).round(),
+                        onSelect: (val) => unawaited(ctrl.setRenderScale(val / 100.0)),
+                      ),
+                      const SizedBox(height: 10),
+                      _OptionGroup(
+                        title: ctrl.tr('贴图分辨率上限', 'Max Texture Size'),
+                        t: t,
+                        scale: scale,
+                        tags: [
+                          for (final sz in kMaxTextureSizePresets)
+                            (
+                              sz,
+                              sz == 0 ? ctrl.tr('原图', 'Native') : '${sz}px',
+                              sz == 0 ? VlTone.primary : VlTone.secondary,
+                            ),
+                        ],
+                        selected: v.maxTextureSize,
+                        onSelect: (val) => unawaited(ctrl.setMaxTextureSize(val)),
+                      ),
+                      const SizedBox(height: 10),
+                      _OptionGroup(
+                        title: ctrl.tr('帧率上限 (FPS)', 'Target FPS Cap'),
+                        t: t,
+                        scale: scale,
+                        tags: [
+                          for (final cap in kTargetFpsPresets)
+                            (
+                              cap,
+                              cap == 0 ? ctrl.tr('不限', 'MAX') : '$cap',
+                              cap == 0 || cap >= 120 ? VlTone.secondary : VlTone.primary,
+                            ),
+                        ],
+                        selected: v.targetFps,
+                        onSelect: (val) => unawaited(ctrl.setTargetFps(val)),
                       ),
                     ],
                   ),
@@ -368,6 +826,129 @@ class PerformancePanel extends StatelessWidget {
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+String _cpuPrioShort(StudioController ctrl, int tier) => switch (tier) {
+      0 => ctrl.tr('CPU 低(EcoQoS)', 'CPU EcoQoS'),
+      2 => ctrl.tr('CPU 高', 'CPU High'),
+      _ => ctrl.tr('CPU 正常', 'CPU Normal'),
+    };
+
+String _gpuPrioShort(StudioController ctrl, int tier) => switch (tier) {
+      0 => ctrl.tr('GPU 让路游戏', 'GPU Yield'),
+      2 => ctrl.tr('GPU 高', 'GPU High'),
+      _ => ctrl.tr('GPU 正常', 'GPU Normal'),
+    };
+
+class _SubTabPill extends StatelessWidget {
+  const _SubTabPill({
+    required this.label,
+    required this.active,
+    required this.t,
+    required this.scale,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final VlThemeTokens t;
+  final VlScaleMetrics scale;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(
+            color: active ? t.primary.soft : t.bgActivity,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: active ? t.primary.base : t.dividerHairline,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: active ? t.primary.text : t.textSecondary,
+              fontSize: scale.fontXs,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OptionGroup extends StatelessWidget {
+  const _OptionGroup({
+    required this.title,
+    required this.t,
+    required this.scale,
+    required this.tags,
+    required this.selected,
+    required this.onSelect,
+    this.hint,
+  });
+
+  final String title;
+  final String? hint;
+  final VlThemeTokens t;
+  final VlScaleMetrics scale;
+  final List<(int, String, VlTone)> tags;
+  final int selected;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          title,
+          style: TextStyle(
+            color: t.textPrimary,
+            fontSize: scale.fontXs,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 5),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final item in tags)
+              VlTag(
+                clickable: true,
+                active: selected == item.$1,
+                tone: item.$3,
+                size: VlTagSize.sm,
+                onTap: () => onSelect(item.$1),
+                child: Text(item.$2),
+              ),
+          ],
+        ),
+        if (hint != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            hint!,
+            style: TextStyle(
+              color: t.textMuted,
+              fontSize: scale.fontXs,
+              height: 1.35,
+            ),
+          ),
+        ],
       ],
     );
   }

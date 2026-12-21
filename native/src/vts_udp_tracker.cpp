@@ -489,6 +489,7 @@ VtsBridgeStatus VtsUdpTracker::GetStatus() const {
   st.pps = receiving ? pps_ : 0;
   st.parsedPps = receiving ? parsedPps_ : 0;
   st.filterHz = receiving ? filterHz_ : 0;
+  st.adaptiveTier = adaptiveTier_.load(std::memory_order_relaxed);
   st.pcIps = cachedPcIps_;
   st.lastError = lastError_;
   st.faceFound = receiving && hasPacket_ && latestPacket_.faceFound;
@@ -506,6 +507,7 @@ nlohmann::json VtsUdpTracker::GetStatusJson() const {
       {"pps", st.pps},
       {"parsedPps", st.parsedPps},
       {"filterHz", st.filterHz},
+      {"adaptiveTier", st.adaptiveTier},
       {"pcIps", st.pcIps},
       {"lastError", st.lastError.empty() ? nlohmann::json(nullptr) : nlohmann::json(st.lastError)},
       {"faceFound", st.faceFound},
@@ -620,8 +622,10 @@ void VtsUdpTracker::WorkerLoop() {
     }
 
     const uint64_t recvTick = NowTickMs();
+    const int adaptTier = adaptiveTier_.load(std::memory_order_relaxed);
     const bool shouldParse =
-        !hasPrevParsed || batchHasHotkey || (recvTick - lastParsedTickMs >= adaptiveParseIntervalMs);
+        (adaptTier == 0) || !hasPrevParsed || batchHasHotkey ||
+        (recvTick - lastParsedTickMs >= adaptiveParseIntervalMs);
 
     if (!shouldParse) {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -723,15 +727,33 @@ void VtsUdpTracker::WorkerLoop() {
           std::fabs(pkt.bs[static_cast<size_t>(ArkBs::TongueOut)] - prevParsed.bs[static_cast<size_t>(ArkBs::TongueOut)]),
       });
       const float exprDelta = std::max(eyeDelta, mouthDelta);
-      if (rotDelta > 1.8f || exprDelta > 0.06f || posDelta > 0.35f) {
-        adaptiveParseIntervalMs = 22;  // ~45 Hz burst for rapid speech / blinks / flicks
+      if (adaptTier == 0) {
+        adaptiveParseIntervalMs = 0;  // Full 1:1 packet parse (zero skipping)
         stillPacketStreak = 0;
-      } else if (rotDelta > 0.35f || exprDelta > 0.018f || posDelta > 0.10f) {
-        adaptiveParseIntervalMs = 33;  // ~30 Hz standard tracking
-        stillPacketStreak = 0;
+      } else if (adaptTier == 2) {
+        // Eco tier: lower parse ceiling and deeper resting sleep
+        if (rotDelta > 2.2f || exprDelta > 0.08f || posDelta > 0.45f) {
+          adaptiveParseIntervalMs = 33;  // ~30 Hz active
+          stillPacketStreak = 0;
+        } else if (rotDelta > 0.55f || exprDelta > 0.028f || posDelta > 0.16f) {
+          adaptiveParseIntervalMs = 50;  // ~20 Hz gentle
+          stillPacketStreak = 0;
+        } else {
+          if (++stillPacketStreak >= 8) {
+            adaptiveParseIntervalMs = 85;  // ~12 Hz deep resting
+          }
+        }
       } else {
-        if (++stillPacketStreak >= 10) {
-          adaptiveParseIntervalMs = 40;  // ~25 Hz relaxed resting cadence
+        if (rotDelta > 1.8f || exprDelta > 0.06f || posDelta > 0.35f) {
+          adaptiveParseIntervalMs = 22;  // ~45 Hz burst for rapid speech / blinks / flicks
+          stillPacketStreak = 0;
+        } else if (rotDelta > 0.35f || exprDelta > 0.018f || posDelta > 0.10f) {
+          adaptiveParseIntervalMs = 33;  // ~30 Hz standard tracking
+          stillPacketStreak = 0;
+        } else {
+          if (++stillPacketStreak >= 10) {
+            adaptiveParseIntervalMs = 40;  // ~25 Hz relaxed resting cadence
+          }
         }
       }
     }
@@ -1078,8 +1100,12 @@ bool VtsUdpTracker::SampleParametersFast(
   // on 120/144/180 FPS displays, emitted values remain bitwise-identical -> Zero-Submit Skip!
   fastMotionHoldSec_ = std::max(0.0f, fastMotionHoldSec_ - dt);
   filterAccumDt_ += dt;
-  const float targetStepSec = (fastMotionHoldSec_ > 0.0f) ? 0.0155f : 0.028f;
-  if (hasEmittedAny_ && filterAccumDt_ < targetStepSec) {
+  const int adaptTier = adaptiveTier_.load(std::memory_order_relaxed);
+  const float targetStepSec =
+      (adaptTier == 0) ? 0.0f
+      : (adaptTier == 2) ? ((fastMotionHoldSec_ > 0.0f) ? 0.022f : 0.042f)
+                         : ((fastMotionHoldSec_ > 0.0f) ? 0.0155f : 0.028f);
+  if (adaptTier > 0 && hasEmittedAny_ && filterAccumDt_ < targetStepSec) {
     for (size_t i = 0; i < kVtsChannelCount; ++i) {
       const size_t pid = static_cast<size_t>(kVtsChannels[i].paramId);
       outParams.v[pid] = emittedValues_[i];
@@ -1093,21 +1119,23 @@ bool VtsUdpTracker::SampleParametersFast(
   const float smooth = ClampF(config_.smoothing, 0.0f, 0.95f);
   const float baseMinCutoff = 0.85f + (1.0f - smooth) * 4.2f;
   const float baseBeta = 0.03f + (1.0f - smooth) * 0.16f;
+  const float deadbandScale = (adaptTier == 0) ? 0.0f : (adaptTier == 2 ? 1.65f : 1.0f);
 
   bool anyChannelUpdated = false;
   for (size_t i = 0; i < kVtsChannelCount; ++i) {
     const auto& def = kVtsChannels[i];
     const float target = targetValues_[i];
+    const float effDeadband = def.deadband * deadbandScale;
 
     if (!hasEmittedAny_) {
       channelFilters_[i].Seed(target);
       emittedValues_[i] = target;
-      channelActive_[i] = 0;
+      channelActive_[i] = (adaptTier == 0) ? 1 : 0;
       settleCounter_[i] = 0;
       anyChannelUpdated = true;
-    } else if (channelActive_[i] == 0) {
+    } else if (adaptTier > 0 && channelActive_[i] == 0) {
       // Settled hysteresis gate: ignore iPhone TrueDepth micro-jitter so resting domains stay bitwise-identical!
-      if (std::fabs(target - emittedValues_[i]) > def.deadband) {
+      if (std::fabs(target - emittedValues_[i]) > effDeadband) {
         channelActive_[i] = 1;
         settleCounter_[i] = 0;
         const float minC =
@@ -1142,8 +1170,9 @@ bool VtsUdpTracker::SampleParametersFast(
       const float filtered = f.Filter(target, stepDt);
       emittedValues_[i] = filtered;
       anyChannelUpdated = true;
-      if (std::fabs(target - filtered) < def.deadband * 0.35f &&
-          std::fabs(filtered - prev) < def.deadband * 0.15f) {
+      if (adaptTier > 0 &&
+          std::fabs(target - filtered) < effDeadband * 0.35f &&
+          std::fabs(filtered - prev) < effDeadband * 0.15f) {
         if (++settleCounter_[i] >= 3) {
           channelActive_[i] = 0;
           settleCounter_[i] = 0;

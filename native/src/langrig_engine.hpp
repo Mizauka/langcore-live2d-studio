@@ -360,6 +360,7 @@ class LangRigEngine {
     bool valid = false;
     uint32_t stableFrames = 0;
     uint32_t unusedFrames = 0;
+    uint32_t cooldownFrames = 0;  // Anti-thrash rebuild cooldown so blinking/breathing never spikes GPU
     uint32_t effectiveDraws = 0;
     size_t candidateStart = 0;
     size_t candidateEnd = 0;
@@ -373,6 +374,7 @@ class LangRigEngine {
       valid = false;
       stableFrames = 0;
       unusedFrames = 0;
+      cooldownFrames = 0;
       effectiveDraws = 0;
     }
   };

@@ -20,6 +20,16 @@ class StudioPrefs {
     this.vtsMouthSensitivity = 1.15,
     this.targetFps = 60,
     this.maxTextureSize = 0,
+    this.resourceProfile = 'balanced',
+    this.cpuPriority = 1,
+    this.gpuPriority = 1,
+    this.deformThreads = 0,
+    this.trackingOptTier = 1,
+    this.partialDeformTier = 1,
+    this.zeroSubmitSkip = true,
+    this.bakeCoMovingStacks = true,
+    this.staticCacheTier = 1,
+    this.renderScale = 1.0,
   });
 
   final String vtsIp;
@@ -32,6 +42,16 @@ class StudioPrefs {
   final double vtsMouthSensitivity;
   final int targetFps;
   final int maxTextureSize;
+  final String resourceProfile;
+  final int cpuPriority;
+  final int gpuPriority;
+  final int deformThreads;
+  final int trackingOptTier;
+  final int partialDeformTier;
+  final bool zeroSubmitSkip;
+  final bool bakeCoMovingStacks;
+  final int staticCacheTier;
+  final double renderScale;
 
   factory StudioPrefs.fromJson(Map<String, dynamic> j) {
     final rawRecent = j['vtsRecentIps'];
@@ -53,6 +73,9 @@ class StudioPrefs {
     final rawPort = (j['vtsPort'] as num?)?.toInt() ?? 21412;
     final rawFps = (j['targetFps'] as num?)?.toInt() ?? 60;
     final rawMaxTex = (j['maxTextureSize'] as num?)?.toInt() ?? 0;
+    final prof = (j['resourceProfile'] ?? 'balanced').toString();
+    final cleanProf =
+        const {'low', 'balanced', 'high', 'custom'}.contains(prof) ? prof : 'balanced';
     return StudioPrefs(
       vtsIp: ip,
       vtsPort: rawPort.clamp(1, 65535),
@@ -64,6 +87,16 @@ class StudioPrefs {
       vtsMouthSensitivity: ((j['vtsMouthSensitivity'] as num?)?.toDouble() ?? 1.15).clamp(0.25, 2.5),
       targetFps: rawFps <= 0 ? 0 : rawFps.clamp(15, 360),
       maxTextureSize: rawMaxTex <= 0 ? 0 : rawMaxTex.clamp(256, 16384),
+      resourceProfile: cleanProf,
+      cpuPriority: ((j['cpuPriority'] as num?)?.toInt() ?? 1).clamp(0, 2),
+      gpuPriority: ((j['gpuPriority'] as num?)?.toInt() ?? 1).clamp(0, 2),
+      deformThreads: ((j['deformThreads'] as num?)?.toInt() ?? 0).clamp(0, 8),
+      trackingOptTier: ((j['trackingOptTier'] as num?)?.toInt() ?? 1).clamp(0, 2),
+      partialDeformTier: ((j['partialDeformTier'] as num?)?.toInt() ?? 1).clamp(0, 2),
+      zeroSubmitSkip: j['zeroSubmitSkip'] != false,
+      bakeCoMovingStacks: j['bakeCoMovingStacks'] != false,
+      staticCacheTier: ((j['staticCacheTier'] as num?)?.toInt() ?? 1).clamp(0, 2),
+      renderScale: ((j['renderScale'] as num?)?.toDouble() ?? 1.0).clamp(0.5, 1.0),
     );
   }
 
@@ -78,6 +111,16 @@ class StudioPrefs {
     'vtsMouthSensitivity': vtsMouthSensitivity,
     'targetFps': targetFps,
     'maxTextureSize': maxTextureSize,
+    'resourceProfile': resourceProfile,
+    'cpuPriority': cpuPriority,
+    'gpuPriority': gpuPriority,
+    'deformThreads': deformThreads,
+    'trackingOptTier': trackingOptTier,
+    'partialDeformTier': partialDeformTier,
+    'zeroSubmitSkip': zeroSubmitSkip,
+    'bakeCoMovingStacks': bakeCoMovingStacks,
+    'staticCacheTier': staticCacheTier,
+    'renderScale': renderScale,
   };
 }
 

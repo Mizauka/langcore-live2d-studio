@@ -248,6 +248,17 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       ..mouthSensitivity = p.vtsMouthSensitivity;
     view.targetFps = p.targetFps;
     view.maxTextureSize = p.maxTextureSize;
+    view.resourceProfile = p.resourceProfile;
+    view.cpuPriority = p.cpuPriority;
+    view.gpuPriority = p.gpuPriority;
+    view.deformThreads = p.deformThreads;
+    view.trackingOptTier = p.trackingOptTier;
+    view.partialDeformTier = p.partialDeformTier;
+    view.zeroSubmitSkip = p.zeroSubmitSkip;
+    view.bakeCoMovingStacks = p.bakeCoMovingStacks;
+    view.staticCacheTier = p.staticCacheTier;
+    view.staticCacheEnabled = p.staticCacheTier > 0;
+    view.renderScale = p.renderScale;
   }
 
   StudioPrefs _snapshotPrefs() => StudioPrefs(
@@ -261,6 +272,16 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
         vtsMouthSensitivity: vtsConfig.mouthSensitivity,
         targetFps: view.targetFps,
         maxTextureSize: view.maxTextureSize,
+        resourceProfile: view.resourceProfile,
+        cpuPriority: view.cpuPriority,
+        gpuPriority: view.gpuPriority,
+        deformThreads: view.deformThreads,
+        trackingOptTier: view.trackingOptTier,
+        partialDeformTier: view.partialDeformTier,
+        zeroSubmitSkip: view.zeroSubmitSkip,
+        bakeCoMovingStacks: view.bakeCoMovingStacks,
+        staticCacheTier: view.staticCacheTier,
+        renderScale: view.renderScale,
       );
 
   Future<void> _savePrefsNow() async {
@@ -516,20 +537,124 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   Future<void> setBakeCoMovingStacks(bool enabled) async {
     if (view.bakeCoMovingStacks == enabled) return;
     view.bakeCoMovingStacks = enabled;
+    view.resourceProfile = 'custom';
     notifyListeners();
     await syncViewToEngine();
     final status = await bridge.getStatus();
     _applyStatusMap(status);
+    await _savePrefsNow();
     notifyListeners();
   }
 
   Future<void> setStaticCacheEnabled(bool enabled) async {
-    if (view.staticCacheEnabled == enabled) return;
-    view.staticCacheEnabled = enabled;
+    await setStaticCacheTier(enabled ? (view.staticCacheTier > 0 ? view.staticCacheTier : 1) : 0);
+  }
+
+  Future<void> setStaticCacheTier(int tier) async {
+    final clean = tier.clamp(0, 2);
+    if (view.staticCacheTier == clean && view.staticCacheEnabled == (clean > 0)) return;
+    view.staticCacheTier = clean;
+    view.staticCacheEnabled = clean > 0;
+    view.resourceProfile = 'custom';
     notifyListeners();
     await syncViewToEngine();
     final status = await bridge.getStatus();
     _applyStatusMap(status);
+    await _savePrefsNow();
+    notifyListeners();
+  }
+
+  Future<void> setPartialDeformTier(int tier) async {
+    final clean = tier.clamp(0, 2);
+    if (view.partialDeformTier == clean) return;
+    view.partialDeformTier = clean;
+    view.resourceProfile = 'custom';
+    notifyListeners();
+    await syncViewToEngine();
+    await _savePrefsNow();
+  }
+
+  Future<void> setTrackingOptTier(int tier) async {
+    final clean = tier.clamp(0, 2);
+    if (view.trackingOptTier == clean) return;
+    view.trackingOptTier = clean;
+    view.resourceProfile = 'custom';
+    notifyListeners();
+    await syncViewToEngine();
+    await _savePrefsNow();
+  }
+
+  Future<void> setZeroSubmitSkip(bool enabled) async {
+    if (view.zeroSubmitSkip == enabled) return;
+    view.zeroSubmitSkip = enabled;
+    view.resourceProfile = 'custom';
+    notifyListeners();
+    await syncViewToEngine();
+    await _savePrefsNow();
+  }
+
+  Future<void> setCpuPriority(int tier) async {
+    final clean = tier.clamp(0, 2);
+    if (view.cpuPriority == clean) return;
+    view.cpuPriority = clean;
+    view.resourceProfile = 'custom';
+    notifyListeners();
+    await syncViewToEngine();
+    await _savePrefsNow();
+  }
+
+  Future<void> setGpuPriority(int tier) async {
+    final clean = tier.clamp(0, 2);
+    if (view.gpuPriority == clean) return;
+    view.gpuPriority = clean;
+    view.resourceProfile = 'custom';
+    notifyListeners();
+    await syncViewToEngine();
+    await _savePrefsNow();
+  }
+
+  Future<void> setDeformThreads(int threads) async {
+    final clean = threads <= 0 ? 0 : threads.clamp(1, 8);
+    if (view.deformThreads == clean) return;
+    view.deformThreads = clean;
+    view.resourceProfile = 'custom';
+    notifyListeners();
+    await syncViewToEngine();
+    await _savePrefsNow();
+  }
+
+  Future<void> setRenderScale(double scale) async {
+    final clean = double.parse(scale.clamp(0.5, 1.0).toStringAsFixed(2));
+    if ((view.renderScale - clean).abs() < 0.005) return;
+    view.renderScale = clean;
+    view.resourceProfile = 'custom';
+    notifyListeners();
+    await syncViewToEngine();
+    await _savePrefsNow();
+  }
+
+  String perfSubTab = 'monitor'; // monitor | tuning
+
+  void setPerfSubTab(String tab) {
+    if (perfSubTab == tab) return;
+    perfSubTab = tab;
+    notifyListeners();
+  }
+
+  Future<void> applyResourceProfile(String profile) async {
+    view.applyResourceProfile(profile);
+    notifyListeners();
+    await bridge.setTargetFps(view.targetFps);
+    await syncViewToEngine();
+    final status = await bridge.getStatus();
+    _applyStatusMap(status);
+    await _savePrefsNow();
+    final msg = switch (profile) {
+      'low' => tr('已切换「低占用 · 游戏优先」：EcoQoS + GPU 让路游戏', 'Switched to Low / Game-Safe: EcoQoS + GPU yield'),
+      'high' => tr('已切换「高响应 · 零跳过」：全量 1:1 面捕与变形', 'Switched to High / Zero-Skip: Full 1:1 tracking & deform'),
+      _ => tr('已切换「均衡推荐」：智能局部刷新 + 平滑 GPU 调度', 'Switched to Balanced: Smart partial deform & smooth GPU'),
+    };
+    toast.show(msg, tone: VlToastTone.info);
     notifyListeners();
   }
 
@@ -655,16 +780,18 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     if (!view.gazeFollowCursor || vtsStatus.receiving) return;
     final gx = nx.clamp(-1.0, 1.0);
     final gy = ny.clamp(-1.0, 1.0);
-    // Micro-deadband (~2-3px) ignores optical mouse sensor jitter without scheduling IPC timers
-    if (_hasDispatchedGaze &&
-        (gx - _lastDispatchedGazeNx).abs() + (gy - _lastDispatchedGazeNy).abs() < 0.004) {
+    final int tier = view.trackingOptTier;
+    // Respect trackingOptTier: 0=off (60Hz zero deadband), 1=balanced (30Hz), 2=eco (20Hz wider deadband)
+    final double deadband = tier == 0 ? 0.0 : (tier == 2 ? 0.009 : 0.004);
+    if (deadband > 0.0 &&
+        _hasDispatchedGaze &&
+        (gx - _lastDispatchedGazeNx).abs() + (gy - _lastDispatchedGazeNy).abs() < deadband) {
       return;
     }
-    // 30 Hz IPC sampling (~33ms) paired with C++ exponential smooth glide on RenderLoop
-    const int kMinIntervalMs = 33;
+    final int minIntervalMs = tier == 0 ? 16 : (tier == 2 ? 50 : 33);
     final int nowMs = _gazeStopwatch.elapsedMilliseconds;
     final int elapsed = nowMs - _lastGazeDispatchMs;
-    if (elapsed >= kMinIntervalMs) {
+    if (elapsed >= minIntervalMs) {
       _gazeTrailingTimer?.cancel();
       _gazeTrailingTimer = null;
       _hasPendingGaze = false;
@@ -674,7 +801,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     _pendingGazeX = gx;
     _pendingGazeY = gy;
     _hasPendingGaze = true;
-    _gazeTrailingTimer ??= Timer(Duration(milliseconds: kMinIntervalMs - elapsed), () {
+    _gazeTrailingTimer ??= Timer(Duration(milliseconds: minIntervalMs - elapsed), () {
       _gazeTrailingTimer = null;
       if (_hasPendingGaze) {
         _hasPendingGaze = false;
@@ -1105,11 +1232,65 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     if (patch['renderPaused'] is bool) {
       view.renderPaused = patch['renderPaused'] as bool;
     }
+    bool customOverride = false;
+    if (patch['resourceProfile'] is String) {
+      final rp = (patch['resourceProfile'] as String).trim();
+      if (rp == 'low' || rp == 'balanced' || rp == 'high') {
+        view.applyResourceProfile(rp);
+      } else if (rp == 'custom') {
+        view.resourceProfile = 'custom';
+      }
+    }
     if (patch['bakeCoMovingStacks'] is bool) {
       view.bakeCoMovingStacks = patch['bakeCoMovingStacks'] as bool;
+      customOverride = true;
     }
-    if (patch['staticCacheEnabled'] is bool) {
+    if (patch['staticCacheTier'] is num) {
+      view.staticCacheTier = (patch['staticCacheTier'] as num).toInt().clamp(0, 2);
+      view.staticCacheEnabled = view.staticCacheTier > 0;
+      customOverride = true;
+    } else if (patch['staticCacheEnabled'] is bool) {
       view.staticCacheEnabled = patch['staticCacheEnabled'] as bool;
+      view.staticCacheTier = view.staticCacheEnabled
+          ? (view.staticCacheTier > 0 ? view.staticCacheTier : 1)
+          : 0;
+      customOverride = true;
+    }
+    if (patch['partialDeformTier'] is num) {
+      view.partialDeformTier = (patch['partialDeformTier'] as num).toInt().clamp(0, 2);
+      customOverride = true;
+    }
+    if (patch['trackingOptTier'] is num) {
+      view.trackingOptTier = (patch['trackingOptTier'] as num).toInt().clamp(0, 2);
+      customOverride = true;
+    }
+    if (patch['zeroSubmitSkip'] is bool) {
+      view.zeroSubmitSkip = patch['zeroSubmitSkip'] as bool;
+      customOverride = true;
+    }
+    if (patch['cpuPriority'] is num) {
+      view.cpuPriority = (patch['cpuPriority'] as num).toInt().clamp(0, 2);
+      customOverride = true;
+    }
+    if (patch['gpuPriority'] is num) {
+      view.gpuPriority = (patch['gpuPriority'] as num).toInt().clamp(0, 2);
+      customOverride = true;
+    }
+    if (patch['deformThreads'] is num) {
+      final dt = (patch['deformThreads'] as num).toInt();
+      view.deformThreads = dt <= 0 ? 0 : dt.clamp(1, 8);
+      customOverride = true;
+    }
+    if (patch['renderScale'] is num) {
+      view.renderScale = (patch['renderScale'] as num).toDouble().clamp(0.5, 1.0);
+      customOverride = true;
+    }
+    if (customOverride && patch.containsKey('resourceProfile') && patch['resourceProfile'] != 'custom') {
+      view.resourceProfile = 'custom';
+    }
+    if (patch['perfSubTab'] is String) {
+      final st = (patch['perfSubTab'] as String).trim();
+      if (st == 'monitor' || st == 'tuning') perfSubTab = st;
     }
     final fpsRaw = patch['targetFps'] ?? patch['fps'];
     if (fpsRaw is num) {

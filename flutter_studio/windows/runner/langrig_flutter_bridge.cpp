@@ -313,22 +313,90 @@ struct LangRigFlutterBridge::Impl {
   std::atomic<float> gpu_util_pct{0.0f};
   std::atomic<bool> render_paused{false};
 
-  // Non-blocking 4-slot D3D11 hardware GPU timestamp query ring (ZERO GPU stall!)
+  // Non-blocking 8-slot D3D11 hardware GPU timestamp query ring (ZERO GPU stall!)
+  // + 5-sample sliding median filter to reject single-frame WDDM preemption outliers!
   struct GpuTimerSlot {
     ComPtr<ID3D11Query> disjoint;
     ComPtr<ID3D11Query> start;
     ComPtr<ID3D11Query> end;
     bool in_flight = false;
   };
-  static constexpr size_t kGpuTimerSlots = 4;
+  static constexpr size_t kGpuTimerSlots = 8;
   std::array<GpuTimerSlot, kGpuTimerSlots> gpu_timers_{};
   size_t gpu_timer_write_idx_ = 0;
+  std::array<double, 9> gpu_ms_ring_{};
+  size_t gpu_ms_ring_count_ = 0;
+  size_t gpu_ms_ring_pos_ = 0;
+  bool gpu_ms_initialized_ = false;
   double gpu_busy_window_ms_ = 0.0;
+  double smooth_pres_fps_ = 0.0;
+  std::atomic<float> stage_render_scale{1.0f};
 
-  // Lightweight process CPU% & RAM/System Memory metrics (sampled every ~0.75s)
-  mutable bool cpu_sample_init_ = false;
-  mutable LONGLONG last_cpu_wall_qpc_ = 0;
-  mutable uint64_t last_proc_cpu_100ns_ = 0;
+  // OS-native resource allocation & optimization controls (avoid fighting with games/OBS!)
+  std::string resource_profile = "balanced";  // low | balanced | high | custom
+  std::atomic<int> cpu_priority_tier{1};      // 0 = eco (BELOW_NORMAL + EcoQoS), 1 = normal, 2 = high
+  std::atomic<int> gpu_priority_tier{1};      // 0 = low (DXGI -4, yield to games), 1 = normal (0), 2 = high (+2)
+  std::atomic<int> tracking_opt_tier{1};      // 0 = off (1:1 full), 1 = balanced, 2 = eco
+  std::atomic<bool> zero_submit_skip{true};   // Skip D3D11 draw/present on zero-visual-change frames
+  int applied_render_cpu_tier_ = -1;
+
+  static void ApplyThreadQoS(HANDLE hThread, int tier) {
+    if (!hThread) return;
+    const int clamped = std::clamp(tier, 0, 2);
+    const int winPrio =
+        (clamped == 0) ? THREAD_PRIORITY_BELOW_NORMAL
+        : (clamped == 2) ? THREAD_PRIORITY_ABOVE_NORMAL
+                         : THREAD_PRIORITY_NORMAL;
+    ::SetThreadPriority(hThread, winPrio);
+
+    // Windows 10/11 EcoQoS: keeps avatar render thread on efficiency cores / secondary CCD
+    // so foreground 3D games keep full boost clocks and L3 cache when cpuPriority == eco!
+    struct LocalPowerThrottlingState {
+      ULONG Version;
+      ULONG ControlMask;
+      ULONG StateMask;
+    };
+    using SetThreadInfoFn = BOOL(WINAPI*)(HANDLE, INT, LPVOID, DWORD);
+    static const SetThreadInfoFn pSetThreadInfo = []() -> SetThreadInfoFn {
+      HMODULE hK32 = ::GetModuleHandleW(L"kernel32.dll");
+      return hK32 ? reinterpret_cast<SetThreadInfoFn>(::GetProcAddress(hK32, "SetThreadInformation"))
+                  : nullptr;
+    }();
+    if (pSetThreadInfo) {
+      LocalPowerThrottlingState pts = {};
+      pts.Version = 1;      // THREAD_POWER_THROTTLING_CURRENT_VERSION
+      pts.ControlMask = 1;  // THREAD_POWER_THROTTLING_EXECUTION_SPEED
+      pts.StateMask = (clamped == 0) ? 1u : 0u;
+      pSetThreadInfo(hThread, 3 /* ThreadPowerThrottling */, &pts, sizeof(pts));
+    }
+  }
+
+  void ApplyGpuPriorityLocked() {
+    if (!d3d_device) return;
+    const int tier = std::clamp(gpu_priority_tier.load(std::memory_order_relaxed), 0, 2);
+    const INT dxgiPrio = (tier == 0) ? -4 : (tier == 2 ? 2 : 0);
+    const UINT maxLatency = (tier == 2) ? 2u : 1u;  // MaxLatency=1 prevents multi-frame GPU burst spikes!
+    ComPtr<IDXGIDevice1> dxgiDev1;
+    if (SUCCEEDED(d3d_device.As(&dxgiDev1)) && dxgiDev1) {
+      dxgiDev1->SetGPUThreadPriority(dxgiPrio);
+      dxgiDev1->SetMaximumFrameLatency(maxLatency);
+    } else {
+      ComPtr<IDXGIDevice> dxgiDev;
+      if (SUCCEEDED(d3d_device.As(&dxgiDev)) && dxgiDev) {
+        dxgiDev->SetGPUThreadPriority(dxgiPrio);
+      }
+    }
+  }
+
+  // Lightweight process CPU% (2-second rolling window eliminates 15.6ms kernel tick quantization!)
+  // & RAM/System Memory metrics
+  struct CpuSnap {
+    LONGLONG qpc = 0;
+    uint64_t proc100ns = 0;
+  };
+  mutable std::array<CpuSnap, 6> cpu_hist_{};
+  mutable size_t cpu_hist_count_ = 0;
+  mutable size_t cpu_hist_head_ = 0;
   mutable int logical_cpu_cores_ = 1;
   mutable double last_proc_cpu_pct_ = 0.0;
   mutable double last_proc_cpu_1c_pct_ = 0.0;
@@ -351,6 +419,10 @@ struct LangRigFlutterBridge::Impl {
       d3d_device->CreateQuery(&td, &s.end);
     }
     gpu_timer_write_idx_ = 0;
+    gpu_ms_ring_.fill(0.0);
+    gpu_ms_ring_count_ = 0;
+    gpu_ms_ring_pos_ = 0;
+    gpu_ms_initialized_ = false;
     gpu_busy_window_ms_ = 0.0;
   }
 
@@ -377,9 +449,24 @@ struct LangRigFlutterBridge::Impl {
       if (!disj.Disjoint && disj.Frequency > 0 && tEnd >= tStart) {
         const double ms = (static_cast<double>(tEnd - tStart) * 1000.0) / static_cast<double>(disj.Frequency);
         if (ms >= 0.0 && ms < 250.0) {
-          gpu_busy_window_ms_ += ms;
-          const float prev = avg_gpu_ms.load(std::memory_order_relaxed);
-          avg_gpu_ms.store(prev * 0.85f + static_cast<float>(ms) * 0.15f, std::memory_order_relaxed);
+          gpu_ms_ring_[gpu_ms_ring_pos_] = ms;
+          gpu_ms_ring_pos_ = (gpu_ms_ring_pos_ + 1) % gpu_ms_ring_.size();
+          if (gpu_ms_ring_count_ < gpu_ms_ring_.size()) gpu_ms_ring_count_++;
+
+          // Median-of-9 filter cleanly rejects single-frame WDDM/DWM preemption stalls & P-state jitter
+          // while preserving exact sustained GPU execution cost!
+          std::array<double, 9> sorted = gpu_ms_ring_;
+          std::sort(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(gpu_ms_ring_count_));
+          const double medMs = sorted[gpu_ms_ring_count_ / 2];
+
+          gpu_busy_window_ms_ += medMs;
+          if (!gpu_ms_initialized_) {
+            avg_gpu_ms.store(static_cast<float>(medMs), std::memory_order_relaxed);
+            gpu_ms_initialized_ = true;
+          } else {
+            const float prev = avg_gpu_ms.load(std::memory_order_relaxed);
+            avg_gpu_ms.store(prev * 0.85f + static_cast<float>(medMs) * 0.15f, std::memory_order_relaxed);
+          }
         }
       }
     }
@@ -405,19 +492,27 @@ struct LangRigFlutterBridge::Impl {
       const uint64_t k100 = (static_cast<uint64_t>(ftKernel.dwHighDateTime) << 32) | ftKernel.dwLowDateTime;
       const uint64_t u100 = (static_cast<uint64_t>(ftUser.dwHighDateTime) << 32) | ftUser.dwLowDateTime;
       const uint64_t total100 = k100 + u100;
-      if (cpu_sample_init_) {
-        const double wallSec = (nowQpc.QuadPart - last_cpu_wall_qpc_) * kQpcToSec;
-        if (wallSec >= 0.15) {
-          const double procSec = static_cast<double>(total100 - last_proc_cpu_100ns_) * 1e-7;
+      if (cpu_hist_count_ == 0) {
+        cpu_hist_[0] = {nowQpc.QuadPart, total100};
+        cpu_hist_count_ = 1;
+        cpu_hist_head_ = 1;
+      } else {
+        const size_t newestIdx = (cpu_hist_head_ + cpu_hist_.size() - 1) % cpu_hist_.size();
+        const double sinceNewest = (nowQpc.QuadPart - cpu_hist_[newestIdx].qpc) * kQpcToSec;
+        if (sinceNewest >= 0.45) {
+          cpu_hist_[cpu_hist_head_] = {nowQpc.QuadPart, total100};
+          cpu_hist_head_ = (cpu_hist_head_ + 1) % cpu_hist_.size();
+          if (cpu_hist_count_ < cpu_hist_.size()) cpu_hist_count_++;
+        }
+        // Compute CPU% across the oldest snapshot in the ~2.0s rolling window to completely eliminate
+        // 15.625ms Windows kernel timer tick quantization (no 0.00% <-> 2.04% jumps!)
+        const size_t oldestIdx = (cpu_hist_count_ < cpu_hist_.size()) ? 0 : cpu_hist_head_;
+        const double wallSec = (nowQpc.QuadPart - cpu_hist_[oldestIdx].qpc) * kQpcToSec;
+        if (wallSec >= 0.40 && total100 >= cpu_hist_[oldestIdx].proc100ns) {
+          const double procSec = static_cast<double>(total100 - cpu_hist_[oldestIdx].proc100ns) * 1e-7;
           last_proc_cpu_1c_pct_ = std::clamp((procSec / wallSec) * 100.0, 0.0, 100.0 * kLogicalCores);
           last_proc_cpu_pct_ = std::clamp(last_proc_cpu_1c_pct_ / static_cast<double>(kLogicalCores), 0.0, 100.0);
-          last_cpu_wall_qpc_ = nowQpc.QuadPart;
-          last_proc_cpu_100ns_ = total100;
         }
-      } else {
-        cpu_sample_init_ = true;
-        last_cpu_wall_qpc_ = nowQpc.QuadPart;
-        last_proc_cpu_100ns_ = total100;
       }
     }
 
@@ -520,10 +615,14 @@ struct LangRigFlutterBridge::Impl {
         gaze_glide_accum_dt = 0.0f;
       } else {
         gaze_glide_accum_dt += dt;
+        const int trackTier = tracking_opt_tier.load(std::memory_order_relaxed);
         const float distDeg =
             std::fabs(gaze_target_ax - gaze_cur_ax) + std::fabs(gaze_target_ay - gaze_cur_ay);
-        const float stepInterval = (distDeg > 2.2f) ? 0.0155f : 0.028f;  // 60Hz sweep / 35Hz gentle drift
-        if (gaze_glide_accum_dt < stepInterval) {
+        const float stepInterval =
+            (trackTier == 0) ? 0.0f  // Full-rate every frame (zero skipping)
+            : (trackTier == 2) ? ((distDeg > 2.8f) ? 0.025f : 0.042f)   // 24-40 Hz eco
+                               : ((distDeg > 2.2f) ? 0.0155f : 0.028f); // 35-60 Hz balanced
+        if (trackTier > 0 && gaze_glide_accum_dt < stepInterval) {
           return;
         }
         const float stepDt = std::min(0.05f, gaze_glide_accum_dt);
@@ -797,6 +896,9 @@ struct LangRigFlutterBridge::Impl {
       rig.PatchLivePerfIntoJson(vram_json);
     }
 
+    const int pTier = std::clamp(view_cfg.partialDeformTier, 0, 2);
+    const int ambHz = (pTier == 0) ? 0 : (pTier == 2 ? 21 : 30);
+    const int fastHz = (pTier == 0) ? 0 : (pTier == 2 ? 45 : 60);
     const json vts_json = vts.GetStatusJson();
     const json perf_json = {
         {"fps", r1(fps)},
@@ -827,11 +929,21 @@ struct LangRigFlutterBridge::Impl {
         {"vtsFilterHz", vts_json.value("filterHz", 0)},
         {"gazeIpcHz", r1(gaze_ipc_hz.load(std::memory_order_relaxed))},
         {"gazeGlideHz", r1(gaze_glide_hz.load(std::memory_order_relaxed))},
-        {"ambientHz", 30},
-        {"fastPhysicsHz", 60},
+        {"ambientHz", ambHz},
+        {"fastPhysicsHz", fastHz},
         {"deformedParts", vram_json.value("lastDeformedParts", 0)},
         {"deformedVerts", vram_json.value("lastDeformedVerts", 0)},
         {"totalVertices", vram_json.value("totalVertices", 0)},
+        {"resourceProfile", resource_profile},
+        {"cpuPriority", cpu_priority_tier.load(std::memory_order_relaxed)},
+        {"gpuPriority", gpu_priority_tier.load(std::memory_order_relaxed)},
+        {"deformThreads", view_cfg.deformThreads},
+        {"trackingOptTier", tracking_opt_tier.load(std::memory_order_relaxed)},
+        {"partialDeformTier", pTier},
+        {"zeroSubmitSkip", zero_submit_skip.load(std::memory_order_relaxed)},
+        {"staticCacheTier", view_cfg.staticCacheTier},
+        {"renderScale", r2(stage_render_scale.load(std::memory_order_relaxed))},
+        {"gpuIdleClockLikely", (gpu_ms >= 1.2f && pres_fps <= 75.0f)},
     };
     return json{
         {"engine", rig.GetStatusJson(fps)},
@@ -928,9 +1040,10 @@ struct LangRigFlutterBridge::Impl {
     // Harvest any previously completed async GPU timestamp queries (non-blocking!)
     HarvestGpuTimersLocked();
 
-    // Dirty-Frame Zero-Submit Skip: when avatar & view are 100% unchanged and no OBS outputs need
-    // fresh frames, skip D3D11 drawing & Present/MarkTextureFrameAvailable completely (~0.03% CPU)!
-    if (!force_stage_present && !stage_force_present && !rig.LastFrameVisualChanged() &&
+    // Dirty-Frame Zero-Submit Skip (user-toggleable!): when enabled and avatar & view are 100%
+    // unchanged with no OBS outputs active, skip D3D11 drawing & Present completely (~0.03% CPU)!
+    if (zero_submit_skip.load(std::memory_order_relaxed) &&
+        !force_stage_present && !stage_force_present && !rig.LastFrameVisualChanged() &&
         !need_spout && !need_obs_win) {
       return false;
     }
@@ -1103,6 +1216,11 @@ struct LangRigFlutterBridge::Impl {
 
     while (render_running.load(std::memory_order_acquire) &&
            !shutting_down.load(std::memory_order_acquire)) {
+      const int want_cpu_tier = cpu_priority_tier.load(std::memory_order_relaxed);
+      if (want_cpu_tier != applied_render_cpu_tier_) {
+        ApplyThreadQoS(::GetCurrentThread(), want_cpu_tier);
+        applied_render_cpu_tier_ = want_cpu_tier;
+      }
       LARGE_INTEGER frame_start = {};
       ::QueryPerformanceCounter(&frame_start);
 
@@ -1184,9 +1302,9 @@ struct LangRigFlutterBridge::Impl {
           current_fps.store(
               should_render_any ? static_cast<float>(fps_frames / fps_elapsed) : 0.0f,
               std::memory_order_relaxed);
-          presented_fps.store(
-              should_render_any ? static_cast<float>(presented_frames / fps_elapsed) : 0.0f,
-              std::memory_order_relaxed);
+          const float pres_fps_val =
+              should_render_any ? static_cast<float>(presented_frames / fps_elapsed) : 0.0f;
+          presented_fps.store(pres_fps_val, std::memory_order_relaxed);
           deform_hz.store(
               should_render_any ? static_cast<float>(deform_frames / fps_elapsed) : 0.0f,
               std::memory_order_relaxed);
@@ -1198,14 +1316,28 @@ struct LangRigFlutterBridge::Impl {
           gaze_glide_hz.store(static_cast<float>(gaze_glide_counter / fps_elapsed), std::memory_order_relaxed);
           gaze_glide_counter = 0;
 
-          const double gpu_pct = std::clamp((gpu_busy_window_ms_ / (fps_elapsed * 1000.0)) * 100.0, 0.0, 100.0);
-          gpu_util_pct.store(static_cast<float>(gpu_pct), std::memory_order_relaxed);
           if (presented_frames == 0) {
             avg_gpu_ms.store(avg_gpu_ms.load(std::memory_order_relaxed) * 0.5f, std::memory_order_relaxed);
             avg_render_ms.store(avg_render_ms.load(std::memory_order_relaxed) * 0.5f, std::memory_order_relaxed);
             avg_deform_ms.store(avg_deform_ms.load(std::memory_order_relaxed) * 0.5f, std::memory_order_relaxed);
             avg_draw_ms.store(avg_draw_ms.load(std::memory_order_relaxed) * 0.5f, std::memory_order_relaxed);
             avg_present_ms.store(avg_present_ms.load(std::memory_order_relaxed) * 0.5f, std::memory_order_relaxed);
+            smooth_pres_fps_ *= 0.5;
+            gpu_util_pct.store(gpu_util_pct.load(std::memory_order_relaxed) * 0.5f, std::memory_order_relaxed);
+          } else {
+            // Smooth 1.5s rolling presented-FPS + 9-sample median GPU ms prevents brief 0.2s auto-blink
+            // bursts and P8/P5 clock boundary transitions from creating erratic 1% <-> 11% sawtooth spikes!
+            smooth_pres_fps_ = (smooth_pres_fps_ <= 0.1)
+                ? static_cast<double>(pres_fps_val)
+                : (smooth_pres_fps_ * 0.72 + static_cast<double>(pres_fps_val) * 0.28);
+            const double raw_gpu_pct = std::clamp(
+                (static_cast<double>(avg_gpu_ms.load(std::memory_order_relaxed)) * smooth_pres_fps_) / 10.0,
+                0.0, 100.0);
+            const float prev_gpu_pct = gpu_util_pct.load(std::memory_order_relaxed);
+            const float smooth_gpu_pct = (prev_gpu_pct <= 0.01f)
+                ? static_cast<float>(raw_gpu_pct)
+                : static_cast<float>(prev_gpu_pct * 0.78 + raw_gpu_pct * 0.22);
+            gpu_util_pct.store(smooth_gpu_pct, std::memory_order_relaxed);
           }
           gpu_busy_window_ms_ = 0.0;
 
@@ -1335,6 +1467,7 @@ struct LangRigFlutterBridge::Impl {
       }
       CacheAdapterInfoLocked();
       InitGpuTimersLocked();
+      ApplyGpuPriorityLocked();
       const fs::path exe_dir = GetExecutableDirectory();
       if (!rig.Initialize(d3d_device.Get(), d3d_context.Get(),
                           exe_dir.wstring(), w, h)) {
@@ -1807,8 +1940,48 @@ struct LangRigFlutterBridge::Impl {
         view_cfg.renderPaused = j.value("renderPaused", view_cfg.renderPaused);
         view_cfg.bakeCoMovingStacks =
             j.value("bakeCoMovingStacks", view_cfg.bakeCoMovingStacks);
-        view_cfg.staticCacheEnabled =
-            j.value("staticCacheEnabled", view_cfg.staticCacheEnabled);
+        if (j.contains("staticCacheTier") && j["staticCacheTier"].is_number()) {
+          view_cfg.staticCacheTier = std::clamp(j["staticCacheTier"].get<int>(), 0, 2);
+          view_cfg.staticCacheEnabled = (view_cfg.staticCacheTier > 0);
+        } else if (j.contains("staticCacheEnabled") && j["staticCacheEnabled"].is_boolean()) {
+          view_cfg.staticCacheEnabled = j["staticCacheEnabled"].get<bool>();
+          view_cfg.staticCacheTier = view_cfg.staticCacheEnabled
+                                         ? (view_cfg.staticCacheTier > 0 ? view_cfg.staticCacheTier : 1)
+                                         : 0;
+        }
+        if (j.contains("partialDeformTier") && j["partialDeformTier"].is_number()) {
+          view_cfg.partialDeformTier = std::clamp(j["partialDeformTier"].get<int>(), 0, 2);
+        }
+        if (j.contains("zeroSubmitSkip") && j["zeroSubmitSkip"].is_boolean()) {
+          view_cfg.zeroSubmitSkip = j["zeroSubmitSkip"].get<bool>();
+          zero_submit_skip.store(view_cfg.zeroSubmitSkip, std::memory_order_relaxed);
+        }
+        if (j.contains("deformThreads") && j["deformThreads"].is_number()) {
+          view_cfg.deformThreads = std::clamp(j["deformThreads"].get<int>(), 0, 8);
+        }
+        if (j.contains("trackingOptTier") && j["trackingOptTier"].is_number()) {
+          const int tTier = std::clamp(j["trackingOptTier"].get<int>(), 0, 2);
+          tracking_opt_tier.store(tTier, std::memory_order_relaxed);
+          vts.SetAdaptiveTier(tTier);
+        }
+        if (j.contains("cpuPriority") && j["cpuPriority"].is_number()) {
+          cpu_priority_tier.store(std::clamp(j["cpuPriority"].get<int>(), 0, 2),
+                                  std::memory_order_relaxed);
+        }
+        if (j.contains("gpuPriority") && j["gpuPriority"].is_number()) {
+          gpu_priority_tier.store(std::clamp(j["gpuPriority"].get<int>(), 0, 2),
+                                  std::memory_order_relaxed);
+          ApplyGpuPriorityLocked();
+        }
+        if (j.contains("resourceProfile") && j["resourceProfile"].is_string()) {
+          resource_profile = j["resourceProfile"].get<std::string>();
+        }
+        if (j.contains("renderScale") && j["renderScale"].is_number()) {
+          const float rs = std::clamp(j["renderScale"].get<float>(), 0.5f, 1.0f);
+          stage_render_scale.store(rs, std::memory_order_relaxed);
+          native_stage.SetRenderScale(rs);
+          stage_force_present = true;
+        }
         render_paused.store(view_cfg.renderPaused, std::memory_order_relaxed);
         if (j.contains("bgHex") && j["bgHex"].is_string()) {
           ParseHexColorRgb(j["bgHex"].get<std::string>(), view_cfg.bgR,

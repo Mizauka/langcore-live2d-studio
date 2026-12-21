@@ -270,6 +270,7 @@ class VtsStatus {
     this.pps = 0,
     this.parsedPps = 0,
     this.filterHz = 0,
+    this.adaptiveTier = 1,
     this.pcIps = const [],
     this.lastError,
   });
@@ -283,6 +284,7 @@ class VtsStatus {
   final int pps;
   final int parsedPps;
   final int filterHz;
+  final int adaptiveTier;
   final List<String> pcIps;
   final String? lastError;
 
@@ -300,6 +302,7 @@ class VtsStatus {
       pps: (j['pps'] as num?)?.toInt() ?? 0,
       parsedPps: (j['parsedPps'] as num?)?.toInt() ?? 0,
       filterHz: (j['filterHz'] as num?)?.toInt() ?? 0,
+      adaptiveTier: (j['adaptiveTier'] as num?)?.toInt() ?? 1,
       pcIps: ips,
       lastError: j['lastError']?.toString(),
     );
@@ -315,6 +318,7 @@ class VtsStatus {
     'pps': pps,
     'parsedPps': parsedPps,
     'filterHz': filterHz,
+    'adaptiveTier': adaptiveTier,
     'pcIps': pcIps,
     'lastError': lastError,
   };
@@ -355,6 +359,16 @@ class PerfTelemetry {
     this.deformedParts = 0,
     this.deformedVerts = 0,
     this.totalVertices = 0,
+    this.resourceProfile = 'balanced',
+    this.cpuPriority = 1,
+    this.gpuPriority = 1,
+    this.deformThreads = 0,
+    this.trackingOptTier = 1,
+    this.partialDeformTier = 1,
+    this.zeroSubmitSkip = true,
+    this.staticCacheTier = 1,
+    this.renderScale = 1.0,
+    this.gpuIdleClockLikely = false,
   });
 
   final double fps;
@@ -390,6 +404,16 @@ class PerfTelemetry {
   final int deformedParts;
   final int deformedVerts;
   final int totalVertices;
+  final String resourceProfile;
+  final int cpuPriority;
+  final int gpuPriority;
+  final int deformThreads;
+  final int trackingOptTier;
+  final int partialDeformTier;
+  final bool zeroSubmitSkip;
+  final int staticCacheTier;
+  final double renderScale;
+  final bool gpuIdleClockLikely;
 
   factory PerfTelemetry.fromJson(Map<String, dynamic> j) => PerfTelemetry(
     fps: (j['fps'] as num?)?.toDouble() ?? 0.0,
@@ -425,6 +449,16 @@ class PerfTelemetry {
     deformedParts: (j['deformedParts'] as num?)?.toInt() ?? 0,
     deformedVerts: (j['deformedVerts'] as num?)?.toInt() ?? 0,
     totalVertices: (j['totalVertices'] as num?)?.toInt() ?? 0,
+    resourceProfile: (j['resourceProfile'] ?? 'balanced').toString(),
+    cpuPriority: (j['cpuPriority'] as num?)?.toInt() ?? 1,
+    gpuPriority: (j['gpuPriority'] as num?)?.toInt() ?? 1,
+    deformThreads: (j['deformThreads'] as num?)?.toInt() ?? 0,
+    trackingOptTier: (j['trackingOptTier'] as num?)?.toInt() ?? 1,
+    partialDeformTier: (j['partialDeformTier'] as num?)?.toInt() ?? 1,
+    zeroSubmitSkip: j['zeroSubmitSkip'] != false,
+    staticCacheTier: (j['staticCacheTier'] as num?)?.toInt() ?? 1,
+    renderScale: (j['renderScale'] as num?)?.toDouble() ?? 1.0,
+    gpuIdleClockLikely: j['gpuIdleClockLikely'] == true,
   );
 
   Map<String, dynamic> toJson() => {
@@ -461,6 +495,16 @@ class PerfTelemetry {
     'deformedParts': deformedParts,
     'deformedVerts': deformedVerts,
     'totalVertices': totalVertices,
+    'resourceProfile': resourceProfile,
+    'cpuPriority': cpuPriority,
+    'gpuPriority': gpuPriority,
+    'deformThreads': deformThreads,
+    'trackingOptTier': trackingOptTier,
+    'partialDeformTier': partialDeformTier,
+    'zeroSubmitSkip': zeroSubmitSkip,
+    'staticCacheTier': staticCacheTier,
+    'renderScale': renderScale,
+    'gpuIdleClockLikely': gpuIdleClockLikely,
   };
 }
 
@@ -642,6 +686,7 @@ class PhysicsSettings {
 
 const List<int> kTargetFpsPresets = [30, 60, 90, 120, 144, 240, 0];
 const List<int> kMaxTextureSizePresets = [0, 4096, 2048, 1024];
+const List<int> kDeformThreadPresets = [1, 2, 4, 0];
 
 class ViewSettings {
   ViewSettings({
@@ -655,6 +700,15 @@ class ViewSettings {
     this.renderPaused = false,
     this.bakeCoMovingStacks = true,
     this.staticCacheEnabled = true,
+    this.staticCacheTier = 1,
+    this.partialDeformTier = 1,
+    this.trackingOptTier = 1,
+    this.zeroSubmitSkip = true,
+    this.resourceProfile = 'balanced',
+    this.cpuPriority = 1,
+    this.gpuPriority = 1,
+    this.deformThreads = 0,
+    this.renderScale = 1.0,
     this.targetFps = 60,
     this.maxTextureSize = 0,
   });
@@ -669,8 +723,61 @@ class ViewSettings {
   bool renderPaused;
   bool bakeCoMovingStacks;
   bool staticCacheEnabled;
+  int staticCacheTier;    // 0=off, 1=balanced (anti-thrash), 2=aggressive (4K)
+  int partialDeformTier;  // 0=off (full every frame), 1=balanced (14-domain), 2=eco
+  int trackingOptTier;    // 0=off (1:1 zero skip), 1=balanced, 2=eco
+  bool zeroSubmitSkip;
+  String resourceProfile; // low | balanced | high | custom
+  int cpuPriority;        // 0=eco (BELOW_NORMAL+EcoQoS), 1=normal, 2=high
+  int gpuPriority;        // 0=low (DXGI -4 game-safe), 1=normal (0), 2=high (+2)
+  int deformThreads;      // 0=auto, 1=single-thread, 2, 4
+  double renderScale;     // 0.75 / 0.85 / 1.0 (hardware DComp scaling)
   int targetFps;
   int maxTextureSize;
+
+  void applyResourceProfile(String profile) {
+    switch (profile) {
+      case 'low':
+        resourceProfile = 'low';
+        cpuPriority = 0;        // BELOW_NORMAL + Win11 EcoQoS (yield to games)
+        gpuPriority = 0;        // DXGI -4 + MaxLatency=1 (never fight game GPU queue)
+        deformThreads = 1;      // Single-thread (zero worker core stealing)
+        trackingOptTier = 2;    // Eco adaptive tracking
+        partialDeformTier = 2;  // Eco 14-domain partial refresh
+        zeroSubmitSkip = true;
+        bakeCoMovingStacks = true;
+        staticCacheTier = 1;
+        staticCacheEnabled = true;
+        renderScale = 0.75;     // 44% less GPU pixel fillrate while gaming
+        targetFps = 60;
+      case 'high':
+        resourceProfile = 'high';
+        cpuPriority = 2;        // ABOVE_NORMAL
+        gpuPriority = 2;        // DXGI +2
+        deformThreads = 0;      // Auto multi-thread
+        trackingOptTier = 0;    // OFF: full 1:1 VTS/mouse sampling (zero skip!)
+        partialDeformTier = 0;  // OFF: full 83-part every-frame deform
+        zeroSubmitSkip = false; // Constant submit every frame
+        bakeCoMovingStacks = true;
+        staticCacheTier = 0;    // Single-pass direct draw (zero band capture bursts)
+        staticCacheEnabled = false;
+        renderScale = 1.0;
+        if (targetFps > 0 && targetFps < 120) targetFps = 120;
+      case 'balanced':
+      default:
+        resourceProfile = 'balanced';
+        cpuPriority = 1;        // NORMAL
+        gpuPriority = 1;        // DXGI 0 + MaxLatency=1
+        deformThreads = 2;      // Light concurrency
+        trackingOptTier = 1;    // Balanced adaptive tracking
+        partialDeformTier = 1;  // Balanced 14-domain partial refresh
+        zeroSubmitSkip = true;
+        bakeCoMovingStacks = true;
+        staticCacheTier = 1;    // Anti-thrash static cache
+        staticCacheEnabled = true;
+        renderScale = 1.0;
+    }
+  }
 
   Map<String, dynamic> toEngineJson({
     required String valanceBgHex,
@@ -694,7 +801,16 @@ class ViewSettings {
       'head9AxisEnabled': head9AxisEnabled,
       'renderPaused': renderPaused,
       'bakeCoMovingStacks': bakeCoMovingStacks,
-      'staticCacheEnabled': staticCacheEnabled,
+      'staticCacheEnabled': staticCacheTier > 0,
+      'staticCacheTier': staticCacheTier,
+      'partialDeformTier': partialDeformTier,
+      'trackingOptTier': trackingOptTier,
+      'zeroSubmitSkip': zeroSubmitSkip,
+      'resourceProfile': resourceProfile,
+      'cpuPriority': cpuPriority,
+      'gpuPriority': gpuPriority,
+      'deformThreads': deformThreads,
+      'renderScale': renderScale,
       'targetFps': targetFps,
       'maxTextureSize': maxTextureSize,
     };
@@ -710,7 +826,16 @@ class ViewSettings {
     'gazeFollowCursor': gazeFollowCursor,
     'renderPaused': renderPaused,
     'bakeCoMovingStacks': bakeCoMovingStacks,
-    'staticCacheEnabled': staticCacheEnabled,
+    'staticCacheEnabled': staticCacheTier > 0,
+    'staticCacheTier': staticCacheTier,
+    'partialDeformTier': partialDeformTier,
+    'trackingOptTier': trackingOptTier,
+    'zeroSubmitSkip': zeroSubmitSkip,
+    'resourceProfile': resourceProfile,
+    'cpuPriority': cpuPriority,
+    'gpuPriority': gpuPriority,
+    'deformThreads': deformThreads,
+    'renderScale': renderScale,
     'targetFps': targetFps,
     'maxTextureSize': maxTextureSize,
   };

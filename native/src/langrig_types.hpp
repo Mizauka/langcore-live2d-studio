@@ -697,6 +697,10 @@ struct ViewConfig {
   bool renderPaused = false;
   bool bakeCoMovingStacks = true;
   bool staticCacheEnabled = true;
+  int staticCacheTier = 1;       // 0 = off, 1 = balanced (anti-thrash), 2 = aggressive (4K heavy)
+  int partialDeformTier = 1;     // 0 = off (full every frame), 1 = balanced (14-domain), 2 = eco
+  bool zeroSubmitSkip = true;    // Skip D3D11 draw/present when frame has zero visual delta
+  int deformThreads = 0;         // 0 = auto, 1 = single-thread (game-safe), 2/4 = worker cap
   uint32_t maxTextureSize = 0;  // 0 = Native full resolution; e.g. 1024/2048/4096 caps max texture edge
   float bgR = 0.957f;
   float bgG = 0.965f;

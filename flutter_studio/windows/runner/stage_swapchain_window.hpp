@@ -53,6 +53,11 @@ class StageSwapChainWindow {
   // UI-thread only (caller must hold engine_mutex or have stopped render thread).
   void Destroy();
 
+  // Render-thread or UI-thread: sets internal swapchain resolution scale (0.5..1.0);
+  // DirectComposition hardware-scales back to exact display rect with zero shader cost!
+  void SetRenderScale(float scale);
+  float RenderScale() const { return render_scale_.load(std::memory_order_acquire); }
+
   // Safe from render thread (under engine_mutex).
   bool IsActive() const {
     return dcomp_device_ != nullptr && swap_chain_ != nullptr &&
@@ -99,11 +104,14 @@ class StageSwapChainWindow {
   uint32_t cur_h_ = 0;
   std::atomic<uint32_t> desired_w_{0};
   std::atomic<uint32_t> desired_h_{0};
+  std::atomic<float> render_scale_{1.0f};
   std::atomic<bool> visible_{false};
   int last_x_ = -99999;
   int last_y_ = -99999;
   uint32_t last_win_w_ = 0;
   uint32_t last_win_h_ = 0;
+  uint32_t last_buf_w_ = 0;
+  uint32_t last_buf_h_ = 0;
   bool last_win_vis_ = false;
 };
 

@@ -53,6 +53,14 @@ void main() {
       if (!ctrl.leftVisible) ctrl.toggleLeftPanel();
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      if (section == 'perf') {
+        ctrl.setPerfSubTab('tuning');
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        ctrl.setPerfSubTab('monitor');
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
     }
 
     // Enter Pure OBS Mode via the actual UI button (unmounting VlWorkbenchShell & focused button!)
@@ -115,6 +123,8 @@ void main() {
         prefsStore: StudioPrefsStore(fileOverride: prefsFile),
       );
       await ctrl1.initialize();
+      await ctrl1.applyResourceProfile('low');
+      await ctrl1.setTrackingOptTier(0); // Custom override: keep Low game-safe QoS, disable VTS skip!
       await ctrl1.setTargetFps(120);
       await ctrl1.connectVts('192.168.31.188', 21415);
       ctrl1.dispose();
@@ -122,7 +132,7 @@ void main() {
 
     expect(prefsFile.existsSync(), isTrue);
 
-    // Session 2: fresh controller restores saved VTS IP, port, recent list, and FPS automatically
+    // Session 2: fresh controller restores saved VTS IP, port, recent list, FPS & QoS/tuning automatically
     final ctrl2 = StudioController(
       autoStartControlServer: false,
       prefsStore: StudioPrefsStore(fileOverride: prefsFile),
@@ -134,6 +144,12 @@ void main() {
     expect(ctrl2.vtsPortDraft, 21415);
     expect(ctrl2.vtsRecentIps, contains('192.168.31.188'));
     expect(ctrl2.view.targetFps, 120);
+    expect(ctrl2.view.resourceProfile, 'custom');
+    expect(ctrl2.view.cpuPriority, 0);
+    expect(ctrl2.view.gpuPriority, 0);
+    expect(ctrl2.view.deformThreads, 1);
+    expect(ctrl2.view.trackingOptTier, 0);
+    expect(ctrl2.view.partialDeformTier, 2);
 
     // Verify TrackingPanel displays the remembered IP & recent chip immediately
     ctrl2.selectLeftSection('tracking');
