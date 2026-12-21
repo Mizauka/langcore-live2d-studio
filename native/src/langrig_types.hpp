@@ -817,15 +817,34 @@ struct Moc3MotionSpec {
   float fadeOutSec = 0.35f;
 };
 
+struct Moc3VtubeParamBinding {
+  std::string input;
+  std::string outputLive2D;
+  float inputMin = -1.0f;
+  float inputMax = 1.0f;
+  float outputMin = -1.0f;
+  float outputMax = 1.0f;
+  bool clampInput = false;
+  bool clampOutput = false;
+};
+
 struct Moc3RuntimeSpec {
   bool enabled = false;
   std::string moc3;
   std::vector<std::string> textures;
   std::string physics3;
   std::string pose3;
+  std::string idleMotion;
+  float physicsFps = 0.0f;
+  float physicsStrengthScale = 1.0f;
+  bool usePositionMovement = false;
+  float posMoveX = 0.0f;
+  float posMoveY = 0.0f;
+  float posMoveZ = 0.0f;
   std::vector<std::string> eyeBlinkParams;
   std::vector<std::string> lipSyncParams;
   std::vector<Moc3MotionSpec> motions;
+  std::vector<Moc3VtubeParamBinding> vtubeParamBindings;
 };
 
 struct PendulumNodeConfig {

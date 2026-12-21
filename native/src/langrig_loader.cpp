@@ -428,6 +428,33 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
     out.moc3Runtime.moc3 = ReadStringOr(mr, "moc3");
     out.moc3Runtime.physics3 = ReadStringOr(mr, "physics3");
     out.moc3Runtime.pose3 = ReadStringOr(mr, "pose3");
+    out.moc3Runtime.idleMotion = ReadStringOr(mr, "idleMotion");
+    out.moc3Runtime.physicsFps = mr.value("physicsFps", 0.0f);
+    out.moc3Runtime.physicsStrengthScale = std::clamp(mr.value("physicsStrengthScale", 1.0f), 0.0f, 3.0f);
+    if (mr.contains("positionMovement") && mr["positionMovement"].is_object()) {
+      const auto& pm = mr["positionMovement"];
+      out.moc3Runtime.usePositionMovement = pm.value("use", false);
+      out.moc3Runtime.posMoveX = pm.value("x", 0.0f);
+      out.moc3Runtime.posMoveY = pm.value("y", 0.0f);
+      out.moc3Runtime.posMoveZ = pm.value("z", 0.0f);
+    }
+    if (mr.contains("vtubeParamBindings") && mr["vtubeParamBindings"].is_array()) {
+      for (const auto& bj : mr["vtubeParamBindings"]) {
+        if (!bj.is_object()) continue;
+        Moc3VtubeParamBinding vb;
+        vb.input = ReadStringOr(bj, "input");
+        vb.outputLive2D = ReadStringOr(bj, "outputLive2D");
+        vb.inputMin = bj.value("inputMin", -1.0f);
+        vb.inputMax = bj.value("inputMax", 1.0f);
+        vb.outputMin = bj.value("outputMin", -1.0f);
+        vb.outputMax = bj.value("outputMax", 1.0f);
+        vb.clampInput = bj.value("clampInput", false);
+        vb.clampOutput = bj.value("clampOutput", false);
+        if (!vb.input.empty() && !vb.outputLive2D.empty()) {
+          out.moc3Runtime.vtubeParamBindings.push_back(std::move(vb));
+        }
+      }
+    }
     if (mr.contains("textures") && mr["textures"].is_array()) {
       for (const auto& t : mr["textures"]) {
         if (t.is_string()) out.moc3Runtime.textures.push_back(t.get<std::string>());

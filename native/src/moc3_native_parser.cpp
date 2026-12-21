@@ -1340,12 +1340,13 @@ void NativeMoc3Model::Update() {
             er.worldReflectX = prs.worldReflectX ^ localRefX;
             er.worldReflectY = prs.worldReflectY ^ localRefY;
           } else {
-            // Child of a Warp Deformer: map origin & small +uv.Y probe through direct parent Warp's world grid!
+            // Child of a Warp Deformer: map origin & central-difference vertical probe through parent Warp's world grid
             er.worldOrigin = TransformPointByDirectParent(pDef, {ox, oy});
             constexpr float kEps = 1e-4f;
-            const Vec2 pTip = TransformPointByDirectParent(pDef, {ox, oy + kEps});
-            const float dx = pTip.X - er.worldOrigin.X;
-            const float dy = pTip.Y - er.worldOrigin.Y;
+            const Vec2 pPrev = TransformPointByDirectParent(pDef, {ox, oy - kEps});
+            const Vec2 pNext = TransformPointByDirectParent(pDef, {ox, oy + kEps});
+            const float dx = pNext.X - pPrev.X;
+            const float dy = pNext.Y - pPrev.Y;
             float warpAngleDeg = 0.0f;
             if (dx * dx + dy * dy > 1e-16f) {
               // In Y-down space, (0, +1) rotated CW by theta is (-sin(theta), cos(theta)) -> theta = atan2(-dx, dy)
@@ -1504,8 +1505,9 @@ void NativeMoc3Model::Update() {
   }
 
   // 4. Apply Glue vertex stitching between linked ArtMeshes
-  // Note: In Cubism Glue, weightA is mesh A's stiffness/pull toward mesh B (or vice versa):
-  // mid = pA * (1 - wA) + pB * wA when wA + wB == 1, i.e. pA moves toward pB by intensity * nA and pB moves toward pA by intensity * nB.
+  // In Cubism Glue, weightA is mesh A's anchor weight and weightB is mesh B's anchor weight
+  // (e.g. wA=0, wB=1 snaps mesh A's vertex onto mesh B while keeping mesh B fixed).
+  // Therefore the weighted target is mid = pA * nA + pB * nB, and both vertices pull toward mid by intensity.
   for (const auto& gl : glues_) {
     if (gl.meshIdxA < 0 || gl.meshIdxA >= nMeshes || gl.meshIdxB < 0 || gl.meshIdxB >= nMeshes) {
       continue;
@@ -1543,7 +1545,7 @@ void NativeMoc3Model::Update() {
       const float wSum = gp.weightA + gp.weightB;
       const float nA = (wSum > 1e-6f) ? (gp.weightA / wSum) : 0.5f;
       const float nB = (wSum > 1e-6f) ? (gp.weightB / wSum) : 0.5f;
-      const Vec2 mid{pA.X * nB + pB.X * nA, pA.Y * nB + pB.Y * nA};
+      const Vec2 mid{pA.X * nA + pB.X * nB, pA.Y * nA + pB.Y * nB};
       vertsA[gp.posA] = {pA.X + (mid.X - pA.X) * intensity, pA.Y + (mid.Y - pA.Y) * intensity};
       vertsB[gp.posB] = {pB.X + (mid.X - pB.X) * intensity, pB.Y + (mid.Y - pB.Y) * intensity};
     }

@@ -3144,7 +3144,9 @@ void LangRigEngine::SetParametersPatch(const std::unordered_map<std::string, flo
     if (moc3Active_ && moc3Model_) {
       for (int i = 0; i < moc3Model_->GetParameterCount(); ++i) {
         const std::string pidStr = moc3Model_->GetParameterId(i);
-        const float defVal = moc3Model_->GetParameterDefault(i);
+        float defVal = moc3Model_->GetParameterDefault(i);
+        auto restIt = moc3RestingParams_.find(pidStr);
+        if (restIt != moc3RestingParams_.end()) defVal = restIt->second;
         uiCustomParams_[pidStr] = defVal;
         if (auto pid = ParamIdFromName(pidStr)) next[*pid] = defVal;
       }

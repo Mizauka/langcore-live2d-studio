@@ -76,6 +76,16 @@ class Moc3MotionPlayer {
       const std::vector<std::string>& eyeBlinkParams,
       const std::vector<std::string>& lipSyncParams);
 
+  // Inspect a registered motion's curve values at time t (used to extract resting PartOpacity & arm pose defaults)
+  bool SampleMotionAtTime(
+      const std::string& motionId,
+      float t,
+      const moc3_native::NativeMoc3Model& model,
+      std::unordered_map<int, float>& outPartOpacities,
+      std::unordered_map<int, float>& outParamValues);
+  std::string FindPreferredIdleMotionId(const std::string& explicitIdleId) const;
+  std::string FindFirstPartOpacityMotionId(const moc3_native::NativeMoc3Model& model);
+
   bool HasMotions() const { return !motions_.empty(); }
   bool IsActive() const { return activeIdx_ >= 0 && (playing_ || paused_ || fadeWeight_ > 1e-4f); }
   bool IsPlaying() const { return activeIdx_ >= 0 && playing_ && !paused_; }

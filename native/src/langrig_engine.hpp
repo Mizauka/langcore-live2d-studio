@@ -926,11 +926,18 @@ class LangRigEngine {
     std::vector<int> maskIndices;
   };
 
+  struct Moc3PoseGroupItem {
+    int partIdx = -1;
+    std::vector<int> linkPartIndices;
+  };
+
   bool moc3Active_ = false;
   std::unique_ptr<moc3_native::NativeMoc3Model> moc3Model_;
   Moc3PhysicsSolver moc3Physics_;
   Moc3MotionPlayer moc3Motion_;
   std::vector<float> moc3BasePartOpacities_;
+  std::vector<std::vector<Moc3PoseGroupItem>> moc3PoseGroups_;
+  std::unordered_map<std::string, float> moc3RestingParams_;
   std::vector<std::string> activeExpressions_;
   std::vector<qitide::LoadedTextureD3D11> moc3Textures_;
   std::vector<Moc3DrawableBinding> moc3Drawables_;

@@ -45,7 +45,20 @@ float NormalizeInputValue(
   return isInverted ? -result : result;
 }
 
+// Cubism Physics DirectionToRadian(from, to):
+// In downward-positive physics space where rest vector is (0, +1), swinging RIGHT (+X) gives
+// positive radian and swinging LEFT (-X) gives negative radian (q2 - q1, matching CubismPhysics).
 float DirectionToRadian(float fromX, float fromY, float toX, float toY) {
+  const float q1 = std::atan2(toY, toX);
+  const float q2 = std::atan2(fromY, fromX);
+  float ret = q2 - q1;
+  while (ret < -kPi) ret += 2.0f * kPi;
+  while (ret > kPi) ret -= 2.0f * kPi;
+  return ret;
+}
+
+// Standard 2D signed rotation angle from (fromX, fromY) to (toX, toY) for (x*cos - y*sin, x*sin + y*cos).
+float SignedAngle2D(float fromX, float fromY, float toX, float toY) {
   const float q1 = std::atan2(toY, toX);
   const float q2 = std::atan2(fromY, fromX);
   float ret = q1 - q2;
@@ -58,12 +71,18 @@ float DirectionToRadian(float fromX, float fromY, float toX, float toY) {
 
 void Moc3PhysicsSolver::Clear() {
   rigs_.clear();
-  fps_ = 60.0f;
+  fps_ = 30.0f;
   gravityX_ = 0.0f;
   gravityY_ = -1.0f;
   windX_ = 0.0f;
   windY_ = 0.0f;
   currentRemainTime_ = 0.0f;
+}
+
+void Moc3PhysicsSolver::SetOverrideFps(float fps) {
+  if (std::isfinite(fps) && fps >= 15.0f && fps <= 240.0f) {
+    fps_ = fps;
+  }
 }
 
 void Moc3PhysicsSolver::Reset() {
@@ -84,6 +103,9 @@ void Moc3PhysicsSolver::Reset() {
     for (auto& out : rig.outputs) {
       out.valueBelowMinimum = 0.0f;
       out.valueExceededMaximum = 0.0f;
+      out.prevOutVal = 0.0f;
+      out.currOutVal = 0.0f;
+      out.hasEvaluated = false;
     }
   }
 }
@@ -116,7 +138,10 @@ bool Moc3PhysicsSolver::LoadFromJson(
 
   if (j.contains("Meta") && j["Meta"].is_object()) {
     const auto& meta = j["Meta"];
-    fps_ = std::clamp(meta.value("Fps", 60.0f), 15.0f, 240.0f);
+    // Cubism 3.0-4.1 .physics3.json omits Meta.Fps and expects 30 FPS (matching VTS Live2DPhysicsFPS=3).
+    // Cubism 4.2+ / 5.x explicitly writes Meta.Fps (e.g. 60).
+    const float rawFps = meta.value("Fps", 0.0f);
+    fps_ = (rawFps > 0.0f) ? std::clamp(rawFps, 15.0f, 240.0f) : 30.0f;
     if (meta.contains("EffectiveForces") && meta["EffectiveForces"].is_object()) {
       const auto& ef = meta["EffectiveForces"];
       if (ef.contains("Gravity") && ef["Gravity"].is_object()) {
@@ -233,7 +258,7 @@ void Moc3PhysicsSolver::Evaluate(
   if (!paramVals || pCount <= 0) return;
 
   // Fixed-timestep sub-stepping (matches CubismPhysics fps-independent stability)
-  const float stepDt = (fps_ > 0.0f) ? (1.0f / fps_) : (1.0f / 60.0f);
+  const float stepDt = (fps_ > 0.0f) ? (1.0f / fps_) : (1.0f / 30.0f);
   currentRemainTime_ += safeDt;
   int subSteps = 0;
   constexpr int kMaxSubSteps = 5;
@@ -241,6 +266,41 @@ void Moc3PhysicsSolver::Evaluate(
   // Invert gravity Y to match Cubism's downward-positive physics space (default Gravity={0,-1} -> {0,+1})
   const float baseGravX = gravityX_;
   const float baseGravY = -gravityY_;
+
+  auto computeRawOutput = [&](const SubRig& rig, const OutputEntry& out) -> float {
+    const auto& pts = rig.particles;
+    const int vi = out.vertexIndex;
+    if (vi < 1 || vi >= static_cast<int>(pts.size())) return 0.0f;
+    const auto& pPrev = pts[static_cast<size_t>(vi - 1)];
+    const auto& pCur = pts[static_cast<size_t>(vi)];
+
+    float outVal = 0.0f;
+    if (out.type == 0) {
+      outVal = (pCur.posX - pPrev.posX) - (pCur.initialX - pPrev.initialX);
+    } else if (out.type == 1) {
+      outVal = (pCur.posY - pPrev.posY) - (pCur.initialY - pPrev.initialY);
+    } else {
+      float parentDirX = 0.0f;
+      float parentDirY = 1.0f;
+      if (vi >= 2) {
+        const auto& pGrand = pts[static_cast<size_t>(vi - 2)];
+        parentDirX = pPrev.posX - pGrand.posX;
+        parentDirY = pPrev.posY - pGrand.posY;
+      } else {
+        parentDirX = pCur.initialX - pPrev.initialX;
+        parentDirY = pCur.initialY - pPrev.initialY;
+        if (std::hypot(parentDirX, parentDirY) < kEps) {
+          parentDirX = 0.0f;
+          parentDirY = 1.0f;
+        }
+      }
+      const float curDirX = pCur.posX - pPrev.posX;
+      const float curDirY = pCur.posY - pPrev.posY;
+      outVal = DirectionToRadian(parentDirX, parentDirY, curDirX, curDirY);
+    }
+    if (out.reflect) outVal = -outVal;
+    return outVal;
+  };
 
   while (currentRemainTime_ >= stepDt && subSteps < kMaxSubSteps) {
     currentRemainTime_ -= stepDt;
@@ -290,7 +350,8 @@ void Moc3PhysicsSolver::Evaluate(
       pts[0].posX = rotX;
       pts[0].posY = rotY;
 
-      // Effective gravity rotated by totalAngleDeg + wind
+      // Effective gravity rotated by totalAngleDeg in head-local Y-down space:
+      // Head tilting RIGHT (+totalAngleDeg) shifts world gravity LEFT (-X, +Y).
       const float gRad = totalAngleDeg * kDegToRad;
       const float gCos = std::cos(gRad);
       const float gSin = std::sin(gRad);
@@ -314,7 +375,7 @@ void Moc3PhysicsSolver::Evaluate(
         cur.lastPosY = cur.posY;
 
         const float delayStep = cur.delay * stepDt * 30.0f;
-        const float dirRad = DirectionToRadian(cur.lastGravityX, cur.lastGravityY, curGravX, curGravY) / kAirResistance;
+        const float dirRad = SignedAngle2D(cur.lastGravityX, cur.lastGravityY, curGravX, curGravY) / kAirResistance;
         const float dCos = std::cos(dirRad);
         const float dSin = std::sin(dirRad);
 
@@ -354,50 +415,35 @@ void Moc3PhysicsSolver::Evaluate(
         cur.lastGravityX = curGravX;
         cur.lastGravityY = curGravY;
       }
+
+      for (auto& out : rig.outputs) {
+        const float nextVal = computeRawOutput(rig, out);
+        if (!out.hasEvaluated) {
+          out.prevOutVal = nextVal;
+          out.currOutVal = nextVal;
+          out.hasEvaluated = true;
+        } else {
+          out.prevOutVal = out.currOutVal;
+          out.currOutVal = nextVal;
+        }
+      }
     }
   }
   if (currentRemainTime_ > stepDt * 2.0f) {
     currentRemainTime_ = 0.0f;
   }
 
+  // Smooth sub-step output interpolation so 30Hz Cubism physics renders silk-smooth at 60/120/144/240 FPS
+  const float interpAlpha = std::clamp(currentRemainTime_ / stepDt, 0.0f, 1.0f);
+
   // Write particle chain results to output parameters
   for (auto& rig : rigs_) {
-    const auto& pts = rig.particles;
     for (auto& out : rig.outputs) {
       if (out.paramIndex < 0 || out.paramIndex >= pCount) continue;
-      const int vi = out.vertexIndex;
-      if (vi < 1 || vi >= static_cast<int>(pts.size())) continue;
-
-      const auto& pPrev = pts[static_cast<size_t>(vi - 1)];
-      const auto& pCur = pts[static_cast<size_t>(vi)];
-
-      float outVal = 0.0f;
-      if (out.type == 0) {
-        outVal = (pCur.posX - pPrev.posX) - (pCur.initialX - pPrev.initialX);
-      } else if (out.type == 1) {
-        outVal = (pCur.posY - pPrev.posY) - (pCur.initialY - pPrev.initialY);
-      } else {
-        float parentDirX = 0.0f;
-        float parentDirY = 1.0f;
-        if (vi >= 2) {
-          const auto& pGrand = pts[static_cast<size_t>(vi - 2)];
-          parentDirX = pPrev.posX - pGrand.posX;
-          parentDirY = pPrev.posY - pGrand.posY;
-        } else {
-          parentDirX = pCur.initialX - pPrev.initialX;
-          parentDirY = pCur.initialY - pPrev.initialY;
-          if (std::hypot(parentDirX, parentDirY) < kEps) {
-            parentDirX = 0.0f;
-            parentDirY = 1.0f;
-          }
-        }
-        const float curDirX = pCur.posX - pPrev.posX;
-        const float curDirY = pCur.posY - pPrev.posY;
-        outVal = DirectionToRadian(parentDirX, parentDirY, curDirX, curDirY);
-      }
-
-      if (out.reflect) outVal = -outVal;
-      outVal *= out.scale * globalIntensity;
+      const float rawVal = out.hasEvaluated
+                               ? (out.prevOutVal + (out.currOutVal - out.prevOutVal) * interpAlpha)
+                               : computeRawOutput(rig, out);
+      const float outVal = rawVal * out.scale * globalIntensity;
 
       const float pMin = model.GetParameterMin(out.paramIndex);
       const float pMax = model.GetParameterMax(out.paramIndex);

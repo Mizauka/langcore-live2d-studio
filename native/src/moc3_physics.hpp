@@ -23,6 +23,7 @@ class Moc3PhysicsSolver {
 
   bool IsLoaded() const { return !rigs_.empty(); }
   size_t GetGroupCount() const { return rigs_.size(); }
+  void SetOverrideFps(float fps);
 
   // Advances spring-pendulum simulation by dt seconds and writes physics outputs into model parameters.
   void Evaluate(float dt, moc3_native::NativeMoc3Model& model, float globalIntensity = 1.0f);
@@ -50,6 +51,9 @@ class Moc3PhysicsSolver {
     bool reflect = false;
     float valueBelowMinimum = 0.0f;
     float valueExceededMaximum = 0.0f;
+    float prevOutVal = 0.0f;
+    float currOutVal = 0.0f;
+    bool hasEvaluated = false;
   };
 
   struct Particle {
@@ -80,7 +84,7 @@ class Moc3PhysicsSolver {
     std::vector<Particle> particles;
   };
 
-  float fps_ = 60.0f;
+  float fps_ = 30.0f;
   float gravityX_ = 0.0f;
   float gravityY_ = -1.0f;
   float windX_ = 0.0f;

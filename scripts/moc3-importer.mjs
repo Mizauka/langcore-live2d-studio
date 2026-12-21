@@ -1538,6 +1538,10 @@ function readJsonSafe(filePath) {
 function parseVtubeMetadata(srcDir, stem) {
   const info = {
     idleAnimation: '',
+    physicsFps: 0,
+    physicsStrengthScale: 1,
+    positionMovement: null,
+    paramBindings: [],
     exprNamesByFile: new Map(), // lowercase basename -> friendly hotkey name
     motionNamesByFile: new Map(),
     fadeByFile: new Map(),
@@ -1556,6 +1560,48 @@ function parseVtubeMetadata(srcDir, stem) {
 
   if (typeof doc.FileReferences?.IdleAnimation === 'string' && doc.FileReferences.IdleAnimation) {
     info.idleAnimation = path.basename(doc.FileReferences.IdleAnimation).toLowerCase();
+  }
+  if (doc.PhysicsSettings && typeof doc.PhysicsSettings === 'object') {
+    const ps = doc.PhysicsSettings;
+    // VTS Live2DPhysicsFPS enum: 1=15, 2=24, 3=30, 4=60, 5=120
+    const fpsMap = { 1: 15, 2: 24, 3: 30, 4: 60, 5: 120 };
+    if (typeof ps.Live2DPhysicsFPS === 'number' && fpsMap[ps.Live2DPhysicsFPS]) {
+      info.physicsFps = fpsMap[ps.Live2DPhysicsFPS];
+    }
+    if (typeof ps.PhysicsStrength === 'number' && Number.isFinite(ps.PhysicsStrength)) {
+      info.physicsStrengthScale = round2(clamp(ps.PhysicsStrength / 50, 0, 2));
+    }
+  }
+  if (doc.ModelPositionMovement && typeof doc.ModelPositionMovement === 'object') {
+    const pm = doc.ModelPositionMovement;
+    info.positionMovement = {
+      use: Boolean(pm.Use),
+      x: typeof pm.X === 'number' && Number.isFinite(pm.X) ? round2(pm.X) : 0,
+      y: typeof pm.Y === 'number' && Number.isFinite(pm.Y) ? round2(pm.Y) : 0,
+      z: typeof pm.Z === 'number' && Number.isFinite(pm.Z) ? round2(pm.Z) : 0,
+    };
+  }
+  if (Array.isArray(doc.ParameterSettings)) {
+    for (const ps of doc.ParameterSettings) {
+      if (!ps || typeof ps !== 'object') continue;
+      const input = typeof ps.Input === 'string' ? ps.Input.trim() : '';
+      const outputLive2D = typeof ps.OutputLive2D === 'string' ? ps.OutputLive2D.trim() : '';
+      if (!input || !outputLive2D) continue;
+      const inputMin = typeof ps.InputRangeLower === 'number' && Number.isFinite(ps.InputRangeLower) ? round2(ps.InputRangeLower) : -1;
+      const inputMax = typeof ps.InputRangeUpper === 'number' && Number.isFinite(ps.InputRangeUpper) ? round2(ps.InputRangeUpper) : 1;
+      const outputMin = typeof ps.OutputRangeLower === 'number' && Number.isFinite(ps.OutputRangeLower) ? round2(ps.OutputRangeLower) : -1;
+      const outputMax = typeof ps.OutputRangeUpper === 'number' && Number.isFinite(ps.OutputRangeUpper) ? round2(ps.OutputRangeUpper) : 1;
+      info.paramBindings.push({
+        input,
+        outputLive2D,
+        inputMin,
+        inputMax,
+        outputMin,
+        outputMax,
+        clampInput: Boolean(ps.ClampInput),
+        clampOutput: Boolean(ps.ClampOutput),
+      });
+    }
   }
   if (Array.isArray(doc.Hotkeys)) {
     for (const hk of doc.Hotkeys) {
@@ -1992,7 +2038,16 @@ function bundleNativeMoc3Assets(inputPath, outDir, modelId, vtubeMeta = null) {
   }
   if (!poseSrc) {
     const poseCand = path.join(srcDir, `${baseStem}.pose3.json`);
-    if (fs.existsSync(poseCand)) poseSrc = poseCand;
+    if (fs.existsSync(poseCand)) {
+      poseSrc = poseCand;
+    } else {
+      try {
+        const anyPose = fs.readdirSync(srcDir).find((f) => f.toLowerCase().endsWith('.pose3.json'));
+        if (anyPose) poseSrc = path.join(srcDir, anyPose);
+      } catch {
+        // ignore
+      }
+    }
   }
 
   // Also recursively discover VTube Studio / loose *.motion3.json files (e.g. animations/*.motion3.json)
@@ -2084,15 +2139,30 @@ function bundleNativeMoc3Assets(inputPath, outDir, modelId, vtubeMeta = null) {
     }
   }
 
+  let idleMotionId = '';
+  for (const bm of bundledMotions) {
+    if (bm.group.toLowerCase() === 'idle') {
+      idleMotionId = bm.id;
+      break;
+    }
+  }
+
   return {
     useNativeRuntime: true,
     moc3: `moc3_assets/${mocFileName}`,
     textures: relTextures,
     ...(relPhysics ? { physics3: relPhysics } : {}),
     ...(relPose ? { pose3: relPose } : {}),
+    ...(idleMotionId ? { idleMotion: idleMotionId } : {}),
+    ...(vtubeMeta?.physicsFps > 0 ? { physicsFps: vtubeMeta.physicsFps } : {}),
+    ...(vtubeMeta && vtubeMeta.physicsStrengthScale !== 1
+      ? { physicsStrengthScale: vtubeMeta.physicsStrengthScale }
+      : {}),
+    ...(vtubeMeta?.positionMovement ? { positionMovement: vtubeMeta.positionMovement } : {}),
     ...(eyeBlinkParams.length > 0 ? { eyeBlinkParams } : {}),
     ...(lipSyncParams.length > 0 ? { lipSyncParams } : {}),
     ...(bundledMotions.length > 0 ? { motions: bundledMotions } : {}),
+    ...(vtubeMeta?.paramBindings?.length > 0 ? { vtubeParamBindings: vtubeMeta.paramBindings } : {}),
   };
 }
 

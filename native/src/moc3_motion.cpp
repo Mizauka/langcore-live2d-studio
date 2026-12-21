@@ -1,6 +1,7 @@
 #include "moc3_motion.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 
@@ -453,6 +454,61 @@ bool Moc3MotionPlayer::Evaluate(
   }
 
   return true;
+}
+
+bool Moc3MotionPlayer::SampleMotionAtTime(
+    const std::string& motionId,
+    float t,
+    const moc3_native::NativeMoc3Model& model,
+    std::unordered_map<int, float>& outPartOpacities,
+    std::unordered_map<int, float>& outParamValues) {
+  outPartOpacities.clear();
+  outParamValues.clear();
+  auto it = motionIdToIdx_.find(motionId);
+  if (it == motionIdToIdx_.end()) return false;
+  if (!EnsureLoaded(it->second, model)) return false;
+
+  const auto& lm = motions_[it->second];
+  for (const auto& curve : lm.curves) {
+    const float val = EvalCurve(curve, t, lm.areBeziersRestricted);
+    if (!std::isfinite(val)) continue;
+    if (curve.target == Moc3MotionCurve::TargetType::PartOpacity) {
+      if (curve.resolvedIndex >= 0) {
+        outPartOpacities[curve.resolvedIndex] = std::clamp(val, 0.0f, 1.0f);
+      }
+    } else if (curve.target == Moc3MotionCurve::TargetType::Parameter) {
+      if (curve.resolvedIndex >= 0) {
+        outParamValues[curve.resolvedIndex] = val;
+      }
+    }
+  }
+  return true;
+}
+
+std::string Moc3MotionPlayer::FindPreferredIdleMotionId(const std::string& explicitIdleId) const {
+  if (!explicitIdleId.empty() && motionIdToIdx_.find(explicitIdleId) != motionIdToIdx_.end()) {
+    return explicitIdleId;
+  }
+  for (const auto& lm : motions_) {
+    std::string grpLow = lm.meta.group;
+    std::transform(grpLow.begin(), grpLow.end(), grpLow.begin(), [](unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+    });
+    if (grpLow == "idle") return lm.meta.id;
+  }
+  return {};
+}
+
+std::string Moc3MotionPlayer::FindFirstPartOpacityMotionId(const moc3_native::NativeMoc3Model& model) {
+  for (size_t i = 0; i < motions_.size(); ++i) {
+    if (!EnsureLoaded(i, model)) continue;
+    for (const auto& c : motions_[i].curves) {
+      if (c.target == Moc3MotionCurve::TargetType::PartOpacity && c.resolvedIndex >= 0) {
+        return motions_[i].meta.id;
+      }
+    }
+  }
+  return {};
 }
 
 nlohmann::json Moc3MotionPlayer::GetStatusJson() const {
