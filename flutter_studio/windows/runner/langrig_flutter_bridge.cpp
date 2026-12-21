@@ -8,6 +8,7 @@
 #include <intrin.h>
 #include <mmsystem.h>
 #include <objbase.h>
+#include <psapi.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
 
@@ -297,11 +298,145 @@ struct LangRigFlutterBridge::Impl {
   std::atomic<bool> shutting_down{false};
   std::atomic<int> target_fps{60};
   std::atomic<float> current_fps{60.0f};
+  std::atomic<float> presented_fps{0.0f};
+  std::atomic<float> deform_hz{0.0f};
+  std::atomic<float> window_skip_pct{0.0f};
+  std::atomic<float> gaze_ipc_hz{0.0f};
+  std::atomic<float> gaze_glide_hz{0.0f};
+  std::atomic<int> gaze_ipc_counter{0};
+  int gaze_glide_counter = 0;
   std::atomic<float> avg_render_ms{1.0f};
   std::atomic<float> avg_deform_ms{0.0f};
   std::atomic<float> avg_draw_ms{0.0f};
   std::atomic<float> avg_present_ms{0.0f};
+  std::atomic<float> avg_gpu_ms{0.0f};
+  std::atomic<float> gpu_util_pct{0.0f};
   std::atomic<bool> render_paused{false};
+
+  // Non-blocking 4-slot D3D11 hardware GPU timestamp query ring (ZERO GPU stall!)
+  struct GpuTimerSlot {
+    ComPtr<ID3D11Query> disjoint;
+    ComPtr<ID3D11Query> start;
+    ComPtr<ID3D11Query> end;
+    bool in_flight = false;
+  };
+  static constexpr size_t kGpuTimerSlots = 4;
+  std::array<GpuTimerSlot, kGpuTimerSlots> gpu_timers_{};
+  size_t gpu_timer_write_idx_ = 0;
+  double gpu_busy_window_ms_ = 0.0;
+
+  // Lightweight process CPU% & RAM/System Memory metrics (sampled every ~0.75s)
+  mutable bool cpu_sample_init_ = false;
+  mutable LONGLONG last_cpu_wall_qpc_ = 0;
+  mutable uint64_t last_proc_cpu_100ns_ = 0;
+  mutable int logical_cpu_cores_ = 1;
+  mutable double last_proc_cpu_pct_ = 0.0;
+  mutable double last_proc_cpu_1c_pct_ = 0.0;
+  mutable double last_ram_ws_mb_ = 0.0;
+  mutable double last_ram_private_mb_ = 0.0;
+  mutable double last_sys_ram_used_gb_ = 0.0;
+  mutable double last_sys_ram_total_gb_ = 0.0;
+  mutable int last_sys_ram_load_pct_ = 0;
+
+  void InitGpuTimersLocked() {
+    if (!d3d_device) return;
+    D3D11_QUERY_DESC dd = {};
+    dd.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
+    D3D11_QUERY_DESC td = {};
+    td.Query = D3D11_QUERY_TIMESTAMP;
+    for (auto& s : gpu_timers_) {
+      s.in_flight = false;
+      d3d_device->CreateQuery(&dd, &s.disjoint);
+      d3d_device->CreateQuery(&td, &s.start);
+      d3d_device->CreateQuery(&td, &s.end);
+    }
+    gpu_timer_write_idx_ = 0;
+    gpu_busy_window_ms_ = 0.0;
+  }
+
+  void ReleaseGpuTimersLocked() {
+    for (auto& s : gpu_timers_) {
+      s.disjoint.Reset();
+      s.start.Reset();
+      s.end.Reset();
+      s.in_flight = false;
+    }
+  }
+
+  void HarvestGpuTimersLocked() {
+    if (!d3d_context) return;
+    for (auto& s : gpu_timers_) {
+      if (!s.in_flight || !s.disjoint || !s.start || !s.end) continue;
+      D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disj = {};
+      HRESULT hr = d3d_context->GetData(s.disjoint.Get(), &disj, sizeof(disj), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+      if (hr != S_OK) continue;
+      uint64_t tStart = 0, tEnd = 0;
+      if (d3d_context->GetData(s.start.Get(), &tStart, sizeof(tStart), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
+      if (d3d_context->GetData(s.end.Get(), &tEnd, sizeof(tEnd), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
+      s.in_flight = false;
+      if (!disj.Disjoint && disj.Frequency > 0 && tEnd >= tStart) {
+        const double ms = (static_cast<double>(tEnd - tStart) * 1000.0) / static_cast<double>(disj.Frequency);
+        if (ms >= 0.0 && ms < 250.0) {
+          gpu_busy_window_ms_ += ms;
+          const float prev = avg_gpu_ms.load(std::memory_order_relaxed);
+          avg_gpu_ms.store(prev * 0.85f + static_cast<float>(ms) * 0.15f, std::memory_order_relaxed);
+        }
+      }
+    }
+  }
+
+  void SampleProcessCpuAndMemoryLocked() const {
+    static const double kQpcToSec = []() {
+      LARGE_INTEGER f = {};
+      ::QueryPerformanceFrequency(&f);
+      return 1.0 / static_cast<double>(f.QuadPart > 0 ? f.QuadPart : 1);
+    }();
+    static const int kLogicalCores = []() {
+      SYSTEM_INFO si = {};
+      ::GetSystemInfo(&si);
+      return std::max(1, static_cast<int>(si.dwNumberOfProcessors));
+    }();
+    logical_cpu_cores_ = kLogicalCores;
+
+    FILETIME ftCreate = {}, ftExit = {}, ftKernel = {}, ftUser = {};
+    LARGE_INTEGER nowQpc = {};
+    ::QueryPerformanceCounter(&nowQpc);
+    if (::GetProcessTimes(::GetCurrentProcess(), &ftCreate, &ftExit, &ftKernel, &ftUser)) {
+      const uint64_t k100 = (static_cast<uint64_t>(ftKernel.dwHighDateTime) << 32) | ftKernel.dwLowDateTime;
+      const uint64_t u100 = (static_cast<uint64_t>(ftUser.dwHighDateTime) << 32) | ftUser.dwLowDateTime;
+      const uint64_t total100 = k100 + u100;
+      if (cpu_sample_init_) {
+        const double wallSec = (nowQpc.QuadPart - last_cpu_wall_qpc_) * kQpcToSec;
+        if (wallSec >= 0.15) {
+          const double procSec = static_cast<double>(total100 - last_proc_cpu_100ns_) * 1e-7;
+          last_proc_cpu_1c_pct_ = std::clamp((procSec / wallSec) * 100.0, 0.0, 100.0 * kLogicalCores);
+          last_proc_cpu_pct_ = std::clamp(last_proc_cpu_1c_pct_ / static_cast<double>(kLogicalCores), 0.0, 100.0);
+          last_cpu_wall_qpc_ = nowQpc.QuadPart;
+          last_proc_cpu_100ns_ = total100;
+        }
+      } else {
+        cpu_sample_init_ = true;
+        last_cpu_wall_qpc_ = nowQpc.QuadPart;
+        last_proc_cpu_100ns_ = total100;
+      }
+    }
+
+    PROCESS_MEMORY_COUNTERS_EX pmc = {};
+    pmc.cb = sizeof(pmc);
+    if (::K32GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
+      last_ram_ws_mb_ = static_cast<double>(pmc.WorkingSetSize) / (1024.0 * 1024.0);
+      last_ram_private_mb_ = static_cast<double>(pmc.PrivateUsage) / (1024.0 * 1024.0);
+    }
+
+    MEMORYSTATUSEX msx = {};
+    msx.dwLength = sizeof(msx);
+    if (::GlobalMemoryStatusEx(&msx)) {
+      const double gb = 1024.0 * 1024.0 * 1024.0;
+      last_sys_ram_total_gb_ = static_cast<double>(msx.ullTotalPhys) / gb;
+      last_sys_ram_used_gb_ = static_cast<double>(msx.ullTotalPhys - msx.ullAvailPhys) / gb;
+      last_sys_ram_load_pct_ = static_cast<int>(msx.dwMemoryLoad);
+    }
+  }
 
   // Dedicated zero-contention queue for high-frequency parameter / mouse-gaze updates
   // so 30Hz gaze or HTTP param patches never block on D3D11 rendering or stall RenderLoop!
@@ -393,6 +528,7 @@ struct LangRigFlutterBridge::Impl {
         }
         const float stepDt = std::min(0.05f, gaze_glide_accum_dt);
         gaze_glide_accum_dt = 0.0f;
+        gaze_glide_counter++;
         const float alpha = 1.0f - std::exp(-stepDt / 0.042f);
         gaze_cur_ax += (gaze_target_ax - gaze_cur_ax) * alpha;
         gaze_cur_ay += (gaze_target_ay - gaze_cur_ay) * alpha;
@@ -638,22 +774,68 @@ struct LangRigFlutterBridge::Impl {
   }
 
   json BuildFullStatusJsonLocked(bool refresh_vram = true) const {
+    SampleProcessCpuAndMemoryLocked();
     const float fps = current_fps.load(std::memory_order_relaxed);
+    const float pres_fps = presented_fps.load(std::memory_order_relaxed);
+    const float def_hz = deform_hz.load(std::memory_order_relaxed);
+    const float skip_pct = window_skip_pct.load(std::memory_order_relaxed);
     const float render_ms = avg_render_ms.load(std::memory_order_relaxed);
+    const float gpu_ms = avg_gpu_ms.load(std::memory_order_relaxed);
+    const float gpu_pct = gpu_util_pct.load(std::memory_order_relaxed);
     const double rounded_ms = std::round(static_cast<double>(render_ms) * 100.0) / 100.0;
+    auto r1 = [](double v) { return std::round(v * 10.0) / 10.0; };
+    auto r2 = [](double v) { return std::round(v * 100.0) / 100.0; };
+
     json vram_json;
     if (refresh_vram || cached_vram_json.is_null()) {
       vram_json = BuildVramBreakdownJsonLocked();
     } else {
       vram_json = cached_vram_json;
-      vram_json["deformMs"] = std::round(avg_deform_ms.load(std::memory_order_relaxed) * 100.0) / 100.0;
-      vram_json["drawMs"] = std::round(avg_draw_ms.load(std::memory_order_relaxed) * 100.0) / 100.0;
-      vram_json["presentMs"] = std::round(avg_present_ms.load(std::memory_order_relaxed) * 100.0) / 100.0;
+      vram_json["deformMs"] = r2(avg_deform_ms.load(std::memory_order_relaxed));
+      vram_json["drawMs"] = r2(avg_draw_ms.load(std::memory_order_relaxed));
+      vram_json["presentMs"] = r2(avg_present_ms.load(std::memory_order_relaxed));
       rig.PatchLivePerfIntoJson(vram_json);
     }
+
+    const json vts_json = vts.GetStatusJson();
+    const json perf_json = {
+        {"fps", r1(fps)},
+        {"presentedFps", r1(pres_fps)},
+        {"targetFps", target_fps.load(std::memory_order_relaxed)},
+        {"renderMs", rounded_ms},
+        {"deformMs", r2(avg_deform_ms.load(std::memory_order_relaxed))},
+        {"drawMs", r2(avg_draw_ms.load(std::memory_order_relaxed))},
+        {"presentMs", r2(avg_present_ms.load(std::memory_order_relaxed))},
+        {"gpuFrameMs", r2(gpu_ms)},
+        {"gpuUtilPct", r1(gpu_pct)},
+        {"gpuName", cached_adapter_name},
+        {"cpuPct", r2(last_proc_cpu_pct_)},
+        {"cpuOneCorePct", r1(last_proc_cpu_1c_pct_)},
+        {"cpuCores", logical_cpu_cores_},
+        {"ramWorkingSetMB", r1(last_ram_ws_mb_)},
+        {"ramPrivateMB", r1(last_ram_private_mb_)},
+        {"sysRamUsedGB", r2(last_sys_ram_used_gb_)},
+        {"sysRamTotalGB", r2(last_sys_ram_total_gb_)},
+        {"sysRamLoadPct", last_sys_ram_load_pct_},
+        {"vramLocalMB", vram_json.value("dxgiLocalUsageMB", 0.0)},
+        {"vramBudgetMB", vram_json.value("dxgiLocalBudgetMB", 0.0)},
+        {"vramSharedMB", vram_json.value("dxgiSharedUsageMB", 0.0)},
+        {"skipPct", r1(skip_pct)},
+        {"deformHz", r1(def_hz)},
+        {"vtsRawPps", vts_json.value("pps", 0)},
+        {"vtsParsedPps", vts_json.value("parsedPps", 0)},
+        {"vtsFilterHz", vts_json.value("filterHz", 0)},
+        {"gazeIpcHz", r1(gaze_ipc_hz.load(std::memory_order_relaxed))},
+        {"gazeGlideHz", r1(gaze_glide_hz.load(std::memory_order_relaxed))},
+        {"ambientHz", 30},
+        {"fastPhysicsHz", 60},
+        {"deformedParts", vram_json.value("lastDeformedParts", 0)},
+        {"deformedVerts", vram_json.value("lastDeformedVerts", 0)},
+        {"totalVertices", vram_json.value("totalVertices", 0)},
+    };
     return json{
         {"engine", rig.GetStatusJson(fps)},
-        {"vts", vts.GetStatusJson()},
+        {"vts", vts_json},
         {"textureId", texture_id},
         {"surfaceWidth", target_width},
         {"surfaceHeight", target_height},
@@ -662,17 +844,18 @@ struct LangRigFlutterBridge::Impl {
         {"obs", BuildObsStatusJsonLocked()},
         {"postFx", rig.GetPostFxStatusJson()},
         {"vram", vram_json},
+        {"perf", perf_json},
     };
   }
 
-  void RenderOutputsLocked(float dt,
+  bool RenderOutputsLocked(float dt,
                            bool render_stage = true,
                            bool force_stage_present = false,
                            bool allow_native_stage = true,
                            bool allow_hidden_native = false) {
     if (shutting_down.load(std::memory_order_acquire) || !d3d_device ||
         !d3d_context || texture_id < 0) {
-      return;
+      return false;
     }
 
     const bool need_spout = obs_cfg.spoutEnabled && spout_sender.IsActive();
@@ -680,7 +863,7 @@ struct LangRigFlutterBridge::Impl {
 
     // When main window is minimized and no OBS output is active, do zero GPU/Flutter work!
     if (!render_stage && !need_spout && !need_obs_win) {
-      return;
+      return false;
     }
 
     bool use_native_stage = render_stage && allow_native_stage &&
@@ -727,7 +910,7 @@ struct LangRigFlutterBridge::Impl {
         render_stage = false;
       }
     }
-    if (!render_stage && !need_spout && !need_obs_win) return;
+    if (!render_stage && !need_spout && !need_obs_win) return false;
 
     static const double kQpcToMs = []() {
       LARGE_INTEGER f = {};
@@ -738,19 +921,31 @@ struct LangRigFlutterBridge::Impl {
     ::QueryPerformanceCounter(&t0);
 
     // Step physics + vertex deformation ONCE upfront!
-    if (!rig.StepAndDeform(dt)) return;
+    if (!rig.StepAndDeform(dt)) return false;
     ::QueryPerformanceCounter(&t1);
     const float deform_ms = static_cast<float>((t1.QuadPart - t0.QuadPart) * kQpcToMs);
-    avg_deform_ms.store(avg_deform_ms.load(std::memory_order_relaxed) * 0.85f + deform_ms * 0.15f,
-                        std::memory_order_relaxed);
+
+    // Harvest any previously completed async GPU timestamp queries (non-blocking!)
+    HarvestGpuTimersLocked();
 
     // Dirty-Frame Zero-Submit Skip: when avatar & view are 100% unchanged and no OBS outputs need
     // fresh frames, skip D3D11 drawing & Present/MarkTextureFrameAvailable completely (~0.03% CPU)!
     if (!force_stage_present && !stage_force_present && !rig.LastFrameVisualChanged() &&
         !need_spout && !need_obs_win) {
-      avg_draw_ms.store(avg_draw_ms.load(std::memory_order_relaxed) * 0.85f, std::memory_order_relaxed);
-      avg_present_ms.store(avg_present_ms.load(std::memory_order_relaxed) * 0.85f, std::memory_order_relaxed);
-      return;
+      return false;
+    }
+    avg_deform_ms.store(avg_deform_ms.load(std::memory_order_relaxed) * 0.85f + deform_ms * 0.15f,
+                        std::memory_order_relaxed);
+
+    int active_gpu_slot = -1;
+    {
+      const size_t idx = gpu_timer_write_idx_ % kGpuTimerSlots;
+      auto& s = gpu_timers_[idx];
+      if (!s.in_flight && s.disjoint && s.start && s.end) {
+        d3d_context->Begin(s.disjoint.Get());
+        d3d_context->End(s.start.Get());
+        active_gpu_slot = static_cast<int>(idx);
+      }
     }
 
     langrig::ViewConfig stage_view = view_cfg;
@@ -835,6 +1030,13 @@ struct LangRigFlutterBridge::Impl {
           });
     }
 
+    if (active_gpu_slot >= 0) {
+      auto& s = gpu_timers_[static_cast<size_t>(active_gpu_slot)];
+      d3d_context->End(s.end.Get());
+      d3d_context->End(s.disjoint.Get());
+      s.in_flight = true;
+      gpu_timer_write_idx_++;
+    }
     ::QueryPerformanceCounter(&t2);
     if (stage_rendered && use_native_stage) {
       // DirectComposition triple-buffered FLIP_DISCARD Present (~0.03ms CPU) — NEVER wakes Flutter Raster!
@@ -860,6 +1062,7 @@ struct LangRigFlutterBridge::Impl {
                       std::memory_order_relaxed);
     avg_present_ms.store(avg_present_ms.load(std::memory_order_relaxed) * 0.85f + pres_ms * 0.15f,
                          std::memory_order_relaxed);
+    return stage_rendered || spout_rendered || need_obs_win;
   }
 
   void RenderLoop() {
@@ -889,6 +1092,9 @@ struct LangRigFlutterBridge::Impl {
     LONGLONG fps_window_start_qpc = last_qpc.QuadPart;
     LONGLONG last_status_push_qpc = last_qpc.QuadPart;
     int fps_frames = 0;
+    int presented_frames = 0;
+    int skipped_frames = 0;
+    int deform_frames = 0;
     int status_push_tick = 0;
     bool was_minimized = false;
     bool prev_vts_active = false;
@@ -900,12 +1106,11 @@ struct LangRigFlutterBridge::Impl {
       LARGE_INTEGER frame_start = {};
       ::QueryPerformanceCounter(&frame_start);
 
-      float dt = static_cast<float>((frame_start.QuadPart - last_qpc.QuadPart) *
-                                    qpc_to_sec);
+      // Exact wall-clock delta with ZERO positive floor! Flooring dt to 1e-5f caused
+      // 3-5x animation speedup in Unlimited FPS mode whenever Zero-Submit Skip took <10us.
+      const double raw_dt = (frame_start.QuadPart - last_qpc.QuadPart) * qpc_to_sec;
       last_qpc = frame_start;
-      // Never impose a 1/500s or 1ms floor on dt: uncapped mode runs at 1,500-3,000+ FPS
-      // (dt ~0.3-0.6 ms), and flooring dt artificially accelerates all animations & physics!
-      dt = std::clamp(dt, 1e-5f, 0.05f);
+      const float dt = static_cast<float>(std::clamp(raw_dt, 0.0, 0.05));
 
       const bool paused = render_paused.load(std::memory_order_relaxed);
       const bool minimized = (hwnd != nullptr && ::IsIconic(hwnd) != FALSE);
@@ -914,6 +1119,7 @@ struct LangRigFlutterBridge::Impl {
 
       bool hot_reloaded = false;
       bool obs_active = false;
+      bool frame_submitted = false;
       int vts_hotkey = -1;
       std::string status_payload;
 
@@ -948,27 +1154,65 @@ struct LangRigFlutterBridge::Impl {
           if (restored_from_min || hot_reloaded) {
             stage_force_present = true;
           }
-          RenderOutputsLocked(dt, /*render_stage=*/!minimized, /*force_stage_present=*/restored_from_min || hot_reloaded);
+          frame_submitted = RenderOutputsLocked(
+              dt, /*render_stage=*/!minimized, /*force_stage_present=*/restored_from_min || hot_reloaded);
         }
 
         LARGE_INTEGER after_render = {};
         ::QueryPerformanceCounter(&after_render);
         if (should_render_any) {
-          const float frame_ms = static_cast<float>(
-              (after_render.QuadPart - frame_start.QuadPart) * qpc_to_ms);
-          const float prev_ms = avg_render_ms.load(std::memory_order_relaxed);
-          avg_render_ms.store(prev_ms * 0.85f + frame_ms * 0.15f,
-                              std::memory_order_relaxed);
           fps_frames++;
+          if (frame_submitted) {
+            const float frame_ms = static_cast<float>(
+                (after_render.QuadPart - frame_start.QuadPart) * qpc_to_ms);
+            const float prev_ms = avg_render_ms.load(std::memory_order_relaxed);
+            avg_render_ms.store(prev_ms * 0.85f + frame_ms * 0.15f,
+                                std::memory_order_relaxed);
+            presented_frames++;
+          } else {
+            skipped_frames++;
+          }
+          if (rig.LastFrameVisualChanged()) {
+            deform_frames++;
+          }
         }
 
         const double fps_elapsed =
             (after_render.QuadPart - fps_window_start_qpc) * qpc_to_sec;
         if (fps_elapsed >= 0.5) {
+          const int total_win_frames = std::max(1, fps_frames);
           current_fps.store(
               should_render_any ? static_cast<float>(fps_frames / fps_elapsed) : 0.0f,
               std::memory_order_relaxed);
+          presented_fps.store(
+              should_render_any ? static_cast<float>(presented_frames / fps_elapsed) : 0.0f,
+              std::memory_order_relaxed);
+          deform_hz.store(
+              should_render_any ? static_cast<float>(deform_frames / fps_elapsed) : 0.0f,
+              std::memory_order_relaxed);
+          window_skip_pct.store(
+              should_render_any ? static_cast<float>((skipped_frames * 100.0) / total_win_frames) : 0.0f,
+              std::memory_order_relaxed);
+          const int g_ipc = gaze_ipc_counter.exchange(0, std::memory_order_relaxed);
+          gaze_ipc_hz.store(static_cast<float>(g_ipc / fps_elapsed), std::memory_order_relaxed);
+          gaze_glide_hz.store(static_cast<float>(gaze_glide_counter / fps_elapsed), std::memory_order_relaxed);
+          gaze_glide_counter = 0;
+
+          const double gpu_pct = std::clamp((gpu_busy_window_ms_ / (fps_elapsed * 1000.0)) * 100.0, 0.0, 100.0);
+          gpu_util_pct.store(static_cast<float>(gpu_pct), std::memory_order_relaxed);
+          if (presented_frames == 0) {
+            avg_gpu_ms.store(avg_gpu_ms.load(std::memory_order_relaxed) * 0.5f, std::memory_order_relaxed);
+            avg_render_ms.store(avg_render_ms.load(std::memory_order_relaxed) * 0.5f, std::memory_order_relaxed);
+            avg_deform_ms.store(avg_deform_ms.load(std::memory_order_relaxed) * 0.5f, std::memory_order_relaxed);
+            avg_draw_ms.store(avg_draw_ms.load(std::memory_order_relaxed) * 0.5f, std::memory_order_relaxed);
+            avg_present_ms.store(avg_present_ms.load(std::memory_order_relaxed) * 0.5f, std::memory_order_relaxed);
+          }
+          gpu_busy_window_ms_ = 0.0;
+
           fps_frames = 0;
+          presented_frames = 0;
+          skipped_frames = 0;
+          deform_frames = 0;
           fps_window_start_qpc = after_render.QuadPart;
         }
 
@@ -995,8 +1239,16 @@ struct LangRigFlutterBridge::Impl {
                               ? 15
                               : target_fps.load(std::memory_order_relaxed);
       if (fps_cap <= 0) {
-        // Unlimited mode: briefly yield so Windows UI/Flutter rasterizer stays silky smooth
-        ::SwitchToThread();
+        // Unlimited mode: when a frame was zero-submit skipped (no visual change), wait 0.4ms on
+        // high-res timer instead of spinning 300k empty iterations/sec; active frames run uncapped!
+        if (!frame_submitted && wait_timer && high_res_timer) {
+          LARGE_INTEGER due = {};
+          due.QuadPart = -4000LL;  // 0.4 ms
+          ::SetWaitableTimer(wait_timer, &due, 0, nullptr, nullptr, FALSE);
+          ::WaitForSingleObject(wait_timer, 5);
+        } else {
+          ::SwitchToThread();
+        }
         LARGE_INTEGER now_qpc = {};
         ::QueryPerformanceCounter(&now_qpc);
         next_deadline_qpc = now_qpc.QuadPart;
@@ -1082,6 +1334,7 @@ struct LangRigFlutterBridge::Impl {
         return false;
       }
       CacheAdapterInfoLocked();
+      InitGpuTimersLocked();
       const fs::path exe_dir = GetExecutableDirectory();
       if (!rig.Initialize(d3d_device.Get(), d3d_context.Get(),
                           exe_dir.wstring(), w, h)) {
@@ -1255,7 +1508,7 @@ struct LangRigFlutterBridge::Impl {
               native_stage.SetPendingSize(w, h);
               stage_force_present = true;
               rig.MarkVisualDirty();
-              RenderOutputsLocked(1e-5f, /*render_stage=*/true, /*force_stage_present=*/true,
+              RenderOutputsLocked(0.0f, /*render_stage=*/true, /*force_stage_present=*/true,
                                   /*allow_native_stage=*/true, /*allow_hidden_native=*/!was_active);
             }
           }
@@ -1279,7 +1532,7 @@ struct LangRigFlutterBridge::Impl {
             }
             stage_force_present = true;
             rig.MarkVisualDirty();
-            RenderOutputsLocked(1e-5f, /*render_stage=*/true, /*force_stage_present=*/true, /*allow_native_stage=*/false);
+            RenderOutputsLocked(0.0f, /*render_stage=*/true, /*force_stage_present=*/true, /*allow_native_stage=*/false);
           }
           native_stage.SetGeometry(x, y, w, h, false);
         }
@@ -1418,6 +1671,7 @@ struct LangRigFlutterBridge::Impl {
         pending_gaze_ey = ey;
         pending_gaze_dirty = true;
       }
+      gaze_ipc_counter.fetch_add(1, std::memory_order_relaxed);
       result->Success(flutter::EncodableValue(true));
       return;
     }
@@ -1884,6 +2138,7 @@ struct LangRigFlutterBridge::Impl {
       stage_back_texture.Reset();
     }
     rig.Shutdown();
+    ReleaseGpuTimersLocked();
     cached_adapter3.Reset();
     d3d_context.Reset();
     d3d_device.Reset();

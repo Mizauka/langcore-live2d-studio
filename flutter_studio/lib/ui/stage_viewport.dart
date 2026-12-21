@@ -130,10 +130,10 @@ class _StageViewportState extends State<StageViewport> {
                     const SizedBox(width: 6),
                   ],
                   if (ctrl.vtsStatus.receiving) ...[
-                    VlBadge(
+                    const VlBadge(
                       tone: VlTone.success,
                       dot: true,
-                      child: Text('VTS ${ctrl.vtsStatus.pps} pps'),
+                      child: Text('VTS LIVE'),
                     ),
                     const SizedBox(width: 6),
                   ],

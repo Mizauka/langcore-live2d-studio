@@ -12,6 +12,7 @@ import 'panels/mcp_console_panel.dart';
 import 'panels/obs_panel.dart';
 import 'panels/params_panel.dart';
 import 'panels/parts_panel.dart';
+import 'panels/performance_panel.dart';
 import 'panels/postfx_panel.dart';
 import 'panels/right_inspector_panel.dart';
 import 'panels/settings_panel.dart';
@@ -149,6 +150,12 @@ class _StudioShellState extends State<StudioShell> {
         onTrigger: () => ctrl.togglePureObsMode(),
       ),
       VlCommandItem(
+        id: 'open-perf-panel',
+        title: ctrl.tr('打开性能监控面板 (FPS/采样率/CPU/GPU/显存)', 'Open Performance Monitor Panel'),
+        icon: 'curve',
+        onTrigger: () => ctrl.selectLeftSection('perf'),
+      ),
+      VlCommandItem(
         id: 'fps-60',
         title: ctrl.tr('设置帧率上限：60 FPS', 'Set Target FPS: 60'),
         icon: 'clock',
@@ -232,6 +239,7 @@ class _StudioShellState extends State<StudioShell> {
       'postfx' => const PostFxPanel(),
       'obs' => const ObsPanel(),
       'mcp' => const McpConsolePanel(),
+      'perf' => const PerformancePanel(),
       'settings' => const SettingsPanel(),
       _ => const ExpressionsPanel(),
     };
@@ -247,12 +255,11 @@ class _StudioShellState extends State<StudioShell> {
 
     final eng = ctrl.engineStatus;
     final fpsCapLabel = ctrl.view.targetFps == 0
-        ? ctrl.tr('不限', 'MAX')
-        : '${ctrl.view.targetFps}';
-    final renderMsText =
-        eng.renderMs > 0 ? ' · ${eng.renderMs.toStringAsFixed(1)}ms' : '';
+        ? ctrl.tr('不限帧率', 'MAX FPS')
+        : '${ctrl.view.targetFps} FPS';
+    // Keep the title bar clean & static (no ticking FPS/ms numbers); live metrics live in PerformancePanel!
     final centerPillText = eng.modelLoaded
-        ? '${eng.modelName} · ${eng.fps.round()}/$fpsCapLabel FPS$renderMsText'
+        ? '${eng.modelName} · LangRig v1'
         : ctrl.tr('LangRig Native Studio · 等待加载模型', 'LangRig Native Studio · Ready');
 
     return CallbackShortcuts(
@@ -351,6 +358,12 @@ class _StudioShellState extends State<StudioShell> {
                   ],
                   bottomItems: [
                     VlActivityItem(
+                      id: 'perf',
+                      icon: 'curve',
+                      label: ctrl.tr('性能监控', 'Performance'),
+                      title: ctrl.tr('FPS、采样率、CPU/GPU 与内存显存监控', 'FPS, Sampling, CPU/GPU, RAM & VRAM'),
+                    ),
+                    VlActivityItem(
                       id: 'settings',
                       icon: 'settings',
                       label: ctrl.tr('外观与设置', 'Settings'),
@@ -367,9 +380,7 @@ class _StudioShellState extends State<StudioShell> {
                 statusbar: VlStatusBar(
                   brand: 'LANGRIG v1',
                   left: [
-                    Text('${eng.fps.round()} FPS ($fpsCapLabel)'),
-                    if (eng.renderMs > 0)
-                      Text('${eng.renderMs.toStringAsFixed(1)} ms'),
+                    Text(fpsCapLabel),
                     if (ctrl.obs.spoutActive)
                       Text('Spout2: ${ctrl.obs.spoutSenderName}'),
                     if (ctrl.obs.cleanWindowOpen)
@@ -390,7 +401,7 @@ class _StudioShellState extends State<StudioShell> {
                     if (ctrl.vtsStatus.connected)
                       Text(
                         ctrl.vtsStatus.receiving
-                            ? 'VTS ${ctrl.vtsStatus.pps} pps'
+                            ? 'VTS LIVE'
                             : 'VTS waiting (${ctrl.vtsStatus.iphoneIp})',
                       ),
                   ],
@@ -444,6 +455,17 @@ class _StudioShellState extends State<StudioShell> {
           right: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              VlIconButton(
+                icon: 'curve',
+                size: VlIconButtonSize.sm,
+                tone: VlIconButtonTone.neutral,
+                active: ctrl.leftVisible && ctrl.activeLeftSection == 'perf',
+                circular: ctrl.leftVisible && ctrl.activeLeftSection == 'perf',
+                morphOnHover: true,
+                tooltip: ctrl.tr('性能监控面板', 'Performance Monitor'),
+                onPressed: () => ctrl.selectLeftSection('perf'),
+              ),
+              const SizedBox(width: 6),
               VlIconButton(
                 icon: isDark ? 'sun' : 'moon',
                 size: VlIconButtonSize.sm,

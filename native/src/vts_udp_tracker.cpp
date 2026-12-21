@@ -275,6 +275,9 @@ void VtsUdpTracker::ResetFiltersLocked() {
   hasSolvedTargets_ = false;
   filterAccumDt_ = 0.0f;
   fastMotionHoldSec_ = 0.0f;
+  filterHzWindowStartMs_ = 0;
+  filterStepsInWindow_ = 0;
+  filterHz_ = 0;
   hasPrevTargetSnapshot_ = false;
 }
 
@@ -485,6 +488,7 @@ VtsBridgeStatus VtsUdpTracker::GetStatus() const {
   st.listenPort = listenPort_;
   st.pps = receiving ? pps_ : 0;
   st.parsedPps = receiving ? parsedPps_ : 0;
+  st.filterHz = receiving ? filterHz_ : 0;
   st.pcIps = cachedPcIps_;
   st.lastError = lastError_;
   st.faceFound = receiving && hasPacket_ && latestPacket_.faceFound;
@@ -501,6 +505,7 @@ nlohmann::json VtsUdpTracker::GetStatusJson() const {
       {"listenPort", st.listenPort},
       {"pps", st.pps},
       {"parsedPps", st.parsedPps},
+      {"filterHz", st.filterHz},
       {"pcIps", st.pcIps},
       {"lastError", st.lastError.empty() ? nlohmann::json(nullptr) : nlohmann::json(st.lastError)},
       {"faceFound", st.faceFound},
@@ -1089,6 +1094,7 @@ bool VtsUdpTracker::SampleParametersFast(
   const float baseMinCutoff = 0.85f + (1.0f - smooth) * 4.2f;
   const float baseBeta = 0.03f + (1.0f - smooth) * 0.16f;
 
+  bool anyChannelUpdated = false;
   for (size_t i = 0; i < kVtsChannelCount; ++i) {
     const auto& def = kVtsChannels[i];
     const float target = targetValues_[i];
@@ -1098,6 +1104,7 @@ bool VtsUdpTracker::SampleParametersFast(
       emittedValues_[i] = target;
       channelActive_[i] = 0;
       settleCounter_[i] = 0;
+      anyChannelUpdated = true;
     } else if (channelActive_[i] == 0) {
       // Settled hysteresis gate: ignore iPhone TrueDepth micro-jitter so resting domains stay bitwise-identical!
       if (std::fabs(target - emittedValues_[i]) > def.deadband) {
@@ -1116,6 +1123,7 @@ bool VtsUdpTracker::SampleParametersFast(
         f.SetParams(minC, beta);
         if (!f.HasPrev()) f.Seed(emittedValues_[i]);
         emittedValues_[i] = f.Filter(target, stepDt);
+        anyChannelUpdated = true;
       }
     } else {
       // Active tracking: full continuous One-Euro glide (zero quantization or stepping!)
@@ -1133,6 +1141,7 @@ bool VtsUdpTracker::SampleParametersFast(
       const float prev = emittedValues_[i];
       const float filtered = f.Filter(target, stepDt);
       emittedValues_[i] = filtered;
+      anyChannelUpdated = true;
       if (std::fabs(target - filtered) < def.deadband * 0.35f &&
           std::fabs(filtered - prev) < def.deadband * 0.15f) {
         if (++settleCounter_[i] >= 3) {
@@ -1148,6 +1157,15 @@ bool VtsUdpTracker::SampleParametersFast(
     const size_t pid = static_cast<size_t>(def.paramId);
     outParams.v[pid] = emittedValues_[i];
     outMask[pid] = 1;
+  }
+
+  if (anyChannelUpdated) filterStepsInWindow_++;
+  if (filterHzWindowStartMs_ == 0) {
+    filterHzWindowStartMs_ = now;
+  } else if (now - filterHzWindowStartMs_ >= 1000) {
+    filterHz_ = filterStepsInWindow_;
+    filterStepsInWindow_ = 0;
+    filterHzWindowStartMs_ = now;
   }
 
   hasEmittedAny_ = true;

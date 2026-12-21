@@ -61,6 +61,10 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   bool engineReady = false;
   EngineStatus engineStatus = const EngineStatus();
   VtsStatus vtsStatus = const VtsStatus();
+  PerfTelemetry perf = const PerfTelemetry();
+  final List<double> perfFpsHistory = <double>[];
+  final List<double> perfCpuHistory = <double>[];
+  final List<double> perfGpuHistory = <double>[];
   int surfaceWidth = 0;
   int surfaceHeight = 0;
   Map<String, dynamic> vramBreakdown = const {};
@@ -320,17 +324,35 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   void _handleNativeStatusEvent(Map<String, dynamic> payload) {
     _applyStatusMap(payload);
     final eng = engineStatus;
+    final bool perfPanelVisible = leftVisible && activeLeftSection == 'perf';
+    final bool settingsVisible = leftVisible && activeLeftSection == 'settings';
+    final bool trackingVisible = leftVisible && activeLeftSection == 'tracking';
     final vramLocal = (vramBreakdown['dxgiLocalUsageMB'] as num?)?.round() ?? 0;
+
+    // Only include ticking telemetry (FPS / CPU / GPU / RAM / VRAM / sampling) in the UI rebuild
+    // digest when the Performance / Settings / Tracking panel is actually open! On the normal main
+    // view, idle status pushes trigger ZERO Flutter widget rebuilds & ZERO Raster frames.
     final digest =
-        '${eng.modelLoaded}|${eng.modelName}|${eng.fps.round()}|${(eng.renderMs * 10).round()}|'
-        '${eng.targetFps}|${eng.hotReloadCount}|${eng.partCount}|${eng.bakedStackCount}|'
-        '${vtsStatus.connected}|${vtsStatus.receiving}|${vtsStatus.pps}|'
+        '${eng.modelLoaded}|${eng.modelName}|${eng.targetFps}|${eng.hotReloadCount}|'
+        '${eng.partCount}|${eng.bakedStackCount}|'
+        '${vtsStatus.connected}|${vtsStatus.receiving}|'
         '${obs.spoutActive}|${obs.cleanWindowOpen}|${obs.width}x${obs.height}|'
         '${postFx.active}|${postFx.preset}|${postFx.customShaderName}|'
-        '${activeLeftSection == 'settings' ? '${eng.staticCacheHitBands}/${eng.staticCacheSkippedDraws}/${eng.staticCacheSkippedDeforms}/$vramLocal' : ''}';
+        '${trackingVisible ? '${vtsStatus.pps}/${vtsStatus.parsedPps}/${vtsStatus.filterHz}' : ''}|'
+        '${settingsVisible ? '${eng.staticCacheHitBands}/${eng.staticCacheSkippedDraws}/${eng.staticCacheSkippedDeforms}/$vramLocal' : ''}|'
+        '${perfPanelVisible ? '${++_perfSampleSeq}/${perf.fps.round()}/${perf.presentedFps.round()}/${(perf.cpuPct * 10).round()}/${(perf.gpuUtilPct * 10).round()}' : ''}';
     if (digest != _lastUiStatusDigest) {
       _lastUiStatusDigest = digest;
       notifyListeners();
+    }
+  }
+
+  int _perfSampleSeq = 0;
+
+  void _pushHistorySample(List<double> buf, double value) {
+    buf.add(value);
+    if (buf.length > 40) {
+      buf.removeAt(0);
     }
   }
 
@@ -343,6 +365,14 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     if (sh != null && sh > 0) surfaceHeight = sh;
     if (payload['vram'] is Map) {
       vramBreakdown = Map<String, dynamic>.from(payload['vram'] as Map);
+    }
+    if (payload['perf'] is Map) {
+      perf = PerfTelemetry.fromJson(
+        Map<String, dynamic>.from(payload['perf'] as Map),
+      );
+      _pushHistorySample(perfFpsHistory, perf.presentedFps > 0 ? perf.presentedFps : perf.fps);
+      _pushHistorySample(perfCpuHistory, perf.cpuPct);
+      _pushHistorySample(perfGpuHistory, perf.gpuUtilPct);
     }
     if (topTargetFps != null) {
       view.targetFps = topTargetFps;
@@ -891,6 +921,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       'surfaceWidth': surfaceWidth,
       'surfaceHeight': surfaceHeight,
       'vram': vramBreakdown,
+      'perf': perf.toJson(),
       'vts': vtsStatus.toJson(),
       'view': view.toStatusJson(),
       'postFx': postFx.toStatusJson(),
@@ -1110,6 +1141,20 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     }
     if (patch['palette'] is String) {
       theme.setPalette(patch['palette'] as String);
+    }
+    if (patch['leftSection'] is String) {
+      final sec = (patch['leftSection'] as String).trim();
+      if (sec.isNotEmpty) {
+        activeLeftSection = sec;
+        leftVisible = true;
+      }
+    }
+    if (patch['rightTab'] is String) {
+      final tab = (patch['rightTab'] as String).trim();
+      if (tab.isNotEmpty) {
+        activeRightTab = tab;
+        rightVisible = true;
+      }
     }
     await syncViewToEngine();
     if (patch.containsKey('maxTextureSize')) {

@@ -3175,6 +3175,7 @@ nlohmann::json LangRigEngine::GetVramBreakdownJson() const {
       {"engineOwnedTotalMB", toMB(engineTotal)},
       {"auxSlots", auxSlots},
       {"totalVertices", totalVertices_},
+      {"elapsedSec", std::round(elapsedSec_ * 1000.0) / 1000.0},
       {"lastDeformedParts", lastFrameDeformedParts_},
       {"lastDeformedVerts", lastFrameDeformedVerts_},
       {"lastDirtyDomains", lastFrameDirtyDomains_},
@@ -3189,6 +3190,7 @@ nlohmann::json LangRigEngine::GetVramBreakdownJson() const {
 
 void LangRigEngine::PatchLivePerfIntoJson(nlohmann::json& j) const {
   if (!j.is_object()) return;
+  j["elapsedSec"] = std::round(elapsedSec_ * 1000.0) / 1000.0;
   j["lastDeformedParts"] = lastFrameDeformedParts_;
   j["lastDeformedVerts"] = lastFrameDeformedVerts_;
   j["lastDirtyDomains"] = lastFrameDirtyDomains_;
@@ -5587,8 +5589,8 @@ void LangRigEngine::UpdateFrameDeformation(
       }
       allPartsMarkedZeroDisp_ = true;
     }
-    lastFrameDeformedParts_ = 0;
-    lastFrameDeformedVerts_ = 0;
+    // Keep lastFrameDeformedParts_ / lastFrameDeformedVerts_ from the most recent active deform pass
+    // so telemetry shows the real partial-deform cost rather than flickering to 0 on skipped ticks.
     lastFrameDirtyDomains_ = 0;
     lastFrameSkippedDeforms_ = static_cast<uint32_t>(parts_.size());
     lastFrameVisualChanged_ = lastRenderHadDirtyView_ || postFx_.IsActive(false);
@@ -6894,7 +6896,8 @@ bool LangRigEngine::StepAndDeform(float dt) {
   if (viewCfg_.renderPaused) return false;
   if (!modelLoaded_ || parts_.empty()) return false;
 
-  const float safeDt = ClampF(dt, 1e-5f, 0.05f);
+  // ZERO positive floor on dt so Unlimited FPS never advances elapsedSec_ faster than wall-clock!
+  const float safeDt = ClampF(dt, 0.0f, 0.05f);
   elapsedSec_ += static_cast<double>(safeDt);
 
   ParamValues input = uiParams_;

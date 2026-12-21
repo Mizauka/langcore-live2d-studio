@@ -269,6 +269,7 @@ class VtsStatus {
     this.listenPort = 0,
     this.pps = 0,
     this.parsedPps = 0,
+    this.filterHz = 0,
     this.pcIps = const [],
     this.lastError,
   });
@@ -281,6 +282,7 @@ class VtsStatus {
   final int listenPort;
   final int pps;
   final int parsedPps;
+  final int filterHz;
   final List<String> pcIps;
   final String? lastError;
 
@@ -297,6 +299,7 @@ class VtsStatus {
       listenPort: (j['listenPort'] as num?)?.toInt() ?? 0,
       pps: (j['pps'] as num?)?.toInt() ?? 0,
       parsedPps: (j['parsedPps'] as num?)?.toInt() ?? 0,
+      filterHz: (j['filterHz'] as num?)?.toInt() ?? 0,
       pcIps: ips,
       lastError: j['lastError']?.toString(),
     );
@@ -311,8 +314,153 @@ class VtsStatus {
     'listenPort': listenPort,
     'pps': pps,
     'parsedPps': parsedPps,
+    'filterHz': filterHz,
     'pcIps': pcIps,
     'lastError': lastError,
+  };
+}
+
+class PerfTelemetry {
+  const PerfTelemetry({
+    this.fps = 0.0,
+    this.presentedFps = 0.0,
+    this.targetFps = 60,
+    this.renderMs = 0.0,
+    this.deformMs = 0.0,
+    this.drawMs = 0.0,
+    this.presentMs = 0.0,
+    this.gpuFrameMs = 0.0,
+    this.gpuUtilPct = 0.0,
+    this.gpuName = '',
+    this.cpuPct = 0.0,
+    this.cpuOneCorePct = 0.0,
+    this.cpuCores = 1,
+    this.ramWorkingSetMB = 0.0,
+    this.ramPrivateMB = 0.0,
+    this.sysRamUsedGB = 0.0,
+    this.sysRamTotalGB = 0.0,
+    this.sysRamLoadPct = 0,
+    this.vramLocalMB = 0.0,
+    this.vramBudgetMB = 0.0,
+    this.vramSharedMB = 0.0,
+    this.skipPct = 0.0,
+    this.deformHz = 0.0,
+    this.vtsRawPps = 0,
+    this.vtsParsedPps = 0,
+    this.vtsFilterHz = 0,
+    this.gazeIpcHz = 0.0,
+    this.gazeGlideHz = 0.0,
+    this.ambientHz = 30,
+    this.fastPhysicsHz = 60,
+    this.deformedParts = 0,
+    this.deformedVerts = 0,
+    this.totalVertices = 0,
+  });
+
+  final double fps;
+  final double presentedFps;
+  final int targetFps;
+  final double renderMs;
+  final double deformMs;
+  final double drawMs;
+  final double presentMs;
+  final double gpuFrameMs;
+  final double gpuUtilPct;
+  final String gpuName;
+  final double cpuPct;
+  final double cpuOneCorePct;
+  final int cpuCores;
+  final double ramWorkingSetMB;
+  final double ramPrivateMB;
+  final double sysRamUsedGB;
+  final double sysRamTotalGB;
+  final int sysRamLoadPct;
+  final double vramLocalMB;
+  final double vramBudgetMB;
+  final double vramSharedMB;
+  final double skipPct;
+  final double deformHz;
+  final int vtsRawPps;
+  final int vtsParsedPps;
+  final int vtsFilterHz;
+  final double gazeIpcHz;
+  final double gazeGlideHz;
+  final int ambientHz;
+  final int fastPhysicsHz;
+  final int deformedParts;
+  final int deformedVerts;
+  final int totalVertices;
+
+  factory PerfTelemetry.fromJson(Map<String, dynamic> j) => PerfTelemetry(
+    fps: (j['fps'] as num?)?.toDouble() ?? 0.0,
+    presentedFps: (j['presentedFps'] as num?)?.toDouble() ?? 0.0,
+    targetFps: (j['targetFps'] as num?)?.toInt() ?? 60,
+    renderMs: (j['renderMs'] as num?)?.toDouble() ?? 0.0,
+    deformMs: (j['deformMs'] as num?)?.toDouble() ?? 0.0,
+    drawMs: (j['drawMs'] as num?)?.toDouble() ?? 0.0,
+    presentMs: (j['presentMs'] as num?)?.toDouble() ?? 0.0,
+    gpuFrameMs: (j['gpuFrameMs'] as num?)?.toDouble() ?? 0.0,
+    gpuUtilPct: (j['gpuUtilPct'] as num?)?.toDouble() ?? 0.0,
+    gpuName: (j['gpuName'] ?? '').toString(),
+    cpuPct: (j['cpuPct'] as num?)?.toDouble() ?? 0.0,
+    cpuOneCorePct: (j['cpuOneCorePct'] as num?)?.toDouble() ?? 0.0,
+    cpuCores: (j['cpuCores'] as num?)?.toInt() ?? 1,
+    ramWorkingSetMB: (j['ramWorkingSetMB'] as num?)?.toDouble() ?? 0.0,
+    ramPrivateMB: (j['ramPrivateMB'] as num?)?.toDouble() ?? 0.0,
+    sysRamUsedGB: (j['sysRamUsedGB'] as num?)?.toDouble() ?? 0.0,
+    sysRamTotalGB: (j['sysRamTotalGB'] as num?)?.toDouble() ?? 0.0,
+    sysRamLoadPct: (j['sysRamLoadPct'] as num?)?.toInt() ?? 0,
+    vramLocalMB: (j['vramLocalMB'] as num?)?.toDouble() ?? 0.0,
+    vramBudgetMB: (j['vramBudgetMB'] as num?)?.toDouble() ?? 0.0,
+    vramSharedMB: (j['vramSharedMB'] as num?)?.toDouble() ?? 0.0,
+    skipPct: (j['skipPct'] as num?)?.toDouble() ?? 0.0,
+    deformHz: (j['deformHz'] as num?)?.toDouble() ?? 0.0,
+    vtsRawPps: (j['vtsRawPps'] as num?)?.toInt() ?? 0,
+    vtsParsedPps: (j['vtsParsedPps'] as num?)?.toInt() ?? 0,
+    vtsFilterHz: (j['vtsFilterHz'] as num?)?.toInt() ?? 0,
+    gazeIpcHz: (j['gazeIpcHz'] as num?)?.toDouble() ?? 0.0,
+    gazeGlideHz: (j['gazeGlideHz'] as num?)?.toDouble() ?? 0.0,
+    ambientHz: (j['ambientHz'] as num?)?.toInt() ?? 30,
+    fastPhysicsHz: (j['fastPhysicsHz'] as num?)?.toInt() ?? 60,
+    deformedParts: (j['deformedParts'] as num?)?.toInt() ?? 0,
+    deformedVerts: (j['deformedVerts'] as num?)?.toInt() ?? 0,
+    totalVertices: (j['totalVertices'] as num?)?.toInt() ?? 0,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'fps': fps,
+    'presentedFps': presentedFps,
+    'targetFps': targetFps,
+    'renderMs': renderMs,
+    'deformMs': deformMs,
+    'drawMs': drawMs,
+    'presentMs': presentMs,
+    'gpuFrameMs': gpuFrameMs,
+    'gpuUtilPct': gpuUtilPct,
+    'gpuName': gpuName,
+    'cpuPct': cpuPct,
+    'cpuOneCorePct': cpuOneCorePct,
+    'cpuCores': cpuCores,
+    'ramWorkingSetMB': ramWorkingSetMB,
+    'ramPrivateMB': ramPrivateMB,
+    'sysRamUsedGB': sysRamUsedGB,
+    'sysRamTotalGB': sysRamTotalGB,
+    'sysRamLoadPct': sysRamLoadPct,
+    'vramLocalMB': vramLocalMB,
+    'vramBudgetMB': vramBudgetMB,
+    'vramSharedMB': vramSharedMB,
+    'skipPct': skipPct,
+    'deformHz': deformHz,
+    'vtsRawPps': vtsRawPps,
+    'vtsParsedPps': vtsParsedPps,
+    'vtsFilterHz': vtsFilterHz,
+    'gazeIpcHz': gazeIpcHz,
+    'gazeGlideHz': gazeGlideHz,
+    'ambientHz': ambientHz,
+    'fastPhysicsHz': fastPhysicsHz,
+    'deformedParts': deformedParts,
+    'deformedVerts': deformedVerts,
+    'totalVertices': totalVertices,
   };
 }
 

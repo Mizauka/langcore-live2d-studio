@@ -31,6 +31,7 @@ struct VtsBridgeStatus {
   uint16_t listenPort = 0;
   int pps = 0;
   int parsedPps = 0;
+  int filterHz = 0;
   std::vector<std::string> pcIps;
   std::string lastError;
   bool faceFound = false;
@@ -213,6 +214,9 @@ class VtsUdpTracker {
   bool hasEmittedAny_ = false;
   float filterAccumDt_ = 0.0f;
   float fastMotionHoldSec_ = 0.0f;
+  uint64_t filterHzWindowStartMs_ = 0;
+  int filterStepsInWindow_ = 0;
+  int filterHz_ = 0;
   bool hasPrevTargetSnapshot_ = false;
   std::array<float, kVtsChannelCount> prevTargetSnapshot_{};
 

@@ -45,6 +45,7 @@ void main() {
       'postfx',
       'obs',
       'mcp',
+      'perf',
       'settings',
       'expressions',
     ]) {

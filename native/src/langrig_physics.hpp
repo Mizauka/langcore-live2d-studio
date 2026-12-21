@@ -102,6 +102,9 @@ class PhysicsEngine {
   float bustFyLp_ = 0.0f;
 
   double elapsed_ = 0.0;
+  float physAccumDt_ = 0.0f;
+  ParamValues cachedPhysOut_{};
+  bool hasCachedPhysOut_ = false;
   float blinkTimer_ = 2.4f;
   float blinkPhase_ = -1.0f;
   std::mt19937 rng_{0x51746964u};
