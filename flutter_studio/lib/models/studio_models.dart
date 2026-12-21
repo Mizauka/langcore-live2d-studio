@@ -268,6 +268,7 @@ class VtsStatus {
     this.iphonePort = 21412,
     this.listenPort = 0,
     this.pps = 0,
+    this.parsedPps = 0,
     this.pcIps = const [],
     this.lastError,
   });
@@ -279,6 +280,7 @@ class VtsStatus {
   final int iphonePort;
   final int listenPort;
   final int pps;
+  final int parsedPps;
   final List<String> pcIps;
   final String? lastError;
 
@@ -294,6 +296,7 @@ class VtsStatus {
       iphonePort: (j['iphonePort'] as num?)?.toInt() ?? 21412,
       listenPort: (j['listenPort'] as num?)?.toInt() ?? 0,
       pps: (j['pps'] as num?)?.toInt() ?? 0,
+      parsedPps: (j['parsedPps'] as num?)?.toInt() ?? 0,
       pcIps: ips,
       lastError: j['lastError']?.toString(),
     );
@@ -307,6 +310,7 @@ class VtsStatus {
     'iphonePort': iphonePort,
     'listenPort': listenPort,
     'pps': pps,
+    'parsedPps': parsedPps,
     'pcIps': pcIps,
     'lastError': lastError,
   };

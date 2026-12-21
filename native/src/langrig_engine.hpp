@@ -61,7 +61,12 @@ class LangRigEngine {
   void SetParameterById(ParamId id, float value) {
     if (std::isfinite(value)) uiParams_[id] = value;
   }
+  float GetUiParameter(ParamId id) const { return uiParams_[id]; }
   void SetVtsParameters(const std::unordered_map<std::string, float>& vtsParams, bool active);
+  void SetVtsParametersFast(
+      const ParamValues& vtsParams,
+      const std::array<uint8_t, kParamCount>& mask,
+      bool active);
   void SetExpression(const std::string& expressionId);
   void TriggerEarTwitch(const std::string& side, float strength = 1.0f);
   void TriggerTailWag(float strength = 1.0f);
@@ -149,6 +154,7 @@ class LangRigEngine {
       bool darkTheme);
   nlohmann::json GetStatusJson(float currentFps) const;
   nlohmann::json GetVramBreakdownJson() const;
+  void PatchLivePerfIntoJson(nlohmann::json& j) const;
   void ReleaseUnusedAuxTargets(uint32_t keepW1, uint32_t keepH1, uint32_t keepW2, uint32_t keepH2);
   void TrimDxgiDevice();
 
@@ -467,12 +473,15 @@ class LangRigEngine {
 
   void EnsureDeformWorkers();
   void StopDeformWorkers();
-  void PrepareFrameKinematics(const ParamValues& p, float timeSec, bool active9Axis);
-  void DeformPart(LoadedPart& part, const ParamValues& p);
+  void PrepareFrameKinematics(
+      const ParamValues& p, float timeSec, bool active9Axis,
+      float shoulderAngleYDeg, float shoulderAngleZDeg);
+  void DeformPart(LoadedPart& part, const ParamValues& p, bool neckOnly = false);
   void ApplyGripBindings();
 
   // D3D11 Draw helpers
-  void UpdateFrameDeformation(const ParamValues& params, float timeSec, bool active9Axis);
+  void UpdateFrameDeformation(
+      const ParamValues& params, float timeSec, bool active9Axis, bool forceExact = false);
   void RenderDeformed(
       const ViewConfig& view,
       ID3D11RenderTargetView* targetRtv,
@@ -551,9 +560,19 @@ class LangRigEngine {
   uint64_t staticCacheVramBytes_ = 0;
   bool forceFullDeform_ = true;
   bool hasLastDeformDomains_ = false;
+  bool allPartsMarkedZeroDisp_ = false;
   ParamValues lastDeformDomainParams_{};
+  float lastShoulderAngleY_ = 0.0f;
+  float lastShoulderAngleZ_ = 0.0f;
+  float lastEarSmileL_ = 0.0f;
+  float lastEarSmileR_ = 0.0f;
   bool lastDeformActive9Axis_ = false;
   float lastDeformTimeSec_ = -1.0f;
+  float lastAmbientSyncSec_ = -1.0f;
+  float lastFastPhysicsSec_ = -1.0f;
+  uint32_t lastFrameDirtyDomains_ = 0;
+  uint64_t totalStepFrames_ = 0;
+  uint64_t zeroSubmitSkipFrames_ = 0;
   float curViewportOffsetX_ = 0.0f;
   float curViewportOffsetY_ = 0.0f;
 
@@ -699,6 +718,8 @@ class LangRigEngine {
   PostFxPipeline postFx_;
   ParamValues uiParams_;
   ParamValues vtsParams_;
+  std::array<uint8_t, kParamCount> vtsMask_{};
+  bool vtsUseFastMask_ = false;
   bool vtsActive_ = false;
   std::unordered_map<std::string, float> vtsRawMap_;
   std::string activeExpression_ = "default";

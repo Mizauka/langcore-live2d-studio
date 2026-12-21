@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -9,6 +10,8 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
+
+#include "langrig_types.hpp"
 
 namespace qitide {
 
@@ -27,6 +30,7 @@ struct VtsBridgeStatus {
   uint16_t iphonePort = 21412;
   uint16_t listenPort = 0;
   int pps = 0;
+  int parsedPps = 0;
   std::vector<std::string> pcIps;
   std::string lastError;
   bool faceFound = false;
@@ -34,7 +38,8 @@ struct VtsBridgeStatus {
 
 class OneEuroFilterCpp {
  public:
-  explicit OneEuroFilterCpp(float minCutoff = 1.6f, float beta = 0.06f, float dCutoff = 1.0f)
+  OneEuroFilterCpp() = default;
+  explicit OneEuroFilterCpp(float minCutoff, float beta = 0.06f, float dCutoff = 1.0f)
       : minCutoff_(minCutoff), beta_(beta), dCutoff_(dCutoff) {}
 
   void SetParams(float minCutoff, float beta) {
@@ -47,6 +52,15 @@ class OneEuroFilterCpp {
     xPrev_ = 0.0f;
     dxPrev_ = 0.0f;
   }
+
+  void Seed(float x) {
+    hasPrev_ = true;
+    xPrev_ = x;
+    dxPrev_ = 0.0f;
+  }
+
+  bool HasPrev() const { return hasPrev_; }
+  float LastValue() const { return xPrev_; }
 
   float Filter(float x, float dt);
 
@@ -65,6 +79,9 @@ float SoftClampCpp(float value, float limit, float kneeRatio = 0.65f);
 
 class VtsUdpTracker {
  public:
+  static constexpr size_t kVtsChannelCount = 36;
+  static constexpr size_t kArkBsCount = 52;
+
   VtsUdpTracker();
   ~VtsUdpTracker();
 
@@ -73,13 +90,26 @@ class VtsUdpTracker {
   void Calibrate();
   void SetConfig(const VtsTrackerConfig& cfg);
 
+  // Lock-free hot check so disconnected RenderLoop skips mutex acquisition completely.
+  bool IsConnected() const { return connectedAtomic_.load(std::memory_order_acquire); }
+
   VtsBridgeStatus GetStatus() const;
   nlohmann::json GetStatusJson() const;
 
   /**
-   * Samples the latest iPhone VTS ARKit 52 pose at the C++ render thread's native dt (e.g. 144/240 Hz),
-   * writing solved & One-Euro-filtered Live2D parameter values into `outParams`.
-   * Returns true if actively receiving live packets.
+   * Zero-allocation, zero-string-hash fast path for the native C++ render thread:
+   * solves ARKit 52 only when a new adaptively-sampled UDP packet arrives, steps active
+   * One-Euro filters with per-channel hysteresis deadbands, and writes directly into
+   * `outParams` + `outMask`.
+   */
+  bool SampleParametersFast(
+      float dt,
+      langrig::ParamValues& outParams,
+      std::array<uint8_t, langrig::kParamCount>& outMask,
+      int* outHotkeyTrigger = nullptr);
+
+  /**
+   * Legacy string-map overload kept for API compatibility.
    */
   bool SampleParameters(
       float dt,
@@ -87,7 +117,7 @@ class VtsUdpTracker {
       int* outHotkeyTrigger = nullptr,
       nlohmann::json* outTelemetryJson = nullptr);
 
-  /** Drains the most recent raw normalized packet (if a new packet arrived since last drain) for UI EventSource parity. */
+  /** Drains the most recent raw normalized packet (built lazily on demand). */
   bool ConsumeLatestRawPacketJson(nlohmann::json& outPacket);
 
   static std::vector<std::string> EnumerateLocalLanIps();
@@ -110,7 +140,7 @@ class VtsUdpTracker {
     RawVec3 eyeRight;
     bool hasEyeLeft = false;
     bool hasEyeRight = false;
-    std::unordered_map<std::string, float> blendShapes;
+    std::array<float, kArkBsCount> bs{};
   };
 
   struct CalibrationState {
@@ -133,9 +163,12 @@ class VtsUdpTracker {
 
   void WorkerLoop();
   void CloseSocketLocked();
+  void ResetFiltersLocked();
+  void SolvePacketTargetsLocked(const RawPacket& pkt);
 
   mutable std::mutex mutex_;
   std::atomic<bool> running_{false};
+  std::atomic<bool> connectedAtomic_{false};
   std::thread worker_;
 
   uintptr_t socketHandle_ = ~static_cast<uintptr_t>(0);
@@ -149,11 +182,16 @@ class VtsUdpTracker {
   uint64_t ppsWindowStartMs_ = 0;
   int packetsInWindow_ = 0;
   int pps_ = 0;
+  int parsedInWindow_ = 0;
+  int parsedPps_ = 0;
 
   RawPacket latestPacket_;
+  uint64_t latestPacketSeq_ = 0;
+  uint64_t solvedPacketSeq_ = 0;
   bool hasPacket_ = false;
   bool hasUnreadRawJson_ = false;
-  nlohmann::json latestRawJson_;
+  bool hasSolvedTargets_ = false;
+  bool configDirty_ = true;
 
   VtsTrackerConfig config_;
   CalibrationState calibration_;
@@ -167,7 +205,17 @@ class VtsUdpTracker {
   int lastHotkey_ = -1;
   uint64_t lastHotkeyTickMs_ = 0;
 
-  std::unordered_map<std::string, OneEuroFilterCpp> filters_;
+  std::array<OneEuroFilterCpp, kVtsChannelCount> channelFilters_{};
+  std::array<float, kVtsChannelCount> targetValues_{};
+  std::array<float, kVtsChannelCount> emittedValues_{};
+  std::array<uint8_t, kVtsChannelCount> channelActive_{};
+  std::array<uint8_t, kVtsChannelCount> settleCounter_{};
+  bool hasEmittedAny_ = false;
+  float filterAccumDt_ = 0.0f;
+  float fastMotionHoldSec_ = 0.0f;
+  bool hasPrevTargetSnapshot_ = false;
+  std::array<float, kVtsChannelCount> prevTargetSnapshot_{};
+
   std::vector<std::string> cachedPcIps_;
 };
 

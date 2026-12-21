@@ -2250,9 +2250,10 @@ void LangRigEngine::BuildDerivedCaches() {
   BuildFaceProfileCache();
 
   // Tier 2A: Precompute fine-grained kinematic motion domain mask per part (0 MB extra VRAM!)
-  // Separating Cloth (skirt/ribbon ambient breeze), Bust, and Arms from Body ensures ambient wind
-  // never forces head/face/eyes/mouth/hair/torso to re-deform!
-  constexpr uint32_t kDmBody = 1u << 0;
+  // Separating BodyPose, Breath, ShoulderPitch, Cloth, Bust, Arms, Head, Eyes, Mouth, Hair, Ears, Tail
+  // ensures partial updates ONLY re-deform truly affected parts (e.g. legs NEVER deform on breath/gaze,
+  // torso/bust NEVER deform on horizontal yaw/eyes/mouth, and zero-delta ticks short-circuit completely!).
+  constexpr uint32_t kDmBodyPose = 1u << 0;
   constexpr uint32_t kDmHead = 1u << 1;
   constexpr uint32_t kDmEyes = 1u << 2;
   constexpr uint32_t kDmMouth = 1u << 3;
@@ -2263,22 +2264,37 @@ void LangRigEngine::BuildDerivedCaches() {
   constexpr uint32_t kDmBust = 1u << 8;
   constexpr uint32_t kDmCloth = 1u << 9;
   constexpr uint32_t kDmArms = 1u << 10;
+  constexpr uint32_t kDmBreath = 1u << 11;
+  constexpr uint32_t kDmShoulderPitch = 1u << 12;
+  constexpr uint32_t kDmLedGlow = 1u << 13;
+
+  const float eyeSpanStatic = ClampF(
+      std::hypot(manifest_.eyeLCenterX - manifest_.eyeRCenterX,
+                 manifest_.eyeLCenterY - manifest_.eyeRCenterY),
+      40.0f, 120.0f);
+  const float staticPoseSpan =
+      (manifest_.faceTurn.has_value() && manifest_.kinematics.head.skull3D) ? eyeSpanStatic : 0.0f;
+  const float chestBottomY = anchors_.neckBase0Y + 4.6f * staticPoseSpan;
+
   for (auto& p : parts_) {
-    uint32_t m = kDmBody;
+    uint32_t m = kDmBodyPose;
+    if (p.role != PartRole::LOWER_BODY) m |= kDmBreath;
     if (p.bustMode != BustMode::NONE) m |= kDmBust;
     switch (p.role) {
       case PartRole::TAIL:
         m |= kDmTail;
         break;
+      case PartRole::JACKET_TORSO:
       case PartRole::SKIRT_PLEATED:
       case PartRole::CLOTH_SWAY:
+      case PartRole::STRAP:
       case PartRole::WAIST_RIBBON:
       case PartRole::RIBBON:
       case PartRole::HIP_POUCH:
         m |= kDmCloth;
         break;
       case PartRole::ARM_LIMB:
-        m |= kDmArms;
+        m |= kDmArms | kDmCloth;
         break;
       case PartRole::BACK_HAIR_WARP:
       case PartRole::TWINTAIL:
@@ -2335,18 +2351,34 @@ void LangRigEngine::BuildDerivedCaches() {
       case PartRole::PROP_SHOULDER:
       case PartRole::PROP_FLOAT:
       case PartRole::BUTTERFLY:
-        m |= kDmHead | kDmTime;
+        m |= kDmHead | kDmEars | kDmTime;
         break;
       case PartRole::BODY_INNER:
-        if (manifest_.faceTurn.has_value() && manifest_.faceTurn->hasNeckJoin) m |= kDmHead;
+        m |= kDmHead;  // Neck vertices (< collar / neckJoin) depend on head; torso uses neckOnly skip!
+        break;
+      case PartRole::BODY_GENERIC:
+        if (p.isNeckSubPart) m |= kDmHead;
         break;
       default:
         break;
     }
-    if (p.isGlowOverlay || p.isIrisGlow || p.isTailGlow) m |= kDmTime;
+    if (p.isGlowOverlay) m |= kDmLedGlow | kDmTime;
+    else if (p.role == PartRole::CAT_EAR && !p.hasPairedGlowOverlay) m |= kDmLedGlow;
+    if (p.isIrisGlow) m |= kDmEyes | kDmTime;
+    if (p.isTailGlow) m |= kDmTail | kDmTime;
     if (p.meta.angleOpacity.has_value() || p.meta.zShiftByAngleX.has_value() ||
         p.head9AxisPartGrid != nullptr || p.head9AxisGroupIndex >= 0 || p.isBowHead) {
       m |= kDmHead;
+    }
+    if (staticPoseSpan > 0.0f) {
+      if (p.role == PartRole::ARM_LIMB) {
+        const bool isL = p.sideSign >= 0.0f;
+        const float shY = isL ? (anchors_.hasArmL ? anchors_.armLRootY : p.rootY)
+                              : (anchors_.hasArmR ? anchors_.armRRootY : p.rootY);
+        if (shY < chestBottomY) m |= kDmShoulderPitch;
+      } else if ((m & kDmHead) == 0 || p.role == PartRole::BODY_INNER || p.role == PartRole::BODY_GENERIC) {
+        if (p.meta.bounds.y < chestBottomY) m |= kDmShoulderPitch;
+      }
     }
     p.motionDomainMask = m;
     p.hasValidDeform = false;
@@ -2363,6 +2395,7 @@ void LangRigEngine::BuildDerivedCaches() {
   }
   forceFullDeform_ = true;
   hasLastDeformDomains_ = false;
+  allPartsMarkedZeroDisp_ = false;
   hasLastHeadPivot_ = false;
   hasSortedDrawOrder_ = false;
   lastRenderHadDirtyView_ = true;
@@ -2852,11 +2885,26 @@ void LangRigEngine::SetParametersPatch(const std::unordered_map<std::string, flo
 
 void LangRigEngine::SetVtsParameters(const std::unordered_map<std::string, float>& vtsParams, bool active) {
   vtsActive_ = active;
+  vtsUseFastMask_ = false;
   if (!active) {
     vtsRawMap_.clear();
     return;
   }
   vtsRawMap_ = vtsParams;
+}
+
+void LangRigEngine::SetVtsParametersFast(
+    const ParamValues& vtsParams,
+    const std::array<uint8_t, kParamCount>& mask,
+    bool active) {
+  vtsActive_ = active;
+  vtsUseFastMask_ = true;
+  if (!active) {
+    vtsMask_.fill(0);
+    return;
+  }
+  vtsParams_ = vtsParams;
+  vtsMask_ = mask;
 }
 
 void LangRigEngine::SetExpression(const std::string& expressionId) {
@@ -3129,11 +3177,27 @@ nlohmann::json LangRigEngine::GetVramBreakdownJson() const {
       {"totalVertices", totalVertices_},
       {"lastDeformedParts", lastFrameDeformedParts_},
       {"lastDeformedVerts", lastFrameDeformedVerts_},
+      {"lastDirtyDomains", lastFrameDirtyDomains_},
+      {"totalStepFrames", totalStepFrames_},
+      {"zeroSubmitSkipFrames", zeroSubmitSkipFrames_},
       {"physMs", std::round(lastPhysMs_ * 1000.0f) / 1000.0f},
       {"prepKinMs", std::round(lastPrepKinMs_ * 1000.0f) / 1000.0f},
       {"deformLoopMs", std::round(lastDeformLoopMs_ * 1000.0f) / 1000.0f},
       {"postDeformMs", std::round(lastPostDeformMs_ * 1000.0f) / 1000.0f},
   };
+}
+
+void LangRigEngine::PatchLivePerfIntoJson(nlohmann::json& j) const {
+  if (!j.is_object()) return;
+  j["lastDeformedParts"] = lastFrameDeformedParts_;
+  j["lastDeformedVerts"] = lastFrameDeformedVerts_;
+  j["lastDirtyDomains"] = lastFrameDirtyDomains_;
+  j["totalStepFrames"] = totalStepFrames_;
+  j["zeroSubmitSkipFrames"] = zeroSubmitSkipFrames_;
+  j["physMs"] = std::round(lastPhysMs_ * 1000.0f) / 1000.0f;
+  j["prepKinMs"] = std::round(lastPrepKinMs_ * 1000.0f) / 1000.0f;
+  j["deformLoopMs"] = std::round(lastDeformLoopMs_ * 1000.0f) / 1000.0f;
+  j["postDeformMs"] = std::round(lastPostDeformMs_ * 1000.0f) / 1000.0f;
 }
 
 // ---------------------------------------------------------------------------
@@ -3482,7 +3546,9 @@ void LangRigEngine::KeepMouthLine(
   ioY = my + w * (oy + d * ty - my);
 }
 
-void LangRigEngine::PrepareFrameKinematics(const ParamValues& p, float timeSec, bool active9Axis) {
+void LangRigEngine::PrepareFrameKinematics(
+    const ParamValues& p, float timeSec, bool active9Axis,
+    float shoulderAngleYDeg, float shoulderAngleZDeg) {
   const float W = manifest_.canvasWidth;
   const float H = manifest_.canvasHeight;
   const auto& kin = manifest_.kinematics;
@@ -3539,9 +3605,11 @@ void LangRigEngine::PrepareFrameKinematics(const ParamValues& p, float timeSec, 
   skull_.Prepare(manifest_, poseSpan_, skullAx, skullAy, kin.head.turnRad, kin.head.turnSqueeze);
   skull_.crownSeal = !active9Axis;
   skull_.profile = faceProfile_.valid ? &faceProfile_ : nullptr;
-  shoulderLift_ = poseSpan_ * 0.06f * fAy_ * (1.0f - 0.65f * std::min(1.0f, std::fabs(fBy_)));
+  const float shAy = shoulderAngleYDeg / 30.0f;
+  const float shAzRad = shoulderAngleZDeg * kPi / 180.0f;
+  shoulderLift_ = poseSpan_ * 0.06f * shAy * (1.0f - 0.65f * std::min(1.0f, std::fabs(fBy_)));
   skull_.pivotU = poseSpan_ > 0.0f ? (0.075f * skullAx) : 0.0f;
-  shoulderSlope_ = fAzRad_ * 0.135f * (1.0f - std::min(1.0f, std::fabs(fBzRad_) * 4.0f));
+  shoulderSlope_ = shAzRad * 0.135f * (1.0f - std::min(1.0f, std::fabs(fBzRad_) * 4.0f));
   fInvChestSpan_ = poseSpan_ > 0.0f ? (1.0f / (4.6f * poseSpan_)) : 0.0f;
   fBodyLiftCoeff_ = poseSpan_ > 0.0f
                         ? (poseSpan_ * (kBodyBackRise * std::max(0.0f, fBy_) -
@@ -3730,7 +3798,7 @@ void LangRigEngine::PrepareFrameKinematics(const ParamValues& p, float timeSec, 
   }
 }
 
-void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
+void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p, bool neckOnly) {
   const PartRole role = part.role;
   const auto& base = part.basePositions;
   auto& dst = part.deformedPositions;
@@ -4137,6 +4205,11 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
     const size_t vi = i >> 1;
     const float bx0 = base[i];
     const float by0 = base[i + 1];
+    // Partial-mesh fast path for BODY_INNER on head-only updates: torso/leg vertices below collar
+    // with zero neckJoin weight are 100% invariant to head angles — skip ~88% of 2,117 vertices!
+    if (neckOnly && by0 >= fNeckCollarY_ && (!precomp || precomp[vi].neckJoinW <= 0.0f)) {
+      continue;
+    }
     const float u = uvs[i];
     const float v = uvs[i + 1];
 
@@ -4922,7 +4995,7 @@ void LangRigEngine::EnsureDeformWorkers() {
             const size_t end = std::min(nParts, start + kChunk);
             for (size_t idx = start; idx < end; ++idx) {
               if (idx >= deformRunMask_.size() || !deformRunMask_[idx]) continue;
-              DeformPart(parts_[idx], *pPtr);
+              DeformPart(parts_[idx], *pPtr, deformRunMask_[idx] == 2);
             }
           }
         }
@@ -5305,7 +5378,7 @@ void LangRigEngine::DrawPartMesh(
 }
 
 void LangRigEngine::UpdateFrameDeformation(
-    const ParamValues& params, float timeSec, bool active9Axis) {
+    const ParamValues& params, float timeSec, bool active9Axis, bool forceExact) {
   if (!modelLoaded_ || parts_.empty()) {
     hasDeformedFrame_ = false;
     return;
@@ -5319,7 +5392,313 @@ void LangRigEngine::UpdateFrameDeformation(
   LARGE_INTEGER tPrep0 = {}, tPrep1 = {}, tDef1 = {}, tEnd = {};
   ::QueryPerformanceCounter(&tPrep0);
 
-  PrepareFrameKinematics(params, timeSec, active9Axis);
+  // Tier 2A: Granular 13-domain dirty check with pixel-calibrated epsilons (<= 0.10px max step!).
+  // Evaluated BEFORE PrepareFrameKinematics so zero-delta frames short-circuit in ~3 microseconds!
+  constexpr uint32_t kDmBodyPose = 1u << 0;
+  constexpr uint32_t kDmHead = 1u << 1;
+  constexpr uint32_t kDmEyes = 1u << 2;
+  constexpr uint32_t kDmMouth = 1u << 3;
+  constexpr uint32_t kDmHair = 1u << 4;
+  constexpr uint32_t kDmEars = 1u << 5;
+  constexpr uint32_t kDmTail = 1u << 6;
+  constexpr uint32_t kDmTime = 1u << 7;
+  constexpr uint32_t kDmBust = 1u << 8;
+  constexpr uint32_t kDmCloth = 1u << 9;
+  constexpr uint32_t kDmArms = 1u << 10;
+  constexpr uint32_t kDmBreath = 1u << 11;
+  constexpr uint32_t kDmShoulderPitch = 1u << 12;
+  constexpr uint32_t kDmLedGlow = 1u << 13;
+  constexpr uint32_t kDmAll = 0x3FFFu;
+
+  const bool hasSkull3D = manifest_.faceTurn.has_value() && manifest_.kinematics.head.skull3D;
+  const bool useDomainCache =
+      viewCfg_.staticCacheEnabled && !forceExact && !forceFullDeform_ &&
+      hasLastDeformDomains_ && hasDeformedFrame_ && (active9Axis == lastDeformActive9Axis_);
+
+  // Dual-tier phase-synchronized cadence:
+  // - 30 Hz ambient slot (~32ms): coalesces slow breathing, ambient wind, LED pulse, low-freq body sway.
+  // - 60 Hz fast-physics slot (~15.5ms): phase-locks high-energy secondary pendulums (hair/cloth/bust/tail/eyeJelly)
+  //   to iPhone 60Hz VTS & 60Hz gaze glide so 120/144/180 FPS displays get ~50% Zero-Submit Skip even during
+  //   active tracking, while direct head/eye/mouth inputs still fire with zero latency!
+  const bool ambientSlotDue = (lastAmbientSyncSec_ < 0.0f) || ((timeSec - lastAmbientSyncSec_) >= 0.032f);
+  const bool fastPhysDue = (lastFastPhysicsSec_ < 0.0f) || ((timeSec - lastFastPhysicsSec_) >= 0.0155f);
+  bool consumedAmbientSlot = false;
+  bool consumedFastPhysSlot = false;
+
+  uint32_t dirtyDomains = kDmAll;
+  if (useDomainCache) {
+    dirtyDomains = 0u;
+    auto maxDeltaList = [&](std::initializer_list<ParamId> ids) -> float {
+      float mx = 0.0f;
+      for (ParamId id : ids) {
+        mx = std::max(mx, std::fabs(params[id] - lastDeformDomainParams_[id]));
+      }
+      return mx;
+    };
+    auto checkList = [&](std::initializer_list<ParamId> ids, float eps) -> bool {
+      return maxDeltaList(ids) > eps;
+    };
+
+    const float bodyAngDelta = maxDeltaList({ParamId::ParamBodyAngleX, ParamId::ParamBodyAngleY, ParamId::ParamBodyAngleZ});
+    const float bodyPosDelta = maxDeltaList({ParamId::ParamBodyPosX, ParamId::ParamBodyPosY, ParamId::ParamBodyPosZ});
+    if ((fastPhysDue && (bodyAngDelta > 0.65f || bodyPosDelta > 0.03f)) ||
+        (ambientSlotDue && (bodyAngDelta > 0.04f || bodyPosDelta > 0.002f))) {
+      dirtyDomains |= kDmBodyPose;
+      if (ambientSlotDue) consumedAmbientSlot = true;
+      if (fastPhysDue) consumedFastPhysSlot = true;
+    }
+
+    const float breathDelta = std::fabs(params[ParamId::ParamBreath] - lastDeformDomainParams_[ParamId::ParamBreath]);
+    if ((fastPhysDue && breathDelta > 0.045f) || (ambientSlotDue && breathDelta > 0.008f)) {
+      dirtyDomains |= kDmBreath;
+      if (ambientSlotDue) consumedAmbientSlot = true;
+      if (fastPhysDue) consumedFastPhysSlot = true;
+    }
+
+    if (hasSkull3D) {
+      const float shYDelta = std::fabs(params[ParamId::ParamAngleY] - lastShoulderAngleY_);
+      const float shZDelta = std::fabs(params[ParamId::ParamAngleZ] - lastShoulderAngleZ_);
+      if ((fastPhysDue && (shYDelta > 1.2f || shZDelta > 0.8f)) ||
+          (ambientSlotDue && (shYDelta > 0.20f || shZDelta > 0.12f))) {
+        dirtyDomains |= kDmShoulderPitch;
+        if (ambientSlotDue) consumedAmbientSlot = true;
+        if (fastPhysDue) consumedFastPhysSlot = true;
+      }
+    }
+
+    const float bustDelta = maxDeltaList({ParamId::ParamBustX, ParamId::ParamBustY});
+    if ((fastPhysDue && bustDelta > 0.018f) || (ambientSlotDue && bustDelta > 0.003f)) {
+      dirtyDomains |= kDmBust;
+      if (ambientSlotDue) consumedAmbientSlot = true;
+      if (fastPhysDue) consumedFastPhysSlot = true;
+    }
+
+    const float clothDelta = maxDeltaList({ParamId::ParamSkirtSway, ParamId::ParamRibbonSway});
+    if ((fastPhysDue && clothDelta > 0.018f) || (ambientSlotDue && clothDelta > 0.003f)) {
+      dirtyDomains |= kDmCloth;
+      if (ambientSlotDue) consumedAmbientSlot = true;
+      if (fastPhysDue) consumedFastPhysSlot = true;
+    }
+
+    const float armsDelta = maxDeltaList({ParamId::ParamArmL, ParamId::ParamArmR});
+    if ((fastPhysDue && armsDelta > 0.018f) || (ambientSlotDue && armsDelta > 0.003f)) {
+      dirtyDomains |= kDmArms;
+      if (ambientSlotDue) consumedAmbientSlot = true;
+      if (fastPhysDue) consumedFastPhysSlot = true;
+    }
+
+    if (checkList({ParamId::ParamAngleX, ParamId::ParamAngleY, ParamId::ParamAngleZ}, 0.04f) ||
+        std::fabs(params[ParamId::ParamCheek] - lastDeformDomainParams_[ParamId::ParamCheek]) > 0.004f ||
+        checkList({ParamId::ParamCheekPuff, ParamId::ParamNoseSneer}, 0.003f)) {
+      dirtyDomains |= kDmHead;
+    }
+
+    const bool directEyeDirty = checkList({
+        ParamId::ParamEyeLOpen, ParamId::ParamEyeROpen,
+        ParamId::ParamEyeLSmile, ParamId::ParamEyeRSmile,
+        ParamId::ParamEyeBallX, ParamId::ParamEyeBallY,
+        ParamId::ParamEyeBallDiffX, ParamId::ParamEyeBallDiffY,
+        ParamId::ParamEyeStarry,
+        ParamId::ParamBrowLY, ParamId::ParamBrowRY,
+        ParamId::ParamBrowLAngle, ParamId::ParamBrowRAngle,
+        ParamId::ParamBrowLForm, ParamId::ParamBrowRForm}, 0.003f);
+    const float eyePhysDelta = maxDeltaList({
+        ParamId::ParamEyeJellyX, ParamId::ParamEyeJellyY, ParamId::ParamLashWiggle});
+    if (directEyeDirty ||
+        (fastPhysDue && eyePhysDelta > 0.012f) ||
+        (ambientSlotDue && eyePhysDelta > 0.003f)) {
+      dirtyDomains |= kDmEyes;
+      if (!directEyeDirty && fastPhysDue) consumedFastPhysSlot = true;
+      if (!directEyeDirty && ambientSlotDue) consumedAmbientSlot = true;
+    }
+
+    if (checkList({ParamId::ParamMouthOpenY, ParamId::ParamMouthForm,
+                   ParamId::ParamMouthFunnel, ParamId::ParamMouthPucker,
+                   ParamId::ParamMouthX, ParamId::ParamMouthTongueOut,
+                   ParamId::ParamMouthPress, ParamId::ParamMouthShrug,
+                   ParamId::ParamMouthUpperUp, ParamId::ParamMouthLowerDown,
+                   ParamId::ParamCheekPuff, ParamId::ParamNoseSneer}, 0.003f)) {
+      dirtyDomains |= kDmMouth;
+    }
+
+    const float hairDelta = maxDeltaList({
+        ParamId::ParamHairFront, ParamId::ParamHairSide1, ParamId::ParamHairSide2,
+        ParamId::ParamHairSideL1, ParamId::ParamHairSideL2,
+        ParamId::ParamHairSideR1, ParamId::ParamHairSideR2,
+        ParamId::ParamHairBack1, ParamId::ParamHairBack2,
+        ParamId::ParamAhoge, ParamId::ParamCatEarBounce});
+    if ((fastPhysDue && hairDelta > 0.015f) || (ambientSlotDue && hairDelta > 0.003f)) {
+      dirtyDomains |= kDmHair;
+      if (ambientSlotDue) consumedAmbientSlot = true;
+      if (fastPhysDue) consumedFastPhysSlot = true;
+    }
+
+    const float earsDelta = std::max({
+        maxDeltaList({ParamId::ParamEarL, ParamId::ParamEarR,
+                      ParamId::ParamEarTwitchL, ParamId::ParamEarTwitchR,
+                      ParamId::ParamCatEarBounce}),
+        std::fabs(params[ParamId::ParamEyeLSmile] - lastEarSmileL_),
+        std::fabs(params[ParamId::ParamEyeRSmile] - lastEarSmileR_),
+    });
+    if ((fastPhysDue && earsDelta > 0.015f) || (ambientSlotDue && earsDelta > 0.004f)) {
+      dirtyDomains |= kDmEars;
+      if (ambientSlotDue) consumedAmbientSlot = true;
+      if (fastPhysDue) consumedFastPhysSlot = true;
+    }
+
+    const float ledGlowDelta =
+        std::fabs(params[ParamId::ParamCatEarGlow] - lastDeformDomainParams_[ParamId::ParamCatEarGlow]);
+    if ((fastPhysDue && ledGlowDelta > 0.12f) || (ambientSlotDue && ledGlowDelta > 0.015f)) {
+      dirtyDomains |= kDmLedGlow;
+      if (ambientSlotDue) consumedAmbientSlot = true;
+      if (fastPhysDue) consumedFastPhysSlot = true;
+    }
+
+    const float tailDelta = maxDeltaList({
+        ParamId::ParamTailSide, ParamId::ParamTailPos, ParamId::ParamTailHeight,
+        ParamId::ParamTailWag, ParamId::ParamTailSway});
+    if ((fastPhysDue && (tailDelta > 0.018f || params[ParamId::ParamTailWag] > 0.02f)) ||
+        (ambientSlotDue && tailDelta > 0.003f)) {
+      dirtyDomains |= kDmTail;
+      if (ambientSlotDue) consumedAmbientSlot = true;
+      if (fastPhysDue) consumedFastPhysSlot = true;
+    }
+
+    if (ambientSlotDue && std::fabs(timeSec - lastDeformTimeSec_) >= 0.032f) {
+      dirtyDomains |= kDmTime;
+      consumedAmbientSlot = true;
+      if (std::fabs(lastDeformDomainParams_[ParamId::ParamTailSway]) > 0.002f ||
+          lastDeformDomainParams_[ParamId::ParamTailWag] > 0.002f) {
+        dirtyDomains |= kDmTail;
+      }
+      if (lastDeformDomainParams_[ParamId::ParamEyeStarry] > 0.01f) {
+        dirtyDomains |= kDmEyes;
+      }
+    }
+  }
+
+  // Instant Zero-Deform Short-Circuit: when ZERO domains exceed sub-0.1px thresholds, skip
+  // PrepareFrameKinematics, SkullSurface, Head9Axis, DeformPart, VB upload, Draw, and Present!
+  if (useDomainCache && dirtyDomains == 0u) {
+    if (!allPartsMarkedZeroDisp_) {
+      for (auto& pt : parts_) {
+        pt.frameDispPx = 0.0f;
+        pt.attrsChangedThisFrame = false;
+      }
+      allPartsMarkedZeroDisp_ = true;
+    }
+    lastFrameDeformedParts_ = 0;
+    lastFrameDeformedVerts_ = 0;
+    lastFrameDirtyDomains_ = 0;
+    lastFrameSkippedDeforms_ = static_cast<uint32_t>(parts_.size());
+    lastFrameVisualChanged_ = lastRenderHadDirtyView_ || postFx_.IsActive(false);
+    totalStepFrames_++;
+    if (!lastFrameVisualChanged_) zeroSubmitSkipFrames_++;
+    ::QueryPerformanceCounter(&tEnd);
+    lastPrepKinMs_ = static_cast<float>((tEnd.QuadPart - tPrep0.QuadPart) * kQpcToMs);
+    lastDeformLoopMs_ = 0.0f;
+    lastPostDeformMs_ = 0.0f;
+    return;
+  }
+
+  // Build domain-latched effectiveParams so clean domains stay bitwise-locked to their cached mesh
+  // anchors (ZERO seam drift between head/hair/neck/torso and ZERO rigid-head-translate drift!)
+  ParamValues effParams = useDomainCache ? lastDeformDomainParams_ : params;
+  float effShoulderY = params[ParamId::ParamAngleY];
+  float effShoulderZ = params[ParamId::ParamAngleZ];
+  float effTimeSec = timeSec;
+
+  if (!useDomainCache || dirtyDomains == kDmAll) {
+    lastDeformDomainParams_ = params;
+    lastShoulderAngleY_ = params[ParamId::ParamAngleY];
+    lastShoulderAngleZ_ = params[ParamId::ParamAngleZ];
+    lastEarSmileL_ = params[ParamId::ParamEyeLSmile];
+    lastEarSmileR_ = params[ParamId::ParamEyeRSmile];
+    lastDeformTimeSec_ = timeSec;
+    lastAmbientSyncSec_ = timeSec;
+    lastFastPhysicsSec_ = timeSec;
+  } else {
+    if (consumedAmbientSlot) {
+      lastAmbientSyncSec_ = timeSec;
+    }
+    if (consumedFastPhysSlot) {
+      lastFastPhysicsSec_ = timeSec;
+    }
+    auto latchList = [&](std::initializer_list<ParamId> ids) {
+      for (ParamId id : ids) {
+        effParams[id] = params[id];
+        lastDeformDomainParams_[id] = params[id];
+      }
+    };
+    if (dirtyDomains & kDmBodyPose) {
+      latchList({ParamId::ParamBodyAngleX, ParamId::ParamBodyAngleY, ParamId::ParamBodyAngleZ,
+                 ParamId::ParamBodyPosX, ParamId::ParamBodyPosY, ParamId::ParamBodyPosZ});
+    }
+    if (dirtyDomains & kDmBreath) {
+      latchList({ParamId::ParamBreath});
+    }
+    if (dirtyDomains & kDmShoulderPitch) {
+      lastShoulderAngleY_ = params[ParamId::ParamAngleY];
+      lastShoulderAngleZ_ = params[ParamId::ParamAngleZ];
+      effShoulderY = lastShoulderAngleY_;
+      effShoulderZ = lastShoulderAngleZ_;
+    } else {
+      effShoulderY = lastShoulderAngleY_;
+      effShoulderZ = lastShoulderAngleZ_;
+    }
+    if (dirtyDomains & kDmBust) {
+      latchList({ParamId::ParamBustX, ParamId::ParamBustY});
+    }
+    if (dirtyDomains & kDmCloth) {
+      latchList({ParamId::ParamSkirtSway, ParamId::ParamRibbonSway});
+    }
+    if (dirtyDomains & kDmArms) {
+      latchList({ParamId::ParamArmL, ParamId::ParamArmR});
+    }
+    if (dirtyDomains & kDmHead) {
+      latchList({ParamId::ParamAngleX, ParamId::ParamAngleY, ParamId::ParamAngleZ,
+                 ParamId::ParamCheek, ParamId::ParamCheekPuff, ParamId::ParamNoseSneer});
+    }
+    if (dirtyDomains & kDmEyes) {
+      latchList({ParamId::ParamEyeLOpen, ParamId::ParamEyeROpen, ParamId::ParamEyeLSmile, ParamId::ParamEyeRSmile,
+                 ParamId::ParamEyeBallX, ParamId::ParamEyeBallY, ParamId::ParamEyeBallDiffX, ParamId::ParamEyeBallDiffY,
+                 ParamId::ParamEyeJellyX, ParamId::ParamEyeJellyY, ParamId::ParamEyeStarry, ParamId::ParamLashWiggle,
+                 ParamId::ParamBrowLY, ParamId::ParamBrowRY, ParamId::ParamBrowLAngle, ParamId::ParamBrowRAngle,
+                 ParamId::ParamBrowLForm, ParamId::ParamBrowRForm});
+    }
+    if (dirtyDomains & kDmMouth) {
+      latchList({ParamId::ParamMouthOpenY, ParamId::ParamMouthForm, ParamId::ParamMouthFunnel, ParamId::ParamMouthPucker,
+                 ParamId::ParamMouthX, ParamId::ParamMouthTongueOut, ParamId::ParamMouthPress, ParamId::ParamMouthShrug,
+                 ParamId::ParamMouthUpperUp, ParamId::ParamMouthLowerDown, ParamId::ParamCheekPuff, ParamId::ParamNoseSneer});
+    }
+    if (dirtyDomains & kDmHair) {
+      latchList({ParamId::ParamHairFront, ParamId::ParamHairSide1, ParamId::ParamHairSide2,
+                 ParamId::ParamHairSideL1, ParamId::ParamHairSideL2, ParamId::ParamHairSideR1, ParamId::ParamHairSideR2,
+                 ParamId::ParamHairBack1, ParamId::ParamHairBack2, ParamId::ParamAhoge, ParamId::ParamCatEarBounce});
+    }
+    if (dirtyDomains & kDmEars) {
+      latchList({ParamId::ParamEarL, ParamId::ParamEarR, ParamId::ParamCatEarBounce,
+                 ParamId::ParamEarTwitchL, ParamId::ParamEarTwitchR});
+      lastEarSmileL_ = effParams[ParamId::ParamEyeLSmile];
+      lastEarSmileR_ = effParams[ParamId::ParamEyeRSmile];
+    }
+    if (dirtyDomains & kDmLedGlow) {
+      latchList({ParamId::ParamCatEarGlow});
+    }
+    if (dirtyDomains & kDmTail) {
+      latchList({ParamId::ParamTailSide, ParamId::ParamTailPos, ParamId::ParamTailHeight,
+                 ParamId::ParamTailWag, ParamId::ParamTailSway});
+    }
+    if (dirtyDomains & kDmTime) {
+      lastDeformTimeSec_ = timeSec;
+      effTimeSec = timeSec;
+    } else {
+      effTimeSec = lastDeformTimeSec_;
+    }
+  }
+
+  PrepareFrameKinematics(effParams, effTimeSec, active9Axis, effShoulderY, effShoulderZ);
+  allPartsMarkedZeroDisp_ = false;
   ::QueryPerformanceCounter(&tPrep1);
 
   auto shouldDeformPart = [&](size_t idx) -> bool {
@@ -5348,91 +5727,8 @@ void LangRigEngine::UpdateFrameDeformation(
     }
   };
 
-  // Tier 2A: Determine exact dirty kinematic domains since last deformed frame (sub-0.01px precision!)
-  constexpr uint32_t kDmBody = 1u << 0;
-  constexpr uint32_t kDmHead = 1u << 1;
-  constexpr uint32_t kDmEyes = 1u << 2;
-  constexpr uint32_t kDmMouth = 1u << 3;
-  constexpr uint32_t kDmHair = 1u << 4;
-  constexpr uint32_t kDmEars = 1u << 5;
-  constexpr uint32_t kDmTail = 1u << 6;
-  constexpr uint32_t kDmTime = 1u << 7;
-  constexpr uint32_t kDmBust = 1u << 8;
-  constexpr uint32_t kDmCloth = 1u << 9;
-  constexpr uint32_t kDmArms = 1u << 10;
-  constexpr uint32_t kDmAll = 0x7FFu;
-
-  uint32_t dirtyDomains = kDmAll;
-  if (viewCfg_.staticCacheEnabled && !forceFullDeform_ && hasLastDeformDomains_ &&
-      active9Axis == lastDeformActive9Axis_) {
-    dirtyDomains = 0u;
-    auto checkList = [&](std::initializer_list<ParamId> ids, float eps) -> bool {
-      for (ParamId id : ids) {
-        if (std::fabs(params[id] - lastDeformDomainParams_[id]) > eps) return true;
-      }
-      return false;
-    };
-    if (checkList({ParamId::ParamBodyAngleX, ParamId::ParamBodyAngleY, ParamId::ParamBodyAngleZ,
-                   ParamId::ParamBodyPosX, ParamId::ParamBodyPosY, ParamId::ParamBodyPosZ,
-                   ParamId::ParamBreath}, 3e-4f) ||
-        (poseSpan_ > 0.0f && checkList({ParamId::ParamAngleY, ParamId::ParamAngleZ}, 3e-4f))) {
-      dirtyDomains |= kDmBody;
-    }
-    if (checkList({ParamId::ParamBustX, ParamId::ParamBustY}, 3e-4f)) {
-      dirtyDomains |= kDmBust;
-    }
-    if (checkList({ParamId::ParamSkirtSway, ParamId::ParamRibbonSway}, 3e-4f)) {
-      dirtyDomains |= kDmCloth;
-    }
-    if (checkList({ParamId::ParamArmL, ParamId::ParamArmR}, 3e-4f)) {
-      dirtyDomains |= kDmArms;
-    }
-    if (checkList({ParamId::ParamAngleX, ParamId::ParamAngleY, ParamId::ParamAngleZ,
-                   ParamId::ParamCheek, ParamId::ParamCheekPuff, ParamId::ParamNoseSneer}, 3e-4f)) {
-      dirtyDomains |= kDmHead;
-    }
-    if (checkList({ParamId::ParamEyeLOpen, ParamId::ParamEyeROpen,
-                   ParamId::ParamEyeLSmile, ParamId::ParamEyeRSmile,
-                   ParamId::ParamEyeBallX, ParamId::ParamEyeBallY,
-                   ParamId::ParamEyeBallDiffX, ParamId::ParamEyeBallDiffY,
-                   ParamId::ParamEyeJellyX, ParamId::ParamEyeJellyY,
-                   ParamId::ParamEyeStarry, ParamId::ParamLashWiggle,
-                   ParamId::ParamBrowLY, ParamId::ParamBrowRY,
-                   ParamId::ParamBrowLAngle, ParamId::ParamBrowRAngle,
-                   ParamId::ParamBrowLForm, ParamId::ParamBrowRForm}, 3e-4f)) {
-      dirtyDomains |= kDmEyes;
-    }
-    if (checkList({ParamId::ParamMouthOpenY, ParamId::ParamMouthForm,
-                   ParamId::ParamMouthFunnel, ParamId::ParamMouthPucker,
-                   ParamId::ParamMouthX, ParamId::ParamMouthTongueOut,
-                   ParamId::ParamMouthPress, ParamId::ParamMouthShrug,
-                   ParamId::ParamMouthUpperUp, ParamId::ParamMouthLowerDown,
-                   ParamId::ParamCheekPuff, ParamId::ParamNoseSneer}, 3e-4f)) {
-      dirtyDomains |= kDmMouth;
-    }
-    if (checkList({ParamId::ParamHairFront, ParamId::ParamHairSide1, ParamId::ParamHairSide2,
-                   ParamId::ParamHairSideL1, ParamId::ParamHairSideL2,
-                   ParamId::ParamHairSideR1, ParamId::ParamHairSideR2,
-                   ParamId::ParamHairBack1, ParamId::ParamHairBack2,
-                   ParamId::ParamAhoge, ParamId::ParamCatEarBounce}, 3e-4f)) {
-      dirtyDomains |= kDmHair;
-    }
-    if (checkList({ParamId::ParamEarL, ParamId::ParamEarR, ParamId::ParamCatEarBounce,
-                   ParamId::ParamEarTwitchL, ParamId::ParamEarTwitchR, ParamId::ParamCatEarGlow}, 3e-4f)) {
-      dirtyDomains |= kDmEars;
-    }
-    if (checkList({ParamId::ParamTailSide, ParamId::ParamTailPos, ParamId::ParamTailHeight,
-                   ParamId::ParamTailWag, ParamId::ParamTailSway}, 3e-4f)) {
-      dirtyDomains |= kDmTail;
-    }
-    if (std::fabs(timeSec - lastDeformTimeSec_) > 0.008f) {
-      dirtyDomains |= kDmTime;
-    }
-  }
-
   const bool canRigidTranslateHead =
-      viewCfg_.staticCacheEnabled && !forceFullDeform_ && hasLastDeformDomains_ && hasLastHeadPivot_ &&
-      active9Axis == lastDeformActive9Axis_ &&
+      useDomainCache && hasLastHeadPivot_ &&
       !body6Dof_.active && !lastFrameBody6DofActive_ &&
       std::fabs(fTotalHeadRoll_ - lastHeadRoll_) < 1e-6f;
   const float headDeltaX = fLiveHeadPivotX_ - lastHeadPivotX_;
@@ -5491,9 +5787,8 @@ void LangRigEngine::UpdateFrameDeformation(
     if (!shouldDeformPart(idx)) continue;
     auto& part = parts_[idx];
     const uint32_t hitDomains = part.motionDomainMask & dirtyDomains;
-    const bool needRun = !viewCfg_.staticCacheEnabled || forceFullDeform_ || !part.hasValidDeform ||
-                         (hitDomains != 0);
-    if (needRun && canRigidTranslateHead && part.hasValidDeform && hitDomains == kDmBody &&
+    const bool needRun = !useDomainCache || !part.hasValidDeform || (hitDomains != 0);
+    if (needRun && canRigidTranslateHead && part.hasValidDeform && hitDomains == kDmBreath &&
         isPureRigidBreathHeadRole(part)) {
       // Exact 2D rigid head translation fast path: skips SkullSurface + 40-part Head9Axis FFD
       // when ONLY ParamBreath translates (fLiveHeadPivotX_, fLiveHeadPivotY_)!
@@ -5532,6 +5827,14 @@ void LangRigEngine::UpdateFrameDeformation(
       part.prevFrameCheekBlush = part.liveCheekBlush;
       part.prevFrameSparkleBoost = part.liveSparkleBoost;
       skippedDeforms++;
+    } else if (needRun && useDomainCache && part.hasValidDeform &&
+               part.role == PartRole::BODY_INNER && hitDomains == kDmHead &&
+               part.head9AxisGroupIndex < 0 && part.head9AxisPartGrid == nullptr &&
+               !body6Dof_.active && !lastFrameBody6DofActive_) {
+      // Partial-mesh neck-only fast path for BODY_INNER (skips ~88% of 2,117 torso/leg verts on head-only moves!)
+      deformRunMask_[idx] = 2;
+      deformedCount++;
+      deformedVerts += (part.basePositions.size() >> 4);  // ~1/8th neck subset estimate for worker threshold
     } else if (needRun) {
       deformRunMask_[idx] = 1;
       deformedCount++;
@@ -5560,7 +5863,7 @@ void LangRigEngine::UpdateFrameDeformation(
     // Standard ~80-layer rigs (~14k verts) finish in ~0.18ms single-threaded with ZERO OS thread wakeups/spin!
     if (deformedVerts >= 40000 && deformedCount >= 96) {
       EnsureDeformWorkers();
-      deformJobParams_ = &params;
+      deformJobParams_ = &effParams;
       deformNextPart_.store(0, std::memory_order_relaxed);
       deformRemainingWorkers_.store(deformWorkers_.size(), std::memory_order_release);
       {
@@ -5581,7 +5884,7 @@ void LangRigEngine::UpdateFrameDeformation(
           const size_t end = std::min(nParts, start + kChunk);
           for (size_t idx = start; idx < end; ++idx) {
             if (!deformRunMask_[idx]) continue;
-            DeformPart(parts_[idx], params);
+            DeformPart(parts_[idx], effParams, deformRunMask_[idx] == 2);
           }
         }
       }
@@ -5594,7 +5897,7 @@ void LangRigEngine::UpdateFrameDeformation(
       ScopedThreadSkull skullScope(&localSkull, PartRole::FACE_BASE);
       for (size_t idx = 0; idx < parts_.size(); ++idx) {
         if (!deformRunMask_[idx]) continue;
-        DeformPart(parts_[idx], params);
+        DeformPart(parts_[idx], effParams, deformRunMask_[idx] == 2);
       }
     }
 
@@ -5639,79 +5942,27 @@ void LangRigEngine::UpdateFrameDeformation(
 
   lastFrameDeformedParts_ = deformedCount;
   lastFrameDeformedVerts_ = deformedVerts;
+  lastFrameDirtyDomains_ = dirtyDomains;
   ::QueryPerformanceCounter(&tDef1);
 
   if (anyRigidTranslated) {
     sharedVbDirty_ = true;
   }
-  lastHeadPivotX_ = fLiveHeadPivotX_;
-  lastHeadPivotY_ = fLiveHeadPivotY_;
-  lastHeadRoll_ = fTotalHeadRoll_;
-  hasLastHeadPivot_ = true;
-  lastFrameBody6DofActive_ = body6Dof_.active;
-
-  // Update reference domain params ONLY for dirty domains so sub-epsilon drift never accumulates silently!
-  if (!hasLastDeformDomains_ || forceFullDeform_ || dirtyDomains == kDmAll) {
-    lastDeformDomainParams_ = params;
-  } else {
-    auto copyList = [&](std::initializer_list<ParamId> ids) {
-      for (ParamId id : ids) lastDeformDomainParams_[id] = params[id];
-    };
-    if (dirtyDomains & kDmBody) {
-      copyList({ParamId::ParamBodyAngleX, ParamId::ParamBodyAngleY, ParamId::ParamBodyAngleZ,
-                ParamId::ParamBodyPosX, ParamId::ParamBodyPosY, ParamId::ParamBodyPosZ,
-                ParamId::ParamBreath});
-      if (poseSpan_ > 0.0f) {
-        copyList({ParamId::ParamAngleY, ParamId::ParamAngleZ});
-      }
-    }
-    if (dirtyDomains & kDmBust) {
-      copyList({ParamId::ParamBustX, ParamId::ParamBustY});
-    }
-    if (dirtyDomains & kDmCloth) {
-      copyList({ParamId::ParamSkirtSway, ParamId::ParamRibbonSway});
-    }
-    if (dirtyDomains & kDmArms) {
-      copyList({ParamId::ParamArmL, ParamId::ParamArmR});
-    }
-    if (dirtyDomains & kDmHead) {
-      copyList({ParamId::ParamAngleX, ParamId::ParamAngleY, ParamId::ParamAngleZ,
-                ParamId::ParamCheek, ParamId::ParamCheekPuff, ParamId::ParamNoseSneer});
-    }
-    if (dirtyDomains & kDmEyes) {
-      copyList({ParamId::ParamEyeLOpen, ParamId::ParamEyeROpen, ParamId::ParamEyeLSmile, ParamId::ParamEyeRSmile,
-                ParamId::ParamEyeBallX, ParamId::ParamEyeBallY, ParamId::ParamEyeBallDiffX, ParamId::ParamEyeBallDiffY,
-                ParamId::ParamEyeJellyX, ParamId::ParamEyeJellyY, ParamId::ParamEyeStarry, ParamId::ParamLashWiggle,
-                ParamId::ParamBrowLY, ParamId::ParamBrowRY, ParamId::ParamBrowLAngle, ParamId::ParamBrowRAngle,
-                ParamId::ParamBrowLForm, ParamId::ParamBrowRForm});
-    }
-    if (dirtyDomains & kDmMouth) {
-      copyList({ParamId::ParamMouthOpenY, ParamId::ParamMouthForm, ParamId::ParamMouthFunnel, ParamId::ParamMouthPucker,
-                ParamId::ParamMouthX, ParamId::ParamMouthTongueOut, ParamId::ParamMouthPress, ParamId::ParamMouthShrug,
-                ParamId::ParamMouthUpperUp, ParamId::ParamMouthLowerDown, ParamId::ParamCheekPuff, ParamId::ParamNoseSneer});
-    }
-    if (dirtyDomains & kDmHair) {
-      copyList({ParamId::ParamHairFront, ParamId::ParamHairSide1, ParamId::ParamHairSide2,
-                ParamId::ParamHairSideL1, ParamId::ParamHairSideL2, ParamId::ParamHairSideR1, ParamId::ParamHairSideR2,
-                ParamId::ParamHairBack1, ParamId::ParamHairBack2, ParamId::ParamAhoge, ParamId::ParamCatEarBounce});
-    }
-    if (dirtyDomains & kDmEars) {
-      copyList({ParamId::ParamEarL, ParamId::ParamEarR, ParamId::ParamCatEarBounce,
-                ParamId::ParamEarTwitchL, ParamId::ParamEarTwitchR, ParamId::ParamCatEarGlow});
-    }
-    if (dirtyDomains & kDmTail) {
-      copyList({ParamId::ParamTailSide, ParamId::ParamTailPos, ParamId::ParamTailHeight,
-                ParamId::ParamTailWag, ParamId::ParamTailSway});
-    }
+  if (!useDomainCache || !hasLastHeadPivot_ || (dirtyDomains & (kDmBodyPose | kDmBreath | kDmHead)) != 0) {
+    lastHeadPivotX_ = fLiveHeadPivotX_;
+    lastHeadPivotY_ = fLiveHeadPivotY_;
+    lastHeadRoll_ = fTotalHeadRoll_;
+    hasLastHeadPivot_ = true;
+    lastFrameBody6DofActive_ = body6Dof_.active;
   }
-  if (dirtyDomains & kDmTime) lastDeformTimeSec_ = timeSec;
+
   lastDeformActive9Axis_ = active9Axis;
   hasLastDeformDomains_ = true;
   forceFullDeform_ = false;
   lastFrameSkippedDeforms_ = skippedDeforms;
 
   // Dynamic draw order sort when zShiftByAngleX is present (cached when angleXDeg is unchanged!)
-  const float angleXDeg = params[ParamId::ParamAngleX];
+  const float angleXDeg = effParams[ParamId::ParamAngleX];
   if (!hasSortedDrawOrder_ || drawOrder_.size() != parts_.size() ||
       (hasDynamicZShift_ && std::fabs(angleXDeg - lastSortedAngleX_) > 1e-4f)) {
     drawOrder_.resize(parts_.size());
@@ -5735,7 +5986,7 @@ void LangRigEngine::UpdateFrameDeformation(
     hasSortedDrawOrder_ = true;
   }
 
-  lastDeformedParams_ = params;
+  lastDeformedParams_ = effParams;
   hasDeformedFrame_ = true;
 
   bool anyAttrChanged = false;
@@ -5747,6 +5998,8 @@ void LangRigEngine::UpdateFrameDeformation(
   }
   lastFrameVisualChanged_ =
       (deformedCount > 0) || anyRigidTranslated || anyAttrChanged || lastRenderHadDirtyView_ || postFx_.IsActive(false);
+  totalStepFrames_++;
+  if (!lastFrameVisualChanged_) zeroSubmitSkipFrames_++;
   ::QueryPerformanceCounter(&tEnd);
   lastPrepKinMs_ = static_cast<float>((tPrep1.QuadPart - tPrep0.QuadPart) * kQpcToMs);
   lastDeformLoopMs_ = static_cast<float>((tDef1.QuadPart - tPrep1.QuadPart) * kQpcToMs);
@@ -6613,8 +6866,12 @@ void LangRigEngine::RenderInternal(
     float timeSec,
     bool cacheAuxTargets) {
   const bool active9Axis = view.head9AxisEnabled && manifest_.head9Axis.present;
-  UpdateFrameDeformation(params, timeSec, active9Axis);
+  const bool forceExact = !cacheAuxTargets;
+  UpdateFrameDeformation(params, timeSec, active9Axis, forceExact);
   RenderDeformed(view, targetRtv, width, height, cacheAuxTargets, false);
+  if (forceExact) {
+    forceFullDeform_ = true;
+  }
 }
 
 void LangRigEngine::RenderCleanFeed(
@@ -6642,9 +6899,15 @@ bool LangRigEngine::StepAndDeform(float dt) {
 
   ParamValues input = uiParams_;
   if (vtsActive_) {
-    for (const auto& [k, val] : vtsRawMap_) {
-      if (auto pid = ParamIdFromName(k)) {
-        if (std::isfinite(val)) input[*pid] = val;
+    if (vtsUseFastMask_) {
+      for (size_t i = 0; i < kParamCount; ++i) {
+        if (vtsMask_[i]) input.v[i] = vtsParams_.v[i];
+      }
+    } else {
+      for (const auto& [k, val] : vtsRawMap_) {
+        if (auto pid = ParamIdFromName(k)) {
+          if (std::isfinite(val)) input[*pid] = val;
+        }
       }
     }
   }

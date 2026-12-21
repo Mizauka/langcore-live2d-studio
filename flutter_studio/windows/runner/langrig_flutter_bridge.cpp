@@ -304,7 +304,7 @@ struct LangRigFlutterBridge::Impl {
   std::atomic<bool> render_paused{false};
 
   // Dedicated zero-contention queue for high-frequency parameter / mouse-gaze updates
-  // so 60Hz gaze or HTTP param patches never block on D3D11 rendering or stall RenderLoop!
+  // so 30Hz gaze or HTTP param patches never block on D3D11 rendering or stall RenderLoop!
   std::mutex pending_params_mutex;
   bool pending_params_dirty = false;
   bool pending_params_reset = false;
@@ -315,7 +315,20 @@ struct LangRigFlutterBridge::Impl {
   float pending_gaze_ex = 0.0f;
   float pending_gaze_ey = 0.0f;
 
-  void DrainPendingParamsLocked() {
+  // Smooth C++ exponential gaze glide: paces 30Hz mouse IPC smoothly at adaptive 35-60 Hz
+  // (never over-deforming at 120-180 Hz!) and snaps cleanly when settled for Zero-Submit Skip!
+  bool gaze_glide_active = false;
+  float gaze_glide_accum_dt = 0.0f;
+  float gaze_target_ax = 0.0f;
+  float gaze_target_ay = 0.0f;
+  float gaze_target_ex = 0.0f;
+  float gaze_target_ey = 0.0f;
+  float gaze_cur_ax = 0.0f;
+  float gaze_cur_ay = 0.0f;
+  float gaze_cur_ex = 0.0f;
+  float gaze_cur_ey = 0.0f;
+
+  void DrainPendingParamsLocked(float dt = 0.0f) {
     bool has_map = false;
     bool do_reset = false;
     std::unordered_map<std::string, float> patch;
@@ -340,13 +353,66 @@ struct LangRigFlutterBridge::Impl {
       }
     }
     if (has_map) {
+      if (do_reset ||
+          patch.count("ParamAngleX") || patch.count("ParamAngleY") ||
+          patch.count("ParamEyeBallX") || patch.count("ParamEyeBallY")) {
+        gaze_glide_active = false;
+        gaze_glide_accum_dt = 0.0f;
+      }
       rig.SetParametersPatch(patch, do_reset);
     }
     if (has_gaze) {
-      rig.SetParameterById(langrig::ParamId::ParamAngleX, gax);
-      rig.SetParameterById(langrig::ParamId::ParamAngleY, gay);
-      rig.SetParameterById(langrig::ParamId::ParamEyeBallX, gex);
-      rig.SetParameterById(langrig::ParamId::ParamEyeBallY, gey);
+      if (!gaze_glide_active) {
+        gaze_cur_ax = rig.GetUiParameter(langrig::ParamId::ParamAngleX);
+        gaze_cur_ay = rig.GetUiParameter(langrig::ParamId::ParamAngleY);
+        gaze_cur_ex = rig.GetUiParameter(langrig::ParamId::ParamEyeBallX);
+        gaze_cur_ey = rig.GetUiParameter(langrig::ParamId::ParamEyeBallY);
+        gaze_glide_accum_dt = 0.03f;  // Immediate first step on new cursor move!
+      }
+      gaze_target_ax = gax;
+      gaze_target_ay = gay;
+      gaze_target_ex = gex;
+      gaze_target_ey = gey;
+      gaze_glide_active = true;
+    }
+    if (gaze_glide_active) {
+      if (dt <= 0.0f) {
+        gaze_cur_ax = gaze_target_ax;
+        gaze_cur_ay = gaze_target_ay;
+        gaze_cur_ex = gaze_target_ex;
+        gaze_cur_ey = gaze_target_ey;
+        gaze_glide_active = false;
+        gaze_glide_accum_dt = 0.0f;
+      } else {
+        gaze_glide_accum_dt += dt;
+        const float distDeg =
+            std::fabs(gaze_target_ax - gaze_cur_ax) + std::fabs(gaze_target_ay - gaze_cur_ay);
+        const float stepInterval = (distDeg > 2.2f) ? 0.0155f : 0.028f;  // 60Hz sweep / 35Hz gentle drift
+        if (gaze_glide_accum_dt < stepInterval) {
+          return;
+        }
+        const float stepDt = std::min(0.05f, gaze_glide_accum_dt);
+        gaze_glide_accum_dt = 0.0f;
+        const float alpha = 1.0f - std::exp(-stepDt / 0.042f);
+        gaze_cur_ax += (gaze_target_ax - gaze_cur_ax) * alpha;
+        gaze_cur_ay += (gaze_target_ay - gaze_cur_ay) * alpha;
+        gaze_cur_ex += (gaze_target_ex - gaze_cur_ex) * alpha;
+        gaze_cur_ey += (gaze_target_ey - gaze_cur_ey) * alpha;
+        if (std::fabs(gaze_target_ax - gaze_cur_ax) < 0.04f &&
+            std::fabs(gaze_target_ay - gaze_cur_ay) < 0.04f &&
+            std::fabs(gaze_target_ex - gaze_cur_ex) < 0.003f &&
+            std::fabs(gaze_target_ey - gaze_cur_ey) < 0.003f) {
+          gaze_cur_ax = gaze_target_ax;
+          gaze_cur_ay = gaze_target_ay;
+          gaze_cur_ex = gaze_target_ex;
+          gaze_cur_ey = gaze_target_ey;
+          gaze_glide_active = false;
+        }
+      }
+      rig.SetParameterById(langrig::ParamId::ParamAngleX, gaze_cur_ax);
+      rig.SetParameterById(langrig::ParamId::ParamAngleY, gaze_cur_ay);
+      rig.SetParameterById(langrig::ParamId::ParamEyeBallX, gaze_cur_ex);
+      rig.SetParameterById(langrig::ParamId::ParamEyeBallY, gaze_cur_ey);
     }
   }
 
@@ -575,9 +641,16 @@ struct LangRigFlutterBridge::Impl {
     const float fps = current_fps.load(std::memory_order_relaxed);
     const float render_ms = avg_render_ms.load(std::memory_order_relaxed);
     const double rounded_ms = std::round(static_cast<double>(render_ms) * 100.0) / 100.0;
-    const json vram_json = (refresh_vram || cached_vram_json.is_null())
-                               ? BuildVramBreakdownJsonLocked()
-                               : cached_vram_json;
+    json vram_json;
+    if (refresh_vram || cached_vram_json.is_null()) {
+      vram_json = BuildVramBreakdownJsonLocked();
+    } else {
+      vram_json = cached_vram_json;
+      vram_json["deformMs"] = std::round(avg_deform_ms.load(std::memory_order_relaxed) * 100.0) / 100.0;
+      vram_json["drawMs"] = std::round(avg_draw_ms.load(std::memory_order_relaxed) * 100.0) / 100.0;
+      vram_json["presentMs"] = std::round(avg_present_ms.load(std::memory_order_relaxed) * 100.0) / 100.0;
+      rig.PatchLivePerfIntoJson(vram_json);
+    }
     return json{
         {"engine", rig.GetStatusJson(fps)},
         {"vts", vts.GetStatusJson()},
@@ -818,7 +891,9 @@ struct LangRigFlutterBridge::Impl {
     int fps_frames = 0;
     int status_push_tick = 0;
     bool was_minimized = false;
-    std::unordered_map<std::string, float> vts_params;
+    bool prev_vts_active = false;
+    langrig::ParamValues vts_fast_params;
+    std::array<uint8_t, langrig::kParamCount> vts_fast_mask{};
 
     while (render_running.load(std::memory_order_acquire) &&
            !shutting_down.load(std::memory_order_acquire)) {
@@ -846,7 +921,7 @@ struct LangRigFlutterBridge::Impl {
         RenderLockGuard lock(engine_mutex, shutting_down);
         if (shutting_down.load(std::memory_order_acquire)) break;
 
-        DrainPendingParamsLocked();
+        DrainPendingParamsLocked(dt);
 
         if (rig.CheckHotReload()) {
           hot_reloaded = true;
@@ -855,10 +930,18 @@ struct LangRigFlutterBridge::Impl {
         obs_active = (obs_cfg.spoutEnabled && spout_sender.IsActive()) || obs_window.IsOpen();
         const bool should_render_any = !paused && (!minimized || obs_active);
 
-        if (should_render_any || vts.GetStatus().connected) {
-          vts_params.clear();
-          const bool vts_active = vts.SampleParameters(dt, vts_params, &vts_hotkey);
-          rig.SetVtsParameters(vts_params, vts_active);
+        if (vts.IsConnected()) {
+          const bool vts_active =
+              vts.SampleParametersFast(dt, vts_fast_params, vts_fast_mask, &vts_hotkey);
+          if (vts_active || prev_vts_active) {
+            if (vts_active) gaze_glide_active = false;
+            rig.SetVtsParametersFast(vts_fast_params, vts_fast_mask, vts_active);
+            prev_vts_active = vts_active;
+          }
+        } else if (prev_vts_active) {
+          vts_fast_mask.fill(0);
+          rig.SetVtsParametersFast(vts_fast_params, vts_fast_mask, false);
+          prev_vts_active = false;
         }
 
         if (should_render_any) {
@@ -1682,7 +1765,8 @@ struct LangRigFlutterBridge::Impl {
     if (method == "vtsDisconnect") {
       std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       vts.Disconnect();
-      rig.SetVtsParameters({}, false);
+      std::array<uint8_t, langrig::kParamCount> empty_mask{};
+      rig.SetVtsParametersFast(langrig::ParamValues{}, empty_mask, false);
       json res = {{"ok", true}, {"vts", vts.GetStatusJson()}};
       result->Success(flutter::EncodableValue(res.dump()));
       return;

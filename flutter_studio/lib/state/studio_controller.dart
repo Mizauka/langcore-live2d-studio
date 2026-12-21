@@ -86,6 +86,9 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   double _pendingGazeX = 0.0;
   double _pendingGazeY = 0.0;
   bool _hasPendingGaze = false;
+  double _lastDispatchedGazeNx = 0.0;
+  double _lastDispatchedGazeNy = 0.0;
+  bool _hasDispatchedGaze = false;
   String _lastUiStatusDigest = '';
 
   // Native D3D11 Direct-Flip child HWND stage viewport state (0.0% Flutter Raster CPU!)
@@ -579,6 +582,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       _gazeTrailingTimer?.cancel();
       _gazeTrailingTimer = null;
       _hasPendingGaze = false;
+      _hasDispatchedGaze = false;
       unawaited(applyParamsPatch({
         'ParamEyeBallX': 0.0,
         'ParamEyeBallY': 0.0,
@@ -591,9 +595,16 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
   void _dispatchCursorGaze(double nx, double ny) {
     if (!view.gazeFollowCursor || vtsStatus.receiving) return;
-    _lastGazeDispatchMs = _gazeStopwatch.elapsedMilliseconds;
     final gx = nx.clamp(-1.0, 1.0);
     final gy = ny.clamp(-1.0, 1.0);
+    if (_hasDispatchedGaze &&
+        (gx - _lastDispatchedGazeNx).abs() + (gy - _lastDispatchedGazeNy).abs() < 0.004) {
+      return;
+    }
+    _lastGazeDispatchMs = _gazeStopwatch.elapsedMilliseconds;
+    _lastDispatchedGazeNx = gx;
+    _lastDispatchedGazeNy = gy;
+    _hasDispatchedGaze = true;
     final double ex = gx * 0.85;
     final double ey = gy * 0.72;
     final double ax = gx * 14.0;
@@ -612,18 +623,26 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
   void updateCursorGaze(double nx, double ny) {
     if (!view.gazeFollowCursor || vtsStatus.receiving) return;
-    const int kMinIntervalMs = 16; // Cap cursor IPC to <= 60 Hz even on 1000 Hz gaming mice
+    final gx = nx.clamp(-1.0, 1.0);
+    final gy = ny.clamp(-1.0, 1.0);
+    // Micro-deadband (~2-3px) ignores optical mouse sensor jitter without scheduling IPC timers
+    if (_hasDispatchedGaze &&
+        (gx - _lastDispatchedGazeNx).abs() + (gy - _lastDispatchedGazeNy).abs() < 0.004) {
+      return;
+    }
+    // 30 Hz IPC sampling (~33ms) paired with C++ exponential smooth glide on RenderLoop
+    const int kMinIntervalMs = 33;
     final int nowMs = _gazeStopwatch.elapsedMilliseconds;
     final int elapsed = nowMs - _lastGazeDispatchMs;
     if (elapsed >= kMinIntervalMs) {
       _gazeTrailingTimer?.cancel();
       _gazeTrailingTimer = null;
       _hasPendingGaze = false;
-      _dispatchCursorGaze(nx, ny);
+      _dispatchCursorGaze(gx, gy);
       return;
     }
-    _pendingGazeX = nx;
-    _pendingGazeY = ny;
+    _pendingGazeX = gx;
+    _pendingGazeY = gy;
     _hasPendingGaze = true;
     _gazeTrailingTimer ??= Timer(Duration(milliseconds: kMinIntervalMs - elapsed), () {
       _gazeTrailingTimer = null;
@@ -680,6 +699,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   }
 
   Future<void> resetAllParams() async {
+    _hasDispatchedGaze = false;
     final defaults = createDefaultParamsMap();
     params
       ..clear()
