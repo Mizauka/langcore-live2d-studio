@@ -694,7 +694,9 @@ nlohmann::json BuildVtubeJson(
           {"Icon", iconRel},
           {"Model", modelId + ".model3.json"},
           {"IdleAnimation", idleMotionBare},
-          {"IdleAnimationWhenTrackingLost", idleMotionBare},
+          // Keep IdleAnimationWhenTrackingLost empty (matches stock VTS models hiyori/akari/tororo):
+          // assigning a motion here with 0s timeout causes VTS to stall/lock for 1-2s on brief side-turn tracking drops!
+          {"IdleAnimationWhenTrackingLost", ""},
       }},
       {"SavedModelPosition", {
           {"Position", {{"x", 0.0}, {"y", 0.0}, {"z", 0.0}}},
@@ -703,9 +705,9 @@ nlohmann::json BuildVtubeJson(
       }},
       {"ModelPositionMovement", {
           {"Use", true},
-          {"X", 6},
-          {"Y", 7},
-          {"Z", 8},
+          {"X", 5},
+          {"Y", 5},
+          {"Z", 6},
           {"SmoothingX", 10},
           {"SmoothingY", 10},
           {"SmoothingZ", 10},
@@ -720,7 +722,7 @@ nlohmann::json BuildVtubeJson(
       }},
       {"GeneralSettings", {
           {"ModelVolume", 90},
-          {"TimeUntilTrackingLostIdleAnimation", 0.0},
+          {"TimeUntilTrackingLostIdleAnimation", 1.5},
           {"WorkshopSharingForbidden", false},
           {"EnableExpressionSaving", true},
       }},
@@ -1011,7 +1013,8 @@ bool LangRigEngine::ExportToMoc3(
   const float canvasH = std::max(1.0f, manifest_.canvasHeight);
   const float originX = canvasW * 0.5f;
   const float originY = canvasH * 0.5f;
-  const float ppu = canvasH;
+  // Standard Cubism Editor / VTS convention sets PPU = canvasWidth (worldWidth = 1.0, worldHeight = H/W)
+  const float ppu = canvasW;
   auto toWorld = [&](float px, float py) -> moc3_native::Vec2 {
     // .moc3 with canvasFlag=0 stores Y-down coordinates; Cubism Core & NativeMoc3Model flip Y on output
     return {(px - originX) / ppu, (py - originY) / ppu};
@@ -1799,14 +1802,23 @@ bool LangRigEngine::ExportToMoc3(
     hasPhys3 = pfs.good();
   }
 
-  // 8. Write expressions/*.exp3.json
+  // 8. Write expressions/*.exp3.json (skip unchanged default Overwrite entries so live VTS tracking isn't locked!)
   nlohmann::json expList = nlohmann::json::array();
   if (options.includeExpressions) {
+    std::unordered_map<std::string, float> canonicalDefaultById;
+    for (const auto& ps : GetCanonicalExportParams()) {
+      canonicalDefaultById[ps.id] = ps.defaultVal;
+    }
     for (const auto& ep : manifest_.expressions) {
       if (ep.id == "default") continue;
       nlohmann::json paramsArr = nlohmann::json::array();
       for (const auto& [k, op] : ep.rawParams) {
         if (!paramIdxById.count(k)) continue;
+        if (op.blend == ExpressionBlendMode::Overwrite) {
+          auto dit = canonicalDefaultById.find(k);
+          const float defV = (dit != canonicalDefaultById.end()) ? dit->second : 0.0f;
+          if (std::fabs(op.value - defV) < 1e-4f) continue;
+        }
         const char* bStr = op.blend == ExpressionBlendMode::Add
                                ? "Add"
                                : (op.blend == ExpressionBlendMode::Multiply ? "Multiply" : "Overwrite");
