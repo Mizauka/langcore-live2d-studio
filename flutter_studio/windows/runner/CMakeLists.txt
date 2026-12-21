@@ -21,6 +21,8 @@ set(LANGRIG_JSON_INCLUDE "${nlohmann_json_SOURCE_DIR}/include")
 
 add_library(langrig_core STATIC
   "${LANGRIG_NATIVE_SRC}/langrig_math.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_simd.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_simd_avx2.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_physics.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_loader.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_engine.cpp"
@@ -33,6 +35,12 @@ add_library(langrig_core STATIC
   "stage_swapchain_window.cpp"
   "langrig_flutter_bridge.cpp"
 )
+
+if(MSVC)
+  set_source_files_properties("${LANGRIG_NATIVE_SRC}/langrig_simd_avx2.cpp" PROPERTIES
+    COMPILE_OPTIONS "/arch:AVX2"
+  )
+endif()
 
 target_compile_features(langrig_core PUBLIC cxx_std_20)
 if(MSVC)

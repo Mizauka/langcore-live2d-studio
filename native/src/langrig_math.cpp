@@ -1645,6 +1645,10 @@ void SkullSurface::PrepareFrameCache(SkullFrameCache& cache, bool buildBlush, bo
     auto fillRoleGroup = [&](int groupIdx, PartRole role) {
       auto& rows = cache.faceCorrRows[groupIdx];
       rows.resize(static_cast<size_t>(totalRows));
+      const bool isBlush = (role == PartRole::BLUSH);
+      const bool isFaceBase = (role == PartRole::FACE_BASE);
+      const float curvature = isFaceBase ? 0.6f : 0.0f;
+      const float sinY024 = sinY_ * 0.24f;
       for (int i = 0; i < totalRows; ++i) {
         const float v = vStart + static_cast<float>(i) * profile->step;
         const int srcIdx = std::clamp(i - kPadRows, 0, baseRows - 1);
@@ -1654,10 +1658,94 @@ void SkullSurface::PrepareFrameCache(SkullFrameCache& cache, bool buildBlush, bo
         const float near = TurnShift(kTurnNear, yaw_, pitch_, f);
         const float far = TurnShift(kTurnFar, yaw_, pitch_, f);
 
-        OffsetLevel(l0, v, role);
-        float targetL = du_ + w * (yaw_ > 0.0f ? near : far) - pivotU;
-        OffsetLevel(r0, v, role);
-        float targetR = du_ + w * (yaw_ > 0.0f ? far : near) - pivotU;
+        // Compute all v-only terms ONCE per row and share across levelL, levelR, duL, duR!
+        const float cap = 1.0f - Smooth((v + 1.0f) * (1.0f / 0.85f));
+        const float omCap = 1.0f - cap;
+        const float jaw = Smooth((v - 0.18f) * (1.0f / 0.83f));
+        const float hSinY024 = (v + 0.34f) * sinY024;
+        const float sideL = std::min(1.24f, std::fabs(l0));
+        const float sideR = std::min(1.24f, std::fabs(r0));
+        const float sideL2 = sideL * sideL;
+        const float sideR2 = sideR * sideR;
+        const float shellL = 0.32f - 0.12f * sideL2;
+        const float shellR = 0.32f - 0.12f * sideR2;
+
+        float levelL = 0.0f, levelR = 0.0f;
+        float duL = 0.0f, duR = 0.0f;
+
+        if (isBlush) {
+          levelL = pivotU - l0 * duPinchCoeff_;
+          levelR = pivotU - r0 * duPinchCoeff_;
+          const float zBase = 0.83f - 0.12f * jaw;
+          const float zL = (zBase - 0.42f * sideL2) * omCap + shellL * cap;
+          const float zR = (zBase - 0.42f * sideR2) * omCap + shellR * cap;
+          const float blushBias = pivotU + yaw_ * 0.01f;
+          const float uSlope = cosXm1_ - duPinchCoeff_;
+          duL = l0 * uSlope + (zL * cosY_ + hSinY024) * sinX_ + blushBias;
+          duR = r0 * uSlope + (zR * cosY_ + hSinY024) * sinX_ + blushBias;
+        } else {
+          const float vd = v * invChin_;
+          const float cheekBand = Smooth((vd + 0.26f) * (1.0f / 0.70f));
+          const float contour = Smooth((vd - 0.55f) * (1.0f / 0.45f));
+          const float eyeBand = Smooth((vd + 0.45f) * (1.0f / 0.45f)) * (1.0f - Smooth((vd - 0.3f) * 2.5f));
+          const float underJaw = Smooth((vd - 0.2f) * (1.0f / 0.45f));
+          const float uGain = 0.085f * up_ * eyeBand + 0.145f * up_ * underJaw + 0.06f * up_ * contour - 0.035f * down_ * cheekBand;
+          const float fwCommon = omCap * (1.0f - Smooth((vd - 0.96f) * (1.0f / 0.42f)));
+          const float fwL = fwCommon * (1.0f - Smooth((sideL - 1.06f) * (1.0f / 0.34f)));
+          const float fwR = fwCommon * (1.0f - Smooth((sideR - 1.06f) * (1.0f / 0.34f)));
+          levelL = pivotU + fwL * l0 * uGain;
+          levelR = pivotU + fwR * r0 * uGain;
+
+          const float temple = 0.28f + 0.06f * jaw;
+          const float cheekScale = 0.43f - 0.28f * jaw;
+          const float rimL = Smooth((sideL - 0.56f) * (1.0f / 0.53f));
+          const float rimR = Smooth((sideR - 0.56f) * (1.0f / 0.53f));
+          const float omRimL = 1.0f - rimL;
+          const float omRimR = 1.0f - rimR;
+          const float zL = (temple + omRimL * cheekScale) * omCap + shellL * cap;
+          const float zR = (temple + omRimR * cheekScale) * omCap + shellR * cap;
+          const float flatScale = 0.58f * curvature * omCap;
+          const float flatL = 0.42f + flatScale * omRimL;
+          const float flatR = 0.42f + flatScale * omRimR;
+
+          const float under = Smooth((vd - 0.05f) * (1.0f / 0.3f)) * (1.0f - Smooth((vd - 0.62f) * (1.0f / 0.3f)));
+          const float subTerm = 0.075f * under - 0.03f * (1.0f - Smooth((vd + 0.1f) * (1.0f / 0.3f)));
+          const float farL = Smooth((l0 * turnSign_ - 0.45f) * 2.0f);
+          const float farR = Smooth((r0 * turnSign_ - 0.45f) * 2.0f);
+          const float contour14 = 0.14f * contour;
+
+          duL = l0 * cosXm1_ * flatL + (zL * cosY_ + hSinY024) * sinX_ + pivotU +
+                fwL * (l0 * uGain + yaw_ * (contour14 - 0.038f * rimL - farL * subTerm));
+          duR = r0 * cosXm1_ * flatR + (zR * cosY_ + hSinY024) * sinX_ + pivotU +
+                fwR * (r0 * uGain + yaw_ * (contour14 - 0.038f * rimR - farR * subTerm));
+
+          if (isFaceBase) {
+            const float underFh = Smooth((-0.95f - v) * (1.0f / 0.65f));
+            if (underFh > 0.0f) {
+              float hduL = 0.0f, hdvL = 0.0f, hduR = 0.0f, hdvR = 0.0f;
+              SampleBlendedHairGrid(HairKind::BANGS, cache.hairGrids[0], l0, v, hduL, hdvL, false);
+              SampleBlendedHairGrid(HairKind::BANGS, cache.hairGrids[0], r0, v, hduR, hdvR, false);
+              if (crownSeal) {
+                const float crownW = Smooth((-1.15f - v) * (1.0f / 0.65f));
+                if (crownW > 0.0f) {
+                  float sduL = 0.0f, sdvL = 0.0f, sduR = 0.0f, sdvR = 0.0f;
+                  SampleBlendedHairGrid(HairKind::SIDE, cache.hairGrids[1], l0, v, sduL, sdvL, false);
+                  SampleBlendedHairGrid(HairKind::SIDE, cache.hairGrids[1], r0, v, sduR, sdvR, false);
+                  hduL += (sduL - hduL) * crownW;
+                  hduR += (sduR - hduR) * crownW;
+                }
+              }
+              const float hairTargetL = hduL - neckU;
+              const float hairTargetR = hduR - neckU;
+              levelL += (hairTargetL - levelL) * underFh;
+              levelR += (hairTargetR - levelR) * underFh;
+              duL += (hairTargetL - duL) * underFh;
+              duR += (hairTargetR - duR) * underFh;
+            }
+          }
+        }
+        float targetL = levelL + w * (yaw_ > 0.0f ? near : far) - pivotU;
+        float targetR = levelR + w * (yaw_ > 0.0f ? far : near) - pivotU;
 
         const float w0 = r0 - l0;
         const float fold = 0.35f * w0 - (w0 + targetR - targetL);
@@ -1665,11 +1753,7 @@ void SkullSurface::PrepareFrameCache(SkullFrameCache& cache, bool buildBlush, bo
           targetL -= fold * 0.5f;
           targetR += fold * 0.5f;
         }
-        Offset(l0, v, role, false);
-        const float cL = targetL - du_;
-        Offset(r0, v, role, false);
-        const float cR = targetR - du_;
-        rows[static_cast<size_t>(i)] = {l0, r0, cL, cR};
+        rows[static_cast<size_t>(i)] = {l0, r0, targetL - duL, targetR - duR};
       }
       cache.faceCorrValid[groupIdx] = true;
     };

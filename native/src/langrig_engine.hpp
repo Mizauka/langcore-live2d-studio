@@ -274,6 +274,31 @@ class LangRigEngine {
     std::vector<float> deformedPositions;
     std::vector<float> uvs;     // Logical [0..1] parametric coords over meta.bounds (for DeformPart)
     std::vector<float> texUvs;  // Actual [0..1] texture UV coords over cropped PNG textureRect
+    // Contiguous 8-padded SoA geometry arrays for zero-tail AVX2/SSE2 batch deformation
+    size_t vertCount = 0;
+    std::vector<float> baseX;
+    std::vector<float> baseY;
+    std::vector<float> uvU;
+    std::vector<float> uvV;
+    std::vector<float> preHairRootW;
+    std::vector<float> preW1;
+    std::vector<float> preW2;
+    std::vector<float> preStrandW;
+    // Separable column/row cubic Bernstein basis tables for O(cols+rows) warp evaluation
+    std::vector<float> colBu0;
+    std::vector<float> colBu1;
+    std::vector<float> colBu2;
+    std::vector<float> colBu3;
+    std::vector<float> rowBv4;  // (rows+1) * 4 floats
+    std::vector<float> h9GrpColBu0;
+    std::vector<float> h9GrpColBu1;
+    std::vector<float> h9GrpColBu2;
+    std::vector<float> h9GrpColBu3;
+    std::vector<float> h9GrpRowBv4;  // (rows+1) * 4 floats
+    // Sparse non-zero neck-join vertices (avoids testing ~3,300 vertices per frame)
+    std::vector<uint32_t> neckJoinIndices;
+    std::vector<float> neckJoinWeights;
+    size_t neckPrefixVerts = 0;  // contiguous rows with by0 < fNeckCollarY_ for BODY_INNER / BODY_GENERIC
     struct PrecompVert {
       float w1 = 0.0f;         // Role-specific static weight 1 (sin/pow/bezier/chestBell/chinLock)
       float w2 = 0.0f;         // Role-specific static weight 2 (tip pow/ear tipT/dropCurve)
@@ -623,11 +648,12 @@ class LangRigEngine {
   Microsoft::WRL::ComPtr<ID3D11RenderTargetView> obsCapRtv_;
   Microsoft::WRL::ComPtr<ID3D11Texture2D> obsCapStagingTex_;
 
-  // Unified per-model dynamic vertex buffer & immutable index buffers (1x Map/Unmap per frame!)
-  Microsoft::WRL::ComPtr<ID3D11Buffer> sharedVertexBuffer_;
+  // Dual-stream unified per-model vertex buffers (Stream 0: DYNAMIC float2 pos 109KB; Stream 1: IMMUTABLE float2 uv 109KB)
+  Microsoft::WRL::ComPtr<ID3D11Buffer> sharedPosBuffer_;
+  Microsoft::WRL::ComPtr<ID3D11Buffer> sharedUvBuffer_;
   Microsoft::WRL::ComPtr<ID3D11Buffer> sharedIndexBuffer_;
   Microsoft::WRL::ComPtr<ID3D11Buffer> sharedWireIndexBuffer_;
-  std::vector<SharedMeshVertex> sharedStagingVerts_;
+  std::vector<float> sharedStagingPos_;
   size_t totalVertices_ = 0;
   bool sharedVbDirty_ = true;
 

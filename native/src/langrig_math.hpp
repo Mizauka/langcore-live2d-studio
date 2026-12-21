@@ -489,6 +489,38 @@ class SkullSurface {
   float StrandWeight(float px, float py) const;
   void Project(float px, float py, PartRole role, bool feature);
 
+  // Read-only inline accessors for AVX2/SSE2 batch projection kernels
+  float Cx() const { return cx_; }
+  float Cy() const { return cy_; }
+  float C() const { return c_; }
+  float S() const { return s_; }
+  float Size() const { return size_; }
+  float CInvSize() const { return cInvSize_; }
+  float SInvSize() const { return sInvSize_; }
+  float SinX() const { return sinX_; }
+  float CosX() const { return cosX_; }
+  float SinY() const { return sinY_; }
+  float CosY() const { return cosY_; }
+  float Yaw() const { return yaw_; }
+  float Pitch() const { return pitch_; }
+  float InvChin() const { return invChin_; }
+  float Up() const { return up_; }
+  float Down() const { return down_; }
+  float TurnAbs() const { return turnAbs_; }
+  float TurnSign() const { return turnSign_; }
+  float CosXm1() const { return cosXm1_; }
+  float CosYm1() const { return cosYm1_; }
+  float Tilt() const { return tilt_; }
+  float EyeSwayM1() const { return eyeSwayM1_; }
+  float MouthSwayM1() const { return mouthSwayM1_; }
+  float NoseSwayM1() const { return noseSwayM1_; }
+  float ChinLiftCoeff() const { return chinLiftCoeff_; }
+  float ForeshortenNonEye() const { return foreshortenNonEye_; }
+  float DuPinchCoeff() const { return duPinchCoeff_; }
+  bool HasAnchor() const { return hasAnchor_; }
+  float AnchorU() const { return anchorU_; }
+  float AnchorV() const { return anchorV_; }
+
  private:
   float cx_ = 0.0f;
   float cy_ = 0.0f;
