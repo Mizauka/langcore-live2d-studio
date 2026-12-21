@@ -125,7 +125,7 @@ class _StudioShellState extends State<StudioShell> {
         icon: 'sliders',
         onTrigger: () => unawaited(ctrl.resetAllParams()),
       ),
-      if (ctrl.hasEarControls) ...[
+      if (!ctrl.isMoc3Runtime && ctrl.hasEarControls) ...[
         VlCommandItem(
           id: 'ear-twitch-l',
           title: ctrl.tr('触发左耳抖动', 'Trigger Left Ear Twitch'),
@@ -139,7 +139,7 @@ class _StudioShellState extends State<StudioShell> {
           onTrigger: () => unawaited(ctrl.triggerEarTwitch('R')),
         ),
       ],
-      if (ctrl.hasTailControls)
+      if (!ctrl.isMoc3Runtime && ctrl.hasTailControls)
         VlCommandItem(
           id: 'tail-wag',
           title: ctrl.tr('触发尾巴开心摇摆', 'Trigger Tail Wag Burst'),
@@ -245,11 +245,7 @@ class _StudioShellState extends State<StudioShell> {
           title: ctrl.tr('切换表情：${expr.nameZh}', 'Set Expression: ${expr.name}'),
           subtitle: expr.id,
           icon: 'heart',
-          onTrigger: () => unawaited(
-            ctrl.isMoc3Runtime
-                ? ctrl.toggleExpressionById(expr.id)
-                : ctrl.setExpressionById(expr.id),
-          ),
+          onTrigger: () => unawaited(ctrl.toggleExpressionById(expr.id)),
         ),
       for (final m in ctrl.modelMotions)
         VlCommandItem(

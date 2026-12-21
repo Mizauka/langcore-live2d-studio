@@ -340,7 +340,8 @@ bool Moc3MotionPlayer::Evaluate(
     float dt,
     moc3_native::NativeMoc3Model& model,
     const std::vector<std::string>& eyeBlinkParams,
-    const std::vector<std::string>& lipSyncParams) {
+    const std::vector<std::string>& lipSyncParams,
+    std::vector<uint8_t>* outWrittenParams) {
   if (activeIdx_ < 0 || activeIdx_ >= static_cast<int>(motions_.size())) return false;
   if (!EnsureLoaded(static_cast<size_t>(activeIdx_), model)) {
     Stop(true);
@@ -415,6 +416,9 @@ bool Moc3MotionPlayer::Evaluate(
       if (pVals && curve.resolvedIndex >= 0 && curve.resolvedIndex < pCount) {
         const float cur = pVals[curve.resolvedIndex];
         pVals[curve.resolvedIndex] = cur + (val - cur) * curveW;
+        if (outWrittenParams && static_cast<size_t>(curve.resolvedIndex) < outWrittenParams->size()) {
+          (*outWrittenParams)[static_cast<size_t>(curve.resolvedIndex)] = 1;
+        }
       }
     } else if (curve.target == Moc3MotionCurve::TargetType::PartOpacity) {
       if (partOps && curve.resolvedIndex >= 0 && curve.resolvedIndex < partCount) {
@@ -486,15 +490,45 @@ bool Moc3MotionPlayer::SampleMotionAtTime(
 }
 
 std::string Moc3MotionPlayer::FindPreferredIdleMotionId(const std::string& explicitIdleId) const {
-  if (!explicitIdleId.empty() && motionIdToIdx_.find(explicitIdleId) != motionIdToIdx_.end()) {
-    return explicitIdleId;
-  }
-  for (const auto& lm : motions_) {
-    std::string grpLow = lm.meta.group;
-    std::transform(grpLow.begin(), grpLow.end(), grpLow.begin(), [](unsigned char c) {
+  auto toLower = [](std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
       return static_cast<char>(std::tolower(c));
     });
-    if (grpLow == "idle") return lm.meta.id;
+    return s;
+  };
+  auto looksLikeNamedIdle = [&](const Moc3LoadedMotion& lm) -> bool {
+    const std::string idLow = toLower(lm.meta.id);
+    const std::string nameLow = toLower(lm.meta.name);
+    const std::string fileLow = toLower(lm.meta.file);
+    return idLow.find("idle") != std::string::npos ||
+           nameLow.find("idle") != std::string::npos ||
+           fileLow.find("idle") != std::string::npos;
+  };
+  // If explicit idle looks like a one-shot emotion (e.g. Shock saved in vtube.json) while a genuine
+  // *idle* clip exists, prefer the genuine *idle* clip.
+  if (!explicitIdleId.empty()) {
+    auto it = motionIdToIdx_.find(explicitIdleId);
+    if (it != motionIdToIdx_.end()) {
+      const auto& ex = motions_[it->second];
+      const std::string exLow = toLower(ex.meta.id + " " + ex.meta.name);
+      const bool looksEmote =
+          exLow.find("shock") != std::string::npos ||
+          exLow.find("angry") != std::string::npos ||
+          exLow.find("cry") != std::string::npos;
+      if (!looksEmote) {
+        return explicitIdleId;
+      }
+      for (const auto& lm : motions_) {
+        if (looksLikeNamedIdle(lm)) return lm.meta.id;
+      }
+      return explicitIdleId;
+    }
+  }
+  for (const auto& lm : motions_) {
+    if (looksLikeNamedIdle(lm)) return lm.meta.id;
+  }
+  for (const auto& lm : motions_) {
+    if (toLower(lm.meta.group) == "idle") return lm.meta.id;
   }
   return {};
 }

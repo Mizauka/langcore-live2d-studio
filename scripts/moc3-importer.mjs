@@ -1586,7 +1586,9 @@ function parseVtubeMetadata(srcDir, stem) {
       if (!ps || typeof ps !== 'object') continue;
       const input = typeof ps.Input === 'string' ? ps.Input.trim() : '';
       const outputLive2D = typeof ps.OutputLive2D === 'string' ? ps.OutputLive2D.trim() : '';
-      if (!input || !outputLive2D) continue;
+      const useBreathing = Boolean(ps.UseBreathing);
+      const useBlinking = Boolean(ps.UseBlinking);
+      if (!outputLive2D || (!input && !useBreathing && !useBlinking)) continue;
       const inputMin = typeof ps.InputRangeLower === 'number' && Number.isFinite(ps.InputRangeLower) ? round2(ps.InputRangeLower) : -1;
       const inputMax = typeof ps.InputRangeUpper === 'number' && Number.isFinite(ps.InputRangeUpper) ? round2(ps.InputRangeUpper) : 1;
       const outputMin = typeof ps.OutputRangeLower === 'number' && Number.isFinite(ps.OutputRangeLower) ? round2(ps.OutputRangeLower) : -1;
@@ -1600,6 +1602,8 @@ function parseVtubeMetadata(srcDir, stem) {
         outputMax,
         clampInput: Boolean(ps.ClampInput),
         clampOutput: Boolean(ps.ClampOutput),
+        ...(useBreathing ? { useBreathing: true } : {}),
+        ...(useBlinking ? { useBlinking: true } : {}),
       });
     }
   }
@@ -2051,14 +2055,17 @@ function bundleNativeMoc3Assets(inputPath, outDir, modelId, vtubeMeta = null) {
   }
 
   // Also recursively discover VTube Studio / loose *.motion3.json files (e.g. animations/*.motion3.json)
-  for (const mPath of scanFilesRecursive(srcDir, '.motion3.json', 3)) {
+  const looseMotions = scanFilesRecursive(srcDir, '.motion3.json', 3);
+  const hasNamedIdleFile = looseMotions.some((mp) => /(?:^|[_\-\s])idle/i.test(path.basename(mp)));
+  const vtsIdleIsEmote = Boolean(vtubeMeta?.idleAnimation && /(?:shock|angry|cry|surpris|mad)/i.test(vtubeMeta.idleAnimation));
+  for (const mPath of looseMotions) {
     const rel = path.relative(srcDir, mPath);
     const parentFolder = path.dirname(rel);
     const fileBase = path.basename(mPath);
     const fileLow = fileBase.toLowerCase();
-    const isIdle =
-      (vtubeMeta?.idleAnimation && fileLow === vtubeMeta.idleAnimation) ||
-      /(?:^|[_\-\s])idle/i.test(fileBase);
+    const isNamedIdle = /(?:^|[_\-\s])idle/i.test(fileBase);
+    const isVtsIdle = Boolean(vtubeMeta?.idleAnimation && fileLow === vtubeMeta.idleAnimation && !(vtsIdleIsEmote && hasNamedIdleFile));
+    const isIdle = isNamedIdle || isVtsIdle;
     const grp = isIdle
       ? 'Idle'
       : (parentFolder && parentFolder !== '.' ? path.basename(parentFolder) : 'Animations');

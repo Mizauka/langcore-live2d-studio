@@ -16,6 +16,7 @@ class ParamsPanel extends StatefulWidget {
 class _ParamsPanelState extends State<ParamsPanel> {
   String _group = 'all';
   String _query = '';
+  bool _showReadOnlyPhysics = false;
 
   static String _normalizeGroup(String id, String? rawGroup, ParamSpec? std) {
     if (std != null) return std.group;
@@ -58,6 +59,7 @@ class _ParamsPanelState extends State<ParamsPanel> {
         final labelEn = (item['label'] ?? std?.labelEn ?? id).toString();
         final labelZh = (item['labelZh'] ?? std?.labelZh ?? labelEn).toString();
         final grp = _normalizeGroup(id, item['group']?.toString(), std);
+        final roPhys = item['readOnlyPhysics'] == true;
         out.add(ParamSpec(
           id: id,
           labelZh: labelZh,
@@ -67,6 +69,7 @@ class _ParamsPanelState extends State<ParamsPanel> {
           max: maxV,
           defaultValue: defV,
           step: stepV,
+          readOnlyPhysics: roPhys,
         ));
       }
       if (out.isNotEmpty) return out;
@@ -81,7 +84,11 @@ class _ParamsPanelState extends State<ParamsPanel> {
     final scale = context.vlScale;
 
     final q = _query.trim().toLowerCase();
-    final allSpecs = _buildActiveModelSpecs(ctrl);
+    final rawSpecs = _buildActiveModelSpecs(ctrl);
+    final int readOnlyPhysicsCount = rawSpecs.where((s) => s.readOnlyPhysics).length;
+    final allSpecs = (_showReadOnlyPhysics || q.isNotEmpty)
+        ? rawSpecs
+        : rawSpecs.where((s) => !s.readOnlyPhysics).toList(growable: false);
     final availableGroups = {for (final s in allSpecs) s.group};
     final activeGroup =
         (_group == 'all' || availableGroups.contains(_group)) ? _group : 'all';
@@ -146,6 +153,14 @@ class _ParamsPanelState extends State<ParamsPanel> {
                     _groupTag(activeGroup, 'body', ctrl.tr('发衣', 'Secondary')),
                   if (availableGroups.contains('custom'))
                     _groupTag(activeGroup, 'custom', ctrl.tr('模型专属', 'Custom')),
+                  if (readOnlyPhysicsCount > 0)
+                    VlTag(
+                      clickable: true,
+                      active: _showReadOnlyPhysics,
+                      size: VlTagSize.sm,
+                      onTap: () => setState(() => _showReadOnlyPhysics = !_showReadOnlyPhysics),
+                      child: Text(ctrl.tr('物理输出 ($readOnlyPhysicsCount)', 'Physics Out ($readOnlyPhysicsCount)')),
+                    ),
                 ],
               ),
             ],
@@ -178,7 +193,9 @@ class _ParamsPanelState extends State<ParamsPanel> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          spec.id,
+                          spec.readOnlyPhysics
+                              ? '${spec.id} · ${ctrl.tr('物理输出', 'physics out')}'
+                              : spec.id,
                           style: TextStyle(
                             color: t.textMuted,
                             fontSize: 10,

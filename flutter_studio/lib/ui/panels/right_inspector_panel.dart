@@ -198,6 +198,17 @@ class RightInspectorPanel extends StatelessWidget {
           const VlDivider(),
           const SizedBox(height: 12),
 
+          if (ctrl.modelMotions.isNotEmpty) ...[
+            VlSwitch(
+              value: ctrl.motionStatus.idleEnabled,
+              label: ctrl.tr('背景待机动画 (Idle)', 'Background Idle Motion'),
+              onChanged: (v) => unawaited(ctrl.controlMotion({
+                'action': 'setIdle',
+                'enabled': v,
+              })),
+            ),
+            const SizedBox(height: 10),
+          ],
           VlSwitch(
             value: p.breathEnabled,
             label: ctrl.tr('自然呼吸律动', 'Idle Breath'),
@@ -206,6 +217,34 @@ class RightInspectorPanel extends StatelessWidget {
               commit();
             },
           ),
+          if (p.breathEnabled) ...[
+            const SizedBox(height: 10),
+            VlSlider(
+              label: ctrl.tr('呼吸频率', 'Breath Speed'),
+              value: p.breathSpeed.clamp(0.4, 2.2),
+              min: 0.4,
+              max: 2.2,
+              step: 0.05,
+              unit: 'x',
+              onChanged: (v) {
+                p.breathSpeed = v;
+                commit();
+              },
+            ),
+            const SizedBox(height: 10),
+            VlSlider(
+              label: ctrl.tr('呼吸幅度', 'Breath Amp'),
+              value: p.breathAmp.clamp(0.0, 1.4),
+              min: 0.0,
+              max: 1.4,
+              step: 0.05,
+              unit: 'x',
+              onChanged: (v) {
+                p.breathAmp = v;
+                commit();
+              },
+            ),
+          ],
           const SizedBox(height: 10),
           VlSwitch(
             value: p.autoBlink,
@@ -391,12 +430,14 @@ class RightInspectorPanel extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                VlSwitch(
-                  value: v.head9AxisEnabled,
-                  label: ctrl.tr('9 轴面部透视网格', '9-Axis Head Grids'),
-                  onChanged: ctrl.setHead9AxisEnabled,
-                ),
-                const SizedBox(height: 10),
+                if (!ctrl.isMoc3Runtime) ...[
+                  VlSwitch(
+                    value: v.head9AxisEnabled,
+                    label: ctrl.tr('9 轴面部透视网格', '9-Axis Head Grids'),
+                    onChanged: ctrl.setHead9AxisEnabled,
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 VlSwitch(
                   value: v.showMeshWireframe,
                   label: ctrl.tr('显示 D3D11 变形网格', 'Show Mesh Wireframe'),

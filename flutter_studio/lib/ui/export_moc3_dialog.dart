@@ -33,6 +33,8 @@ class _ExportMoc3DialogState extends State<_ExportMoc3Dialog> {
   bool _includePhysics = true;
   bool _includeExpressions = true;
   bool _includeCdi = true;
+  bool _includeVtubeJson = true;
+  bool _includeIdleMotion = true;
   bool _submitting = false;
   String? _error;
   Map<String, dynamic>? _result;
@@ -95,6 +97,8 @@ class _ExportMoc3DialogState extends State<_ExportMoc3Dialog> {
       'includePhysics': _includePhysics,
       'includeExpressions': _includeExpressions,
       'includeCdi': _includeCdi,
+      'includeVtubeJson': _includeVtubeJson,
+      'includeIdleMotion': _includeIdleMotion,
     });
 
     if (!mounted) return;
@@ -158,8 +162,8 @@ class _ExportMoc3DialogState extends State<_ExportMoc3Dialog> {
                           ),
                           Text(
                             ctrl.tr(
-                              '纯 C++20 零依赖序列化 .moc3 v3 + 纹理图集 + .physics3.json + .exp3.json（兼容 VTube Studio）',
-                              'Zero-DLL C++20 .moc3 v3 + Texture Atlas + .physics3.json + .exp3.json (VTube Studio ready)',
+                              '纯 C++20 零依赖序列化 .moc3 v3 + 纹理图集 + 物理 + 表情 + .vtube.json + 待机动作（VTube Studio 开箱即用）',
+                              'Zero-DLL C++20 .moc3 v3 + Atlas + Physics + Expressions + .vtube.json + Idle Motion (VTS ready)',
                             ),
                             style: TextStyle(color: t.textMuted, fontSize: scale.fontXs),
                           ),
@@ -307,6 +311,18 @@ class _ExportMoc3DialogState extends State<_ExportMoc3Dialog> {
                             onChanged: (v) => setState(() => _includeCdi = v),
                             label: ctrl.tr('导出参数名称表 (.cdi3.json)', 'Include .cdi3.json'),
                           ),
+                          VlCheckbox(
+                            value: _includeVtubeJson,
+                            disabled: busy,
+                            onChanged: (v) => setState(() => _includeVtubeJson = v),
+                            label: ctrl.tr('生成 VTS 预设参数与热键 (.vtube.json)', 'Include .vtube.json (VTS preset & hotkeys)'),
+                          ),
+                          VlCheckbox(
+                            value: _includeIdleMotion,
+                            disabled: busy,
+                            onChanged: (v) => setState(() => _includeIdleMotion = v),
+                            label: ctrl.tr('生成待机呼吸动画 (idle.motion3.json)', 'Include idle.motion3.json'),
+                          ),
                         ],
                       ),
 
@@ -356,7 +372,9 @@ class _ExportMoc3DialogState extends State<_ExportMoc3Dialog> {
                                 'WarpDeformers: ${_result!['warpDeformerCount'] ?? '-'}  ·  '
                                 'Textures: ${_result!['textureCount'] ?? '-'}  ·  '
                                 'Physics: ${_result!['physicsGroups'] ?? '-'}  ·  '
-                                'Expressions: ${_result!['expressionsExported'] ?? '-'}',
+                                'Expressions: ${_result!['expressionsExported'] ?? '-'}'
+                                '${(_result!['vtubeJsonPath']?.toString().isNotEmpty == true) ? '  ·  VTS Preset ✓' : ''}'
+                                '${(_result!['idleMotionPath']?.toString().isNotEmpty == true) ? '  ·  Idle ✓' : ''}',
                                 style: TextStyle(color: t.textPrimary, fontSize: scale.fontXs),
                               ),
                               const SizedBox(height: 4),

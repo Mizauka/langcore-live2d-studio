@@ -37,6 +37,8 @@ struct Moc3ExportOptions {
   bool includePhysics = true;
   bool includeExpressions = true;
   bool includeCdi = true;
+  bool includeVtubeJson = true;
+  bool includeIdleMotion = true;
 };
 
 struct alignas(16) VSConstants {
@@ -655,6 +657,7 @@ class LangRigEngine {
   uint32_t lastFrameSkippedDeforms_ = 0;
   uint64_t staticCacheVramBytes_ = 0;
   bool forceFullDeform_ = true;
+  bool forceDeformZeroOpacity_ = false;
   bool hasLastDeformDomains_ = false;
   bool allPartsMarkedZeroDisp_ = false;
   ParamValues lastDeformDomainParams_{};
@@ -935,6 +938,10 @@ class LangRigEngine {
   std::unique_ptr<moc3_native::NativeMoc3Model> moc3Model_;
   Moc3PhysicsSolver moc3Physics_;
   Moc3MotionPlayer moc3Motion_;
+  Moc3MotionPlayer moc3IdleMotion_;
+  bool idleMotionEnabled_ = true;
+  std::string moc3IdleMotionId_;
+  ParamValues moc3DefaultUiParams_;
   std::vector<float> moc3BasePartOpacities_;
   std::vector<std::vector<Moc3PoseGroupItem>> moc3PoseGroups_;
   std::unordered_map<std::string, float> moc3RestingParams_;

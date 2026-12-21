@@ -3268,7 +3268,12 @@ void LangRigEngine::SetActiveExpressions(const std::vector<std::string>& express
 
 nlohmann::json LangRigEngine::GetMotionStatusJson() const {
   if (moc3Active_) {
-    return moc3Motion_.GetStatusJson();
+    nlohmann::json j = moc3Motion_.GetStatusJson();
+    j["idleEnabled"] = idleMotionEnabled_;
+    j["idleMotion"] = moc3IdleMotionId_;
+    j["idleMotionName"] = moc3IdleMotion_.GetActiveMotionName();
+    j["idlePlaying"] = idleMotionEnabled_ && !moc3Motion_.IsActive() && moc3IdleMotion_.IsPlaying();
+    return j;
   }
   return {
       {"hasMotions", false},
@@ -3281,6 +3286,10 @@ nlohmann::json LangRigEngine::GetMotionStatusJson() const {
       {"timeSec", 0.0},
       {"duration", 0.0},
       {"speed", 1.0},
+      {"idleEnabled", idleMotionEnabled_},
+      {"idleMotion", ""},
+      {"idleMotionName", ""},
+      {"idlePlaying", false},
       {"motions", nlohmann::json::array()},
   };
 }
@@ -3290,6 +3299,29 @@ bool LangRigEngine::ControlMotionJson(const nlohmann::json& cmd, std::string* ou
     if (outError) *outError = "MOTION_CMD_NOT_OBJECT";
     return false;
   }
+  const std::string action = cmd.value("action", "play");
+  if (action == "setIdle") {
+    if (cmd.contains("enabled") && cmd["enabled"].is_boolean()) {
+      idleMotionEnabled_ = cmd["enabled"].get<bool>();
+    }
+    if (moc3Active_ && cmd.contains("id") && cmd["id"].is_string()) {
+      const std::string reqId = cmd["id"].get<std::string>();
+      if (reqId.empty()) {
+        moc3IdleMotionId_.clear();
+        moc3IdleMotion_.Stop(true);
+      } else if (moc3IdleMotion_.HasMotionId(reqId)) {
+        moc3IdleMotionId_ = reqId;
+        moc3IdleMotion_.Play(reqId, true, true);
+      } else {
+        if (outError) *outError = "IDLE_MOTION_NOT_FOUND:" + reqId;
+        return false;
+      }
+    } else if (moc3Active_ && idleMotionEnabled_ && !moc3IdleMotion_.IsActive() && !moc3IdleMotionId_.empty()) {
+      moc3IdleMotion_.Play(moc3IdleMotionId_, true, true);
+    }
+    forceFullDeform_ = true;
+    return true;
+  }
   if (!moc3Active_) {
     // Fallback: route to Spine skeleton clip if present
     if (skeleton_.HasSkeleton()) {
@@ -3298,7 +3330,6 @@ bool LangRigEngine::ControlMotionJson(const nlohmann::json& cmd, std::string* ou
     if (outError) *outError = "NO_MOC3_MOTIONS_LOADED";
     return false;
   }
-  const std::string action = cmd.value("action", "play");
   if (cmd.contains("speed") && cmd["speed"].is_number()) {
     moc3Motion_.SetSpeed(cmd["speed"].get<float>());
   }
@@ -4548,7 +4579,7 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p, bool neck
   // Pure Spine-mode direct skeletal fast path (skips Live2D skull/body heuristics, runs direct AVX2 LBS/FK!)
   if (skeleton_.HasSkeleton() && !part.skinHybrid && (part.hasLbsSkinning || part.rigidBoneIndex >= 0)) {
     const size_t nVerts = part.vertCount;
-    if (opacity <= kMainPassMinOpacity && !part.isReferencedByOther && part.hasValidDeform) {
+    if (!forceDeformZeroOpacity_ && opacity <= kMainPassMinOpacity && !part.isReferencedByOther && part.hasValidDeform) {
       part.liveOpacity = opacity;
       part.liveLedGlow = ledGlow;
       part.liveCheekBlush = cheekBlush;
@@ -4592,7 +4623,9 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p, bool neck
   }
 
   // Zero-opacity unreferenced part skip: skips vertex math on ~15-20 hidden layers once initialized
-  if (opacity <= kMainPassMinOpacity && !part.isReferencedByOther && part.hasValidDeform) {
+  // Disabled during exact pose export sampling (forceDeformZeroOpacity_) so hidden-at-rest parts
+  // like mouth_lip_open, mouth_tongue, closed eyelids, and far-side hair receive full Head/Body warps!
+  if (!forceDeformZeroOpacity_ && opacity <= kMainPassMinOpacity && !part.isReferencedByOther && part.hasValidDeform) {
     part.liveOpacity = opacity;
     part.liveLedGlow = ledGlow;
     part.liveCheekBlush = cheekBlush;
@@ -6822,6 +6855,12 @@ void LangRigEngine::UpdateFrameDeformation(
     hasDeformedFrame_ = false;
     return;
   }
+  struct ZeroOpGuard {
+    bool& flag;
+    bool prev;
+    ZeroOpGuard(bool& f, bool next) : flag(f), prev(f) { flag = next; }
+    ~ZeroOpGuard() { flag = prev; }
+  } zeroOpGuard(forceDeformZeroOpacity_, forceExact || forceDeformZeroOpacity_);
 
   static const double kQpcToMs = []() {
     LARGE_INTEGER f = {};

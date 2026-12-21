@@ -97,7 +97,6 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   }
 
   bool get hasEarControls {
-    if (isMoc3Runtime) return false;
     final ids = _declaredModelParamIds;
     if (ids.isEmpty) return false;
     return ids.contains('ParamEarL') ||
@@ -107,7 +106,6 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   }
 
   bool get hasTailControls {
-    if (isMoc3Runtime) return false;
     final ids = _declaredModelParamIds;
     if (ids.isEmpty) return false;
     return ids.contains('ParamTailSide') ||
@@ -481,6 +479,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
         '${eng.partCount}|${eng.bakedStackCount}|${eng.expressions.join(",")}|'
         '${eng.activeExpression}|${eng.activeExpressions.join(",")}|'
         '${motionStatus.activeMotion}|${motionStatus.playing}|${motionStatus.paused}|${motionStatus.loop}|${motionStatus.motionCount}|'
+        '${motionStatus.idleEnabled}|${motionStatus.idleMotion}|${motionStatus.idlePlaying}|'
         '${exprPanelVisible && motionStatus.playing ? (motionStatus.timeSec * 4).round() : ''}|'
         '${vtsStatus.connected}|${vtsStatus.receiving}|'
         '${obs.spoutActive}|${obs.cleanWindowOpen}|${obs.width}x${obs.height}|'
@@ -1592,6 +1591,8 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
         includePhysics: body['includePhysics'] != false,
         includeExpressions: body['includeExpressions'] != false,
         includeCdi: body['includeCdi'] != false,
+        includeVtubeJson: body['includeVtubeJson'] != false,
+        includeIdleMotion: body['includeIdleMotion'] != false,
       );
       if (res['ok'] == true) {
         toast.show(
@@ -1634,7 +1635,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     if (resetOthers) {
       params
         ..clear()
-        ..addAll(createDefaultParamsMap());
+        ..addAll(createModelDefaultParamsMap());
     }
     params.addAll(patch);
     notifyListeners();

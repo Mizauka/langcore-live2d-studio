@@ -384,6 +384,8 @@ class LangRigBridge {
     bool includePhysics = true,
     bool includeExpressions = true,
     bool includeCdi = true,
+    bool includeVtubeJson = true,
+    bool includeIdleMotion = true,
   }) async {
     final raw = await _safeInvokeString('exportToMoc3', {
       'outDir': outDir,
@@ -393,6 +395,8 @@ class LangRigBridge {
       'includePhysics': includePhysics,
       'includeExpressions': includeExpressions,
       'includeCdi': includeCdi,
+      'includeVtubeJson': includeVtubeJson,
+      'includeIdleMotion': includeIdleMotion,
     });
     return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
   }

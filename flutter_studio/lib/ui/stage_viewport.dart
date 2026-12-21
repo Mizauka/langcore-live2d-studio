@@ -448,16 +448,18 @@ class _StageViewportState extends State<StageViewport> {
                     onTap: () => ctrl.setGazeFollowCursor(!ctrl.view.gazeFollowCursor),
                     child: Text(ctrl.tr('目光跟随', 'Gaze')),
                   ),
-                  const SizedBox(width: 6),
-                  VlTag(
-                    clickable: true,
-                    active: ctrl.view.head9AxisEnabled,
-                    tone: VlTone.secondary,
-                    size: VlTagSize.sm,
-                    icon: 'compass',
-                    onTap: () => ctrl.setHead9AxisEnabled(!ctrl.view.head9AxisEnabled),
-                    child: const Text('9-Axis'),
-                  ),
+                  if (!ctrl.isMoc3Runtime) ...[
+                    const SizedBox(width: 6),
+                    VlTag(
+                      clickable: true,
+                      active: ctrl.view.head9AxisEnabled,
+                      tone: VlTone.secondary,
+                      size: VlTagSize.sm,
+                      icon: 'compass',
+                      onTap: () => ctrl.setHead9AxisEnabled(!ctrl.view.head9AxisEnabled),
+                      child: const Text('9-Axis'),
+                    ),
+                  ],
                   const SizedBox(width: 6),
                   VlTag(
                     clickable: true,

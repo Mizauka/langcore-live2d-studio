@@ -348,7 +348,7 @@
           "id": { "type": "string" },
           "label": { "type": "string" },
           "labelZh": { "type": "string" },
-          "group": { "enum": ["head", "eyes", "brows", "mouth", "body", "physics"] },
+          "group": { "enum": ["head", "eyes", "brows", "mouth", "ears_tail", "body", "physics", "custom"] },
           "min": { "type": "number" },
           "max": { "type": "number" },
           "defaultValue": { "type": "number" },

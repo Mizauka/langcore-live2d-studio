@@ -826,6 +826,8 @@ struct Moc3VtubeParamBinding {
   float outputMax = 1.0f;
   bool clampInput = false;
   bool clampOutput = false;
+  bool useBreathing = false;
+  bool useBlinking = false;
 };
 
 struct Moc3RuntimeSpec {

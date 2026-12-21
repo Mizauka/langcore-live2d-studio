@@ -70,11 +70,13 @@ class Moc3MotionPlayer {
 
   // Advances playback and blends active motion curves onto model parameters / part opacities.
   // Returns true if a motion is currently active (playing, paused-with-pose, or fading out).
+  // Optional outWrittenParams (sized to model.GetParameterCount()) marks parameters touched by this motion.
   bool Evaluate(
       float dt,
       moc3_native::NativeMoc3Model& model,
       const std::vector<std::string>& eyeBlinkParams,
-      const std::vector<std::string>& lipSyncParams);
+      const std::vector<std::string>& lipSyncParams,
+      std::vector<uint8_t>* outWrittenParams = nullptr);
 
   // Inspect a registered motion's curve values at time t (used to extract resting PartOpacity & arm pose defaults)
   bool SampleMotionAtTime(
@@ -87,8 +89,19 @@ class Moc3MotionPlayer {
   std::string FindFirstPartOpacityMotionId(const moc3_native::NativeMoc3Model& model);
 
   bool HasMotions() const { return !motions_.empty(); }
+  bool HasMotionId(const std::string& id) const { return motionIdToIdx_.find(id) != motionIdToIdx_.end(); }
   bool IsActive() const { return activeIdx_ >= 0 && (playing_ || paused_ || fadeWeight_ > 1e-4f); }
   bool IsPlaying() const { return activeIdx_ >= 0 && playing_ && !paused_; }
+  std::string GetActiveMotionId() const {
+    return (activeIdx_ >= 0 && activeIdx_ < static_cast<int>(motions_.size()))
+               ? motions_[static_cast<size_t>(activeIdx_)].meta.id
+               : std::string{};
+  }
+  std::string GetActiveMotionName() const {
+    return (activeIdx_ >= 0 && activeIdx_ < static_cast<int>(motions_.size()))
+               ? motions_[static_cast<size_t>(activeIdx_)].meta.name
+               : std::string{};
+  }
   size_t GetMotionCount() const { return motions_.size(); }
   nlohmann::json GetStatusJson() const;
 

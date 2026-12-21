@@ -190,35 +190,37 @@ class ExpressionsPanel extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: VlButton(
-                                size: VlButtonSize.sm,
-                                variant: VlButtonVariant.primarySoft,
-                                onPressed: () => unawaited(ctrl.triggerEarTwitch('L')),
-                                child: Text(ctrl.tr('左耳抖一下', 'Twitch L')),
+                        if (!ctrl.isMoc3Runtime) ...[
+                          Row(
+                            children: [
+                              Expanded(
+                                child: VlButton(
+                                  size: VlButtonSize.sm,
+                                  variant: VlButtonVariant.primarySoft,
+                                  onPressed: () => unawaited(ctrl.triggerEarTwitch('L')),
+                                  child: Text(ctrl.tr('左耳抖一下', 'Twitch L')),
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: VlButton(
-                                size: VlButtonSize.sm,
-                                variant: VlButtonVariant.primarySoft,
-                                onPressed: () => unawaited(ctrl.triggerEarTwitch('R')),
-                                child: Text(ctrl.tr('右耳抖一下', 'Twitch R')),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: VlButton(
+                                  size: VlButtonSize.sm,
+                                  variant: VlButtonVariant.primarySoft,
+                                  onPressed: () => unawaited(ctrl.triggerEarTwitch('R')),
+                                  child: Text(ctrl.tr('右耳抖一下', 'Twitch R')),
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            VlButton(
-                              size: VlButtonSize.sm,
-                              variant: VlButtonVariant.secondary,
-                              onPressed: () => unawaited(ctrl.triggerEarTwitch('both')),
-                              child: Text(ctrl.tr('双耳', 'Both')),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
+                              const SizedBox(width: 6),
+                              VlButton(
+                                size: VlButtonSize.sm,
+                                variant: VlButtonVariant.secondary,
+                                onPressed: () => unawaited(ctrl.triggerEarTwitch('both')),
+                                child: Text(ctrl.tr('双耳', 'Both')),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                        ],
                         VlSlider(
                           label: ctrl.tr('左耳立起 / 耷拉', 'Left Ear Perk / Droop'),
                           value: earL,
@@ -298,15 +300,17 @@ class ExpressionsPanel extends StatelessWidget {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 10),
-                        VlButton(
-                          size: VlButtonSize.sm,
-                          variant: VlButtonVariant.primary,
-                          icon: 'play',
-                          block: true,
-                          onPressed: () => unawaited(ctrl.triggerTailWag(strength: 1.0)),
-                          child: Text(ctrl.tr('触发尾巴开心摇摆', 'Trigger Tail Wag Burst')),
-                        ),
+                        if (!ctrl.isMoc3Runtime) ...[
+                          const SizedBox(height: 10),
+                          VlButton(
+                            size: VlButtonSize.sm,
+                            variant: VlButtonVariant.primary,
+                            icon: 'play',
+                            block: true,
+                            onPressed: () => unawaited(ctrl.triggerTailWag(strength: 1.0)),
+                            child: Text(ctrl.tr('触发尾巴开心摇摆', 'Trigger Tail Wag Burst')),
+                          ),
+                        ],
                         const SizedBox(height: 12),
                         VlSlider(
                           label: ctrl.tr('尾巴左右位置', 'Tail Horizontal Pos'),
@@ -373,13 +377,7 @@ class ExpressionsPanel extends StatelessWidget {
       size: VlButtonSize.sm,
       icon: _pickExprIcon(ex.id),
       active: isActive,
-      onPressed: () {
-        if (ctrl.isMoc3Runtime) {
-          unawaited(ctrl.toggleExpressionById(ex.id));
-        } else {
-          unawaited(ctrl.setExpressionById(ex.id));
-        }
-      },
+      onPressed: () => unawaited(ctrl.toggleExpressionById(ex.id)),
       child: Text(
         label,
         overflow: TextOverflow.ellipsis,
@@ -406,6 +404,13 @@ class ExpressionsPanel extends StatelessWidget {
     final double progress = (ms.duration > 0.01)
         ? (ms.timeSec / ms.duration).clamp(0.0, 1.0)
         : 0.0;
+    final idleCandidates = motions
+        .where((m) =>
+            m.group.toLowerCase().contains('idle') ||
+            m.id.toLowerCase().contains('idle') ||
+            m.name.toLowerCase().contains('idle') ||
+            m.id == ms.idleMotion)
+        .toList(growable: false);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -417,6 +422,75 @@ class ExpressionsPanel extends StatelessWidget {
               : '${motions.length}',
         ),
         const SizedBox(height: 8),
+
+        // VTS-style background Idle Animation toggle & active clip selector
+        VlCard(
+          padding: VlCardPadding.sm,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: VlSwitch(
+                      value: ms.idleEnabled,
+                      label: ctrl.tr('背景待机动画 (Idle)', 'Background Idle Motion'),
+                      onChanged: (v) => unawaited(ctrl.controlMotion({
+                        'action': 'setIdle',
+                        'enabled': v,
+                      })),
+                    ),
+                  ),
+                  VlBadge(
+                    size: VlBadgeSize.xs,
+                    tone: ms.idlePlaying
+                        ? VlTone.success
+                        : (ms.idleEnabled && hasActive ? VlTone.warning : VlTone.neutral),
+                    child: Text(
+                      ms.idlePlaying
+                          ? ctrl.tr('待机中', 'Idle')
+                          : (ms.idleEnabled && hasActive
+                              ? ctrl.tr('让位动作', 'Paused')
+                              : ctrl.tr('已关闭', 'Off')),
+                    ),
+                  ),
+                ],
+              ),
+              if (ms.idleMotion.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  ctrl.tr(
+                    '当前待机：${ms.idleMotionName.isNotEmpty ? ms.idleMotionName : ms.idleMotion}（与面捕/鼠标跟随/自然呼吸自动叠合）',
+                    'Idle clip: ${ms.idleMotionName.isNotEmpty ? ms.idleMotionName : ms.idleMotion} (layers under tracking & breath)',
+                  ),
+                  style: TextStyle(color: t.textMuted, fontSize: scale.fontXs),
+                ),
+              ],
+              if (idleCandidates.length > 1) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final im in idleCandidates)
+                      VlTag(
+                        clickable: true,
+                        active: ms.idleEnabled && ms.idleMotion == im.id,
+                        size: VlTagSize.sm,
+                        onTap: () => unawaited(ctrl.controlMotion({
+                          'action': 'setIdle',
+                          'id': im.id,
+                          'enabled': true,
+                        })),
+                        child: Text(im.name),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
 
         // Live playback transport card when a motion is active
         if (hasActive) ...[
@@ -516,6 +590,18 @@ class ExpressionsPanel extends StatelessWidget {
                       ),
                       const SizedBox(width: 6),
                     ],
+                    const Spacer(),
+                    VlTag(
+                      clickable: true,
+                      active: ms.idleEnabled && ms.idleMotion == ms.activeMotion,
+                      size: VlTagSize.sm,
+                      onTap: () => unawaited(ctrl.controlMotion({
+                        'action': 'setIdle',
+                        'id': ms.activeMotion,
+                        'enabled': true,
+                      })),
+                      child: Text(ctrl.tr('设为待机', 'Set Idle')),
+                    ),
                   ],
                 ),
               ],

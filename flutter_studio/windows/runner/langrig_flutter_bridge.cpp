@@ -2554,6 +2554,8 @@ struct LangRigFlutterBridge::Impl {
       opts.includePhysics = GetMapBool(args, "includePhysics", true);
       opts.includeExpressions = GetMapBool(args, "includeExpressions", true);
       opts.includeCdi = GetMapBool(args, "includeCdi", true);
+      opts.includeVtubeJson = GetMapBool(args, "includeVtubeJson", true);
+      opts.includeIdleMotion = GetMapBool(args, "includeIdleMotion", true);
 
       std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       json report;

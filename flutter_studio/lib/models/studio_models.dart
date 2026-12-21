@@ -18,6 +18,7 @@ class ParamSpec {
     required this.max,
     this.defaultValue = 0.0,
     this.step = 0.01,
+    this.readOnlyPhysics = false,
   });
 
   final String id;
@@ -28,6 +29,7 @@ class ParamSpec {
   final double max;
   final double defaultValue;
   final double step;
+  final bool readOnlyPhysics;
 }
 
 const List<ParamSpec> kStudioParamSpecs = [
@@ -182,6 +184,10 @@ class MotionStatus {
     this.timeSec = 0.0,
     this.duration = 0.0,
     this.speed = 1.0,
+    this.idleEnabled = true,
+    this.idleMotion = '',
+    this.idleMotionName = '',
+    this.idlePlaying = false,
     this.motions = const [],
   });
 
@@ -195,6 +201,10 @@ class MotionStatus {
   final double timeSec;
   final double duration;
   final double speed;
+  final bool idleEnabled;
+  final String idleMotion;
+  final String idleMotionName;
+  final bool idlePlaying;
   final List<MotionItem> motions;
 
   factory MotionStatus.fromJson(Map<String, dynamic> j) {
@@ -213,6 +223,10 @@ class MotionStatus {
       timeSec: (j['timeSec'] as num?)?.toDouble() ?? 0.0,
       duration: (j['duration'] as num?)?.toDouble() ?? 0.0,
       speed: (j['speed'] as num?)?.toDouble() ?? 1.0,
+      idleEnabled: j['idleEnabled'] != false,
+      idleMotion: (j['idleMotion'] ?? '').toString(),
+      idleMotionName: (j['idleMotionName'] ?? '').toString(),
+      idlePlaying: j['idlePlaying'] == true,
       motions: items,
     );
   }
@@ -228,6 +242,10 @@ class MotionStatus {
     'timeSec': timeSec,
     'duration': duration,
     'speed': speed,
+    'idleEnabled': idleEnabled,
+    'idleMotion': idleMotion,
+    'idleMotionName': idleMotionName,
+    'idlePlaying': idlePlaying,
     'motions': motions.map((m) => m.toJson()).toList(growable: false),
   };
 }

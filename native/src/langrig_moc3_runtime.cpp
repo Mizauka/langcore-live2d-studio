@@ -52,6 +52,9 @@ void LangRigEngine::ReleaseMoc3Runtime() {
   moc3Model_.reset();
   moc3Physics_.Clear();
   moc3Motion_.Clear();
+  moc3IdleMotion_.Clear();
+  moc3IdleMotionId_.clear();
+  moc3DefaultUiParams_ = ParamValues();
   moc3BasePartOpacities_.clear();
   moc3PoseGroups_.clear();
   moc3RestingParams_.clear();
@@ -301,6 +304,7 @@ bool LangRigEngine::LoadMoc3Runtime(
       metas.push_back(std::move(m));
     }
     moc3Motion_.RegisterMotions(metas, baseDir, *moc3Model_);
+    moc3IdleMotion_.RegisterMotions(metas, baseDir, *moc3Model_);
   }
 
   // Build Part ID lookup table
@@ -360,8 +364,14 @@ bool LangRigEngine::LoadMoc3Runtime(
   // 2. For VTS / Cubism models without .pose3.json (e.g. hiyori_vts!), extract resting PartOpacity
   //    from the Idle motion (or first motion with PartOpacity curves) at t=0, plus resting limb pose defaults!
   moc3RestingParams_.clear();
+  moc3IdleMotionId_.clear();
   {
     const std::string idleId = moc3Motion_.FindPreferredIdleMotionId(manifest_.moc3Runtime.idleMotion);
+    moc3IdleMotionId_ = idleId;
+    idleMotionEnabled_ = true;
+    if (!moc3IdleMotionId_.empty()) {
+      moc3IdleMotion_.Play(moc3IdleMotionId_, /*overrideLoop=*/true, /*loopVal=*/true);
+    }
     std::string partOpMotionId = idleId;
     std::unordered_map<int, float> idlePartOps;
     std::unordered_map<int, float> idleParams;
@@ -461,6 +471,7 @@ bool LangRigEngine::LoadMoc3Runtime(
     }
     uiCustomParams_[pidStr] = defVal;
   }
+  moc3DefaultUiParams_ = uiParams_;
 
   // Populate lightweight parts_ metadata (1 per ArtMesh) so Layers UI, visibility toggles, and status work seamlessly
   parts_.clear();
@@ -541,27 +552,105 @@ void LangRigEngine::UpdateMoc3Deformation(
     }
   }
 
-  // 2. Apply custom UI parameter sliders
+  auto applyPoseGroups = [&]() {
+    if (moc3PoseGroups_.empty()) return;
+    float* partOps = moc3Model_->GetPartOpacities();
+    const int partCount = moc3Model_->GetPartCount();
+    if (!partOps || partCount <= 0) return;
+    for (const auto& grp : moc3PoseGroups_) {
+      int winner = 0;
+      float bestOp = -1.0f;
+      for (size_t gi = 0; gi < grp.size(); ++gi) {
+        const int pidx = grp[gi].partIdx;
+        if (pidx >= 0 && pidx < partCount && partOps[pidx] > bestOp) {
+          bestOp = partOps[pidx];
+          winner = static_cast<int>(gi);
+        }
+      }
+      for (size_t gi = 0; gi < grp.size(); ++gi) {
+        const float op = (static_cast<int>(gi) == winner) ? std::max(0.0f, bestOp) : 0.0f;
+        if (grp[gi].partIdx >= 0 && grp[gi].partIdx < partCount) {
+          partOps[grp[gi].partIdx] = op;
+        }
+        for (int lIdx : grp[gi].linkPartIndices) {
+          if (lIdx >= 0 && lIdx < partCount) partOps[lIdx] = op;
+        }
+      }
+    }
+  };
+
+  auto isUserSliderEdited = [&](const std::string& pidStr, int idx) -> bool {
+    auto uit = uiCustomParams_.find(pidStr);
+    if (uit == uiCustomParams_.end()) return false;
+    float restDef = moc3Model_->GetParameterDefault(idx);
+    auto rit = moc3RestingParams_.find(pidStr);
+    if (rit != moc3RestingParams_.end()) restDef = rit->second;
+    return std::fabs(uit->second - restDef) > 1e-4f;
+  };
+  auto isUserStdEdited = [&](ParamId id) -> bool {
+    return std::fabs(uiParams_[id] - moc3DefaultUiParams_[id]) > 1e-4f;
+  };
+
+  // 1b. Evaluate VTS-style looping background IdleAnimation underneath live tracking & user controls!
+  //     When tracking is OFF and sliders are at rest, full IdleAnimation plays naturally.
+  //     When VTS tracking or cursor gaze is ON, tracked params layer cleanly on top while untracked
+  //     Idle curves (arms, hands, ahoge, swirl eyes, PartArmA/B) stay alive underneath!
+  std::vector<uint8_t> idleDriven(static_cast<size_t>(pCount), 0);
+  const bool runIdleLayer =
+      idleMotionEnabled_ && !moc3Motion_.IsActive() &&
+      (!poseExtraParams || poseExtraParams->empty()) &&
+      moc3IdleMotion_.IsActive();
+  if (runIdleLayer) {
+    moc3IdleMotion_.Evaluate(
+        runPhysics ? dt : 0.0f, *moc3Model_,
+        manifest_.moc3Runtime.eyeBlinkParams, manifest_.moc3Runtime.lipSyncParams,
+        &idleDriven);
+    applyPoseGroups();
+  }
+
+  // 2. Apply custom UI parameter sliders (only override Idle-driven params if the user actually edited them)
   for (const auto& [k, val] : uiCustomParams_) {
     auto it = moc3ParamIdToIdx_.find(k);
     if (it != moc3ParamIdToIdx_.end() && std::isfinite(val)) {
-      pVals[it->second] = val;
+      if (!idleDriven[static_cast<size_t>(it->second)] || isUserSliderEdited(k, it->second)) {
+        pVals[it->second] = val;
+      }
     }
   }
 
   // 3. Apply live solved standard LangRig parameters (supports BOTH Cubism 3/4/5 CamelCase AND Cubism 2.1 UPPERCASE IDs!)
+  //    During active IdleAnimation without live tracking, untouched resting sliders do NOT clobber Idle curves!
   std::vector<uint8_t> stdDriven(static_cast<size_t>(pCount), 0);
+  const float blinkRatioL =
+      (physicsCfg_.autoBlink && !vtsActive_ && uiParams_[ParamId::ParamEyeLOpen] > 1e-4f)
+          ? std::clamp(solvedParams[ParamId::ParamEyeLOpen] / uiParams_[ParamId::ParamEyeLOpen], 0.0f, 1.0f)
+          : 1.0f;
+  const float blinkRatioR =
+      (physicsCfg_.autoBlink && !vtsActive_ && uiParams_[ParamId::ParamEyeROpen] > 1e-4f)
+          ? std::clamp(solvedParams[ParamId::ParamEyeROpen] / uiParams_[ParamId::ParamEyeROpen], 0.0f, 1.0f)
+          : 1.0f;
+
   auto applyStdParam = [&](const char* name, ParamId id, const char* legacyUpper = nullptr) {
     auto it = moc3ParamIdToIdx_.find(name);
     if (it == moc3ParamIdToIdx_.end() && legacyUpper) {
       it = moc3ParamIdToIdx_.find(legacyUpper);
     }
-    if (it != moc3ParamIdToIdx_.end()) {
-      const float v = solvedParams[id];
-      if (std::isfinite(v)) {
-        pVals[it->second] = v;
-        stdDriven[static_cast<size_t>(it->second)] = 1;
+    if (it == moc3ParamIdToIdx_.end()) return;
+    const int idx = it->second;
+    const bool byIdle = idleDriven[static_cast<size_t>(idx)] != 0;
+    const bool liveOverride = vtsActive_ || isUserStdEdited(id);
+    if (byIdle && !liveOverride) {
+      if (id == ParamId::ParamEyeLOpen) {
+        pVals[idx] *= blinkRatioL;
+      } else if (id == ParamId::ParamEyeROpen) {
+        pVals[idx] *= blinkRatioR;
       }
+      return;
+    }
+    const float v = solvedParams[id];
+    if (std::isfinite(v)) {
+      pVals[idx] = v;
+      stdDriven[static_cast<size_t>(idx)] = 1;
     }
   };
   applyStdParam("ParamAngleX", ParamId::ParamAngleX, "PARAM_ANGLE_X");
@@ -598,43 +687,58 @@ void LangRigEngine::UpdateMoc3Deformation(
     }
   }
   applyStdParam("ParamMouthForm", ParamId::ParamMouthForm, "PARAM_MOUTH_FORM");
+  applyStdParam("ParamMouthFunnel", ParamId::ParamMouthFunnel, "PARAM_MOUTH_FUNNEL");
+  applyStdParam("ParamMouthPucker", ParamId::ParamMouthPucker, "PARAM_MOUTH_PUCKER");
   applyStdParam("ParamMouthX", ParamId::ParamMouthX, "PARAM_MOUTH_X");
   applyStdParam("ParamCheek", ParamId::ParamCheek, "PARAM_CHEEK");
+  applyStdParam("ParamCheekPuff", ParamId::ParamCheekPuff, "PARAM_CHEEK_PUFF");
   applyStdParam("ParamBodyAngleX", ParamId::ParamBodyAngleX, "PARAM_BODY_ANGLE_X");
   applyStdParam("ParamBodyAngleY", ParamId::ParamBodyAngleY, "PARAM_BODY_ANGLE_Y");
   applyStdParam("ParamBodyAngleZ", ParamId::ParamBodyAngleZ, "PARAM_BODY_ANGLE_Z");
-  applyStdParam("ParamBreath", ParamId::ParamBreath, "PARAM_BREATH");
   applyStdParam("ParamMouthTongueOut", ParamId::ParamMouthTongueOut, "PARAM_TONGUE");
 
-  // 3b. Apply custom .vtube.json ParameterSettings bindings (e.g. Hiyori ParamStep, Akari TongueOut->ShockEyes, etc.)
-  auto isUserSliderEdited = [&](const std::string& pidStr, int idx) -> bool {
-    auto uit = uiCustomParams_.find(pidStr);
-    if (uit == uiCustomParams_.end()) return false;
-    float restDef = moc3Model_->GetParameterDefault(idx);
-    auto rit = moc3RestingParams_.find(pidStr);
-    if (rit != moc3RestingParams_.end()) restDef = rit->second;
-    return std::fabs(uit->second - restDef) > 1e-4f;
-  };
+  // 3a. Synchronized Breath: always respects Studio's breathEnabled / breathSpeed / breathAmp across ALL models!
+  const float breath01 = std::clamp(solvedParams[ParamId::ParamBreath], 0.0f, 1.0f);
+  {
+    auto bit = moc3ParamIdToIdx_.find("ParamBreath");
+    if (bit == moc3ParamIdToIdx_.end()) bit = moc3ParamIdToIdx_.find("PARAM_BREATH");
+    if (bit != moc3ParamIdToIdx_.end()) {
+      const int bIdx = bit->second;
+      const std::string bName = moc3Model_->GetParameterId(bIdx);
+      if (physicsCfg_.breathEnabled) {
+        const float bMin = moc3Model_->GetParameterMin(bIdx);
+        const float bMax = moc3Model_->GetParameterMax(bIdx);
+        pVals[bIdx] = bMin + (bMax - bMin) * breath01;
+        stdDriven[static_cast<size_t>(bIdx)] = 1;
+      } else if (!isUserSliderEdited(bName, bIdx)) {
+        pVals[bIdx] = moc3Model_->GetParameterDefault(bIdx);
+      }
+    }
+  }
 
-  auto resolveVtubeInput = [&](const std::string& inp, float& outVal) -> bool {
-    if (inp == "FaceAngleX") { outVal = solvedParams[ParamId::ParamAngleX]; return true; }
-    if (inp == "FaceAngleY") { outVal = solvedParams[ParamId::ParamAngleY]; return true; }
-    if (inp == "FaceAngleZ") { outVal = solvedParams[ParamId::ParamAngleZ]; return true; }
-    if (inp == "FacePositionX") { outVal = solvedParams[ParamId::ParamBodyPosX] * 10.0f; return true; }
-    if (inp == "FacePositionY") { outVal = solvedParams[ParamId::ParamBodyPosY] * 10.0f; return true; }
-    if (inp == "FacePositionZ") { outVal = solvedParams[ParamId::ParamBodyPosZ] * 10.0f; return true; }
-    if (inp == "EyeOpenLeft") { outVal = std::clamp(solvedParams[ParamId::ParamEyeLOpen], 0.0f, 1.0f); return true; }
-    if (inp == "EyeOpenRight") { outVal = std::clamp(solvedParams[ParamId::ParamEyeROpen], 0.0f, 1.0f); return true; }
-    if (inp == "EyeRightX" || inp == "EyeLeftX") { outVal = -solvedParams[ParamId::ParamEyeBallX]; return true; }
-    if (inp == "EyeRightY" || inp == "EyeLeftY") { outVal = solvedParams[ParamId::ParamEyeBallY]; return true; }
-    if (inp == "BrowLeftY") { outVal = 0.5f + 0.5f * solvedParams[ParamId::ParamBrowLY]; return true; }
-    if (inp == "BrowRightY") { outVal = 0.5f + 0.5f * solvedParams[ParamId::ParamBrowRY]; return true; }
-    if (inp == "Brows") { outVal = 0.5f + 0.25f * (solvedParams[ParamId::ParamBrowLY] + solvedParams[ParamId::ParamBrowRY]); return true; }
-    if (inp == "MouthOpen") { outVal = std::clamp(solvedParams[ParamId::ParamMouthOpenY], 0.0f, 1.0f); return true; }
-    if (inp == "MouthSmile") { outVal = std::clamp(0.5f + 0.5f * solvedParams[ParamId::ParamMouthForm], 0.0f, 1.0f); return true; }
-    if (inp == "MouthX") { outVal = solvedParams[ParamId::ParamMouthX]; return true; }
-    if (inp == "TongueOut") { outVal = std::clamp(solvedParams[ParamId::ParamMouthTongueOut], 0.0f, 1.0f); return true; }
-    if (inp == "CheekPuff") { outVal = std::clamp(solvedParams[ParamId::ParamCheekPuff], 0.0f, 1.0f); return true; }
+  // 3b. Apply custom .vtube.json ParameterSettings bindings (UseBreathing, UseBlinking, ParamStep, TongueOut->ShockEyes, etc.)
+  auto resolveVtubeInput = [&](const std::string& inp, float& outVal, bool& outIsLive) -> bool {
+    outIsLive = vtsActive_;
+    if (inp == "FaceAngleX") { outVal = solvedParams[ParamId::ParamAngleX]; outIsLive = outIsLive || isUserStdEdited(ParamId::ParamAngleX); return true; }
+    if (inp == "FaceAngleY") { outVal = solvedParams[ParamId::ParamAngleY]; outIsLive = outIsLive || isUserStdEdited(ParamId::ParamAngleY); return true; }
+    if (inp == "FaceAngleZ") { outVal = solvedParams[ParamId::ParamAngleZ]; outIsLive = outIsLive || isUserStdEdited(ParamId::ParamAngleZ); return true; }
+    if (inp == "FacePositionX") { outVal = solvedParams[ParamId::ParamBodyPosX] * 10.0f; outIsLive = outIsLive || isUserStdEdited(ParamId::ParamBodyPosX); return true; }
+    if (inp == "FacePositionY") { outVal = solvedParams[ParamId::ParamBodyPosY] * 10.0f; outIsLive = outIsLive || isUserStdEdited(ParamId::ParamBodyPosY); return true; }
+    if (inp == "FacePositionZ") { outVal = solvedParams[ParamId::ParamBodyPosZ] * 10.0f; outIsLive = outIsLive || isUserStdEdited(ParamId::ParamBodyPosZ); return true; }
+    if (inp == "EyeOpenLeft") { outVal = std::clamp(solvedParams[ParamId::ParamEyeLOpen], 0.0f, 1.0f); outIsLive = outIsLive || isUserStdEdited(ParamId::ParamEyeLOpen); return true; }
+    if (inp == "EyeOpenRight") { outVal = std::clamp(solvedParams[ParamId::ParamEyeROpen], 0.0f, 1.0f); outIsLive = outIsLive || isUserStdEdited(ParamId::ParamEyeROpen); return true; }
+    if (inp == "EyeRightX" || inp == "EyeLeftX") { outVal = -solvedParams[ParamId::ParamEyeBallX]; outIsLive = outIsLive || isUserStdEdited(ParamId::ParamEyeBallX); return true; }
+    if (inp == "EyeRightY" || inp == "EyeLeftY") { outVal = solvedParams[ParamId::ParamEyeBallY]; outIsLive = outIsLive || isUserStdEdited(ParamId::ParamEyeBallY); return true; }
+    if (inp == "BrowLeftY") { outVal = 0.5f + 0.5f * solvedParams[ParamId::ParamBrowLY]; outIsLive = outIsLive || isUserStdEdited(ParamId::ParamBrowLY); return true; }
+    if (inp == "BrowRightY") { outVal = 0.5f + 0.5f * solvedParams[ParamId::ParamBrowRY]; outIsLive = outIsLive || isUserStdEdited(ParamId::ParamBrowRY); return true; }
+    if (inp == "Brows") { outVal = 0.5f + 0.25f * (solvedParams[ParamId::ParamBrowLY] + solvedParams[ParamId::ParamBrowRY]); outIsLive = outIsLive || isUserStdEdited(ParamId::ParamBrowLY) || isUserStdEdited(ParamId::ParamBrowRY); return true; }
+    if (inp == "MouthOpen") { outVal = std::clamp(solvedParams[ParamId::ParamMouthOpenY], 0.0f, 1.0f); outIsLive = outIsLive || isUserStdEdited(ParamId::ParamMouthOpenY); return true; }
+    if (inp == "MouthSmile") { outVal = std::clamp(0.5f + 0.5f * solvedParams[ParamId::ParamMouthForm], 0.0f, 1.0f); outIsLive = outIsLive || isUserStdEdited(ParamId::ParamMouthForm); return true; }
+    if (inp == "MouthX") { outVal = solvedParams[ParamId::ParamMouthX]; outIsLive = outIsLive || isUserStdEdited(ParamId::ParamMouthX); return true; }
+    if (inp == "MouthFunnel") { outVal = std::clamp(solvedParams[ParamId::ParamMouthFunnel], 0.0f, 1.0f); outIsLive = outIsLive || isUserStdEdited(ParamId::ParamMouthFunnel); return true; }
+    if (inp == "MouthPucker") { outVal = std::clamp(solvedParams[ParamId::ParamMouthPucker], 0.0f, 1.0f); outIsLive = outIsLive || isUserStdEdited(ParamId::ParamMouthPucker); return true; }
+    if (inp == "TongueOut") { outVal = std::clamp(solvedParams[ParamId::ParamMouthTongueOut], 0.0f, 1.0f); outIsLive = outIsLive || isUserStdEdited(ParamId::ParamMouthTongueOut); return true; }
+    if (inp == "CheekPuff") { outVal = std::clamp(solvedParams[ParamId::ParamCheekPuff], 0.0f, 1.0f); outIsLive = outIsLive || isUserStdEdited(ParamId::ParamCheekPuff); return true; }
     return false;
   };
 
@@ -644,15 +748,40 @@ void LangRigEngine::UpdateMoc3Deformation(
       auto it = moc3ParamIdToIdx_.find(vb.outputLive2D);
       if (it == moc3ParamIdToIdx_.end()) continue;
       const int idx = it->second;
-      if (stdDriven[static_cast<size_t>(idx)]) continue;
       if (isUserSliderEdited(vb.outputLive2D, idx)) continue;
+
+      // VTS UseBreathing binding (e.g. Auto Breath or custom breath-coupled params)
+      if (vb.useBreathing && vb.input.empty()) {
+        if (physicsCfg_.breathEnabled) {
+          float mapped = vb.outputMin + (vb.outputMax - vb.outputMin) * breath01;
+          if (vb.clampOutput) {
+            mapped = std::clamp(mapped, std::min(vb.outputMin, vb.outputMax), std::max(vb.outputMin, vb.outputMax));
+          }
+          if (std::isfinite(mapped)) {
+            pVals[idx] = mapped;
+            stdDriven[static_cast<size_t>(idx)] = 1;
+          }
+        }
+        continue;
+      }
+
+      if (stdDriven[static_cast<size_t>(idx)]) continue;
       float inVal = 0.0f;
-      if (!resolveVtubeInput(vb.input, inVal)) continue;
+      bool isLive = false;
+      if (!resolveVtubeInput(vb.input, inVal, isLive)) continue;
+      if (idleDriven[static_cast<size_t>(idx)] && !isLive) continue;
+
       const float inSpan = vb.inputMax - vb.inputMin;
       if (std::fabs(inSpan) < 1e-6f) continue;
       float t = (inVal - vb.inputMin) / inSpan;
       if (vb.clampInput) t = std::clamp(t, 0.0f, 1.0f);
       float mapped = vb.outputMin + (vb.outputMax - vb.outputMin) * t;
+      if (vb.useBreathing && physicsCfg_.breathEnabled) {
+        mapped += (vb.outputMax - vb.outputMin) * (breath01 - 0.5f) * 0.15f;
+      }
+      if (vb.useBlinking && physicsCfg_.autoBlink && !vtsActive_) {
+        mapped *= std::min(blinkRatioL, blinkRatioR);
+      }
       if (vb.clampOutput) {
         const float lo = std::min(vb.outputMin, vb.outputMax);
         const float hi = std::max(vb.outputMin, vb.outputMax);
@@ -667,7 +796,8 @@ void LangRigEngine::UpdateMoc3Deformation(
   // Built-in ParamStep mapping fallback for models (like hiyori) loaded before vtubeParamBindings existed
   if (!stepDriven) {
     auto it = moc3ParamIdToIdx_.find("ParamStep");
-    if (it != moc3ParamIdToIdx_.end() && !isUserSliderEdited("ParamStep", it->second)) {
+    if (it != moc3ParamIdToIdx_.end() && !isUserSliderEdited("ParamStep", it->second) &&
+        (!idleDriven[static_cast<size_t>(it->second)] || vtsActive_ || isUserStdEdited(ParamId::ParamAngleX))) {
       const float stepVal = std::clamp(solvedParams[ParamId::ParamAngleX] * (10.0f / 30.0f), -10.0f, 10.0f);
       pVals[it->second] = stepVal;
     }
@@ -692,11 +822,11 @@ void LangRigEngine::UpdateMoc3Deformation(
 
   // Also apply any explicit eyeBlinkParams from model3.json Groups (e.g. non-standard eye IDs)
   if (physicsCfg_.autoBlink && !vtsActive_ && !manifest_.moc3Runtime.eyeBlinkParams.empty()) {
-    const float blinkMul = std::clamp(solvedParams[ParamId::ParamEyeLOpen], 0.0f, 1.25f);
+    const float blinkMul = std::min(blinkRatioL, blinkRatioR);
     for (const auto& bp : manifest_.moc3Runtime.eyeBlinkParams) {
       auto it = moc3ParamIdToIdx_.find(bp);
       if (it != moc3ParamIdToIdx_.end() && bp != "ParamEyeLOpen" && bp != "ParamEyeROpen") {
-        pVals[it->second] = moc3Model_->GetParameterDefault(it->second) * blinkMul;
+        pVals[it->second] *= blinkMul;
       }
     }
   }
@@ -711,37 +841,11 @@ void LangRigEngine::UpdateMoc3Deformation(
     }
   }
 
-  // 4. Evaluate active .motion3.json animation clip (BEFORE expressions & physics so physics reacts live!)
+  // 4. Evaluate explicit user-triggered .motion3.json animation clip (BEFORE expressions & physics so physics reacts live!)
   if (moc3Motion_.IsActive()) {
     moc3Motion_.Evaluate(
         runPhysics ? dt : 0.0f, *moc3Model_, manifest_.moc3Runtime.eyeBlinkParams, manifest_.moc3Runtime.lipSyncParams);
-    // Enforce .pose3.json mutual-exclusion & Link part propagation when a motion toggles a pose group
-    if (!moc3PoseGroups_.empty()) {
-      float* partOps = moc3Model_->GetPartOpacities();
-      const int partCount = moc3Model_->GetPartCount();
-      if (partOps && partCount > 0) {
-        for (const auto& grp : moc3PoseGroups_) {
-          int winner = 0;
-          float bestOp = -1.0f;
-          for (size_t gi = 0; gi < grp.size(); ++gi) {
-            const int pidx = grp[gi].partIdx;
-            if (pidx >= 0 && pidx < partCount && partOps[pidx] > bestOp) {
-              bestOp = partOps[pidx];
-              winner = static_cast<int>(gi);
-            }
-          }
-          for (size_t gi = 0; gi < grp.size(); ++gi) {
-            const float op = (static_cast<int>(gi) == winner) ? std::max(0.0f, bestOp) : 0.0f;
-            if (grp[gi].partIdx >= 0 && grp[gi].partIdx < partCount) {
-              partOps[grp[gi].partIdx] = op;
-            }
-            for (int lIdx : grp[gi].linkPartIndices) {
-              if (lIdx >= 0 && lIdx < partCount) partOps[lIdx] = op;
-            }
-          }
-        }
-      }
-    }
+    applyPoseGroups();
   }
 
   // 5. Apply active expressions (supports both single preset & VTS-style stackable .exp3.json toggles!)

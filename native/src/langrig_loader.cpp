@@ -450,7 +450,9 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
         vb.outputMax = bj.value("outputMax", 1.0f);
         vb.clampInput = bj.value("clampInput", false);
         vb.clampOutput = bj.value("clampOutput", false);
-        if (!vb.input.empty() && !vb.outputLive2D.empty()) {
+        vb.useBreathing = bj.value("useBreathing", false);
+        vb.useBlinking = bj.value("useBlinking", false);
+        if (!vb.outputLive2D.empty() && (!vb.input.empty() || vb.useBreathing || vb.useBlinking)) {
           out.moc3Runtime.vtubeParamBindings.push_back(std::move(vb));
         }
       }

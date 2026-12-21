@@ -312,9 +312,11 @@ struct ExportParamSpec {
 
 const std::vector<ExportParamSpec>& GetCanonicalExportParams() {
   static const std::vector<ExportParamSpec> kParams = {
+      // Head & Body
       {"ParamAngleX", "Angle X", "左右转头", -30.0f, 30.0f, 0.0f},
       {"ParamAngleY", "Angle Y", "上下抬头", -30.0f, 30.0f, 0.0f},
       {"ParamAngleZ", "Angle Z", "歪头倾斜", -30.0f, 30.0f, 0.0f},
+      // Eyes & Brows
       {"ParamEyeLOpen", "Left Eye Open", "左眼开合", 0.0f, 1.25f, 1.0f},
       {"ParamEyeROpen", "Right Eye Open", "右眼开合", 0.0f, 1.25f, 1.0f},
       {"ParamEyeLSmile", "Left Eye Smile", "左眼微笑", 0.0f, 1.0f, 0.0f},
@@ -326,17 +328,35 @@ const std::vector<ExportParamSpec>& GetCanonicalExportParams() {
       {"ParamBrowRY", "Right Brow Y", "右眉上下", -1.0f, 1.0f, 0.0f},
       {"ParamBrowLAngle", "Left Brow Angle", "左眉角度", -1.0f, 1.0f, 0.0f},
       {"ParamBrowRAngle", "Right Brow Angle", "右眉角度", -1.0f, 1.0f, 0.0f},
+      {"ParamBrowLForm", "Left Brow Form", "左眉弯曲", -1.0f, 1.0f, 0.0f},
+      {"ParamBrowRForm", "Right Brow Form", "右眉弯曲", -1.0f, 1.0f, 0.0f},
+      // Mouth & Face (VTS / ARKit / VBridger)
       {"ParamMouthOpenY", "Mouth Open", "张嘴", 0.0f, 1.0f, 0.0f},
-      {"ParamMouthForm", "Mouth Form", "嘴型笑撇", -1.0f, 1.0f, 0.0f},
+      {"ParamMouthForm", "Mouth Form", "嘴型笑撇", -1.0f, 1.0f, 0.25f},
+      {"ParamMouthFunnel", "Mouth Funnel", "圆唇 O", 0.0f, 1.0f, 0.0f},
+      {"ParamMouthPucker", "Mouth Pucker", "嘟嘴 U", 0.0f, 1.0f, 0.0f},
+      {"ParamMouthX", "Mouth X", "嘴巴左右偏移", -1.0f, 1.0f, 0.0f},
       {"ParamMouthTongueOut", "Tongue Out", "吐舌", 0.0f, 1.0f, 0.0f},
-      {"ParamCheek", "Cheek Blush", "脸红", 0.0f, 1.0f, 0.0f},
+      {"ParamMouthPress", "Mouth Press", "抿嘴", 0.0f, 1.0f, 0.0f},
+      {"ParamMouthShrug", "Mouth Shrug", "耸唇撇嘴", 0.0f, 1.0f, 0.0f},
+      {"ParamNoseSneer", "Nose Sneer", "皱鼻", 0.0f, 1.0f, 0.0f},
+      {"ParamCheekPuff", "Cheek Puff", "鼓腮", 0.0f, 1.0f, 0.0f},
+      {"ParamCheek", "Cheek Blush", "脸红", 0.0f, 1.0f, 0.22f},
+      // Body, Breath & Limbs
       {"ParamBodyAngleX", "Body X", "身体左右", -10.0f, 10.0f, 0.0f},
       {"ParamBodyAngleY", "Body Y", "身体上下", -10.0f, 10.0f, 0.0f},
       {"ParamBodyAngleZ", "Body Z", "身体倾斜", -10.0f, 10.0f, 0.0f},
       {"ParamBreath", "Breath", "呼吸", 0.0f, 1.0f, 0.0f},
-      {"ParamEarL", "Left Ear Droop", "左耳耷拉", -1.0f, 1.0f, 0.0f},
-      {"ParamEarR", "Right Ear Droop", "右耳耷拉", -1.0f, 1.0f, 0.0f},
-      {"ParamTailWag", "Tail Wag", "尾巴摇动", -1.0f, 1.0f, 0.0f},
+      {"ParamArmL", "Left Arm", "左臂摆动", -1.0f, 1.0f, 0.0f},
+      {"ParamArmR", "Right Arm", "右臂摆动", -1.0f, 1.0f, 0.0f},
+      // Independent Ears & Tail
+      {"ParamEarL", "Left Ear Pose", "左耳立起/耷拉", -1.0f, 1.0f, 0.0f},
+      {"ParamEarR", "Right Ear Pose", "右耳立起/耷拉", -1.0f, 1.0f, 0.0f},
+      {"ParamTailSide", "Tail Side", "尾巴朝向", -1.0f, 1.0f, 1.0f},
+      {"ParamTailPos", "Tail Position", "尾巴位置", -1.0f, 1.0f, 0.0f},
+      {"ParamTailHeight", "Tail Height", "尾巴高度", -1.0f, 1.0f, 0.0f},
+      {"ParamTailWag", "Tail Wag", "尾巴摇动", 0.0f, 1.0f, 0.0f},
+      // Physics Outputs
       {"ParamHairFront", "Hair Front Physics", "前发物理", -1.0f, 1.0f, 0.0f},
       {"ParamHairSideL", "Hair Side L Physics", "左侧发物理", -1.0f, 1.0f, 0.0f},
       {"ParamHairSideR", "Hair Side R Physics", "右侧发物理", -1.0f, 1.0f, 0.0f},
@@ -378,47 +398,86 @@ void ApplyVirtualExportParam(ParamValues& pv, const std::string& id, float val) 
 }
 
 nlohmann::json BuildPhysics3Json(const std::set<std::string>& usedPhysicsOutputs) {
+  struct PhysIn {
+    const char* paramId;
+    float weight;
+    const char* type;
+    bool reflect;
+  };
   struct GroupTemplate {
     const char* id;
+    const char* dictName;
     const char* outParam;
-    const char* inParam1;
-    float inW1;
-    const char* inType1;
-    const char* inParam2;
-    float inW2;
-    const char* inType2;
+    std::vector<PhysIn> inputs;
     float delay;
     float mobility;
     float accel;
     float radius;
     float outScale;
+    float normAngleSpan;
   };
-  static const GroupTemplate kGroups[] = {
-      {"PhysicsSettingHairFront", "ParamHairFront", "ParamAngleX", 60.0f, "X", "ParamAngleZ", 60.0f, "Angle", 0.85f, 0.90f, 1.25f, 6.0f, 12.0f},
-      {"PhysicsSettingHairSideL", "ParamHairSideL", "ParamAngleX", 55.0f, "X", "ParamAngleZ", 75.0f, "Angle", 0.90f, 0.92f, 1.15f, 8.0f, 11.0f},
-      {"PhysicsSettingHairSideR", "ParamHairSideR", "ParamAngleX", 55.0f, "X", "ParamAngleZ", 75.0f, "Angle", 0.90f, 0.92f, 1.15f, 8.0f, 11.0f},
-      {"PhysicsSettingHairBack", "ParamHairBack", "ParamAngleX", 45.0f, "X", "ParamAngleZ", 80.0f, "Angle", 0.95f, 0.94f, 1.05f, 10.0f, 10.0f},
-      {"PhysicsSettingAhoge", "ParamAhoge", "ParamAngleX", 65.0f, "X", "ParamAngleZ", 70.0f, "Angle", 0.72f, 0.95f, 1.45f, 5.0f, 14.0f},
-      {"PhysicsSettingCatEar", "ParamCatEarBounce", "ParamAngleY", 65.0f, "Y", "ParamAngleZ", 65.0f, "Angle", 0.65f, 0.88f, 1.55f, 4.5f, 13.0f},
-      {"PhysicsSettingSkirt", "ParamSkirtSway", "ParamBodyAngleX", 70.0f, "X", "ParamBodyAngleZ", 70.0f, "Angle", 0.92f, 0.90f, 1.10f, 9.0f, 11.0f},
-      {"PhysicsSettingRibbon", "ParamRibbonSway", "ParamBodyAngleX", 65.0f, "X", "ParamAngleZ", 50.0f, "Angle", 0.82f, 0.92f, 1.25f, 7.0f, 12.0f},
-      {"PhysicsSettingTail", "ParamTailSway", "ParamBodyAngleX", 70.0f, "X", "ParamBodyAngleZ", 70.0f, "Angle", 0.98f, 0.94f, 1.00f, 11.0f, 10.0f},
-      {"PhysicsSettingBustX", "ParamBustX", "ParamBodyAngleX", 65.0f, "X", "ParamAngleX", 35.0f, "X", 0.68f, 0.85f, 1.50f, 4.5f, 12.0f},
-      {"PhysicsSettingBustY", "ParamBustY", "ParamBodyAngleY", 65.0f, "Y", "ParamBreath", 35.0f, "Y", 0.65f, 0.85f, 1.55f, 4.5f, 12.0f},
+  // Calibrated to Cubism Physics v3 / VTube Studio 30fps standard (matching Hiyori/Akari scales 1.1..1.9):
+  // - AngleZ / BodyAngleZ inputs use Reflect=true so hair/cloth/tail hang DOWN with gravity when tilting head/body!
+  // - AngleX / BodyAngleX inputs use Reflect=false so hair/cloth/tail lag naturally behind horizontal turns!
+  // - Vertical bounce chains (CatEarBounce, BustY) feed Y/Breath via Type="X" onto the pendulum so vertical motion
+  //   actually drives smooth pendulum oscillation (Type="Y" along gravity produces zero angle in CubismPhysics!).
+  const std::vector<GroupTemplate> kGroups = {
+      {"PhysicsSettingHairFront", "Hair Front (前发)", "ParamHairFront",
+       {{"ParamAngleX", 55.0f, "X", false}, {"ParamAngleZ", 65.0f, "Angle", true}, {"ParamBodyAngleX", 30.0f, "X", false}},
+       0.85f, 0.90f, 1.40f, 6.0f, 1.45f, 15.0f},
+      {"PhysicsSettingHairSideL", "Hair Side L (左侧发)", "ParamHairSideL",
+       {{"ParamAngleX", 50.0f, "X", false}, {"ParamAngleZ", 70.0f, "Angle", true}, {"ParamBodyAngleZ", 35.0f, "Angle", true}},
+       0.88f, 0.92f, 1.30f, 9.0f, 1.65f, 20.0f},
+      {"PhysicsSettingHairSideR", "Hair Side R (右侧发)", "ParamHairSideR",
+       {{"ParamAngleX", 50.0f, "X", false}, {"ParamAngleZ", 70.0f, "Angle", true}, {"ParamBodyAngleZ", 35.0f, "Angle", true}},
+       0.88f, 0.92f, 1.30f, 9.0f, 1.65f, 20.0f},
+      {"PhysicsSettingHairBack", "Hair Back (后发)", "ParamHairBack",
+       {{"ParamAngleX", 45.0f, "X", false}, {"ParamAngleZ", 75.0f, "Angle", true},
+        {"ParamBodyAngleX", 35.0f, "X", false}, {"ParamBodyAngleZ", 45.0f, "Angle", true}},
+       0.82f, 0.93f, 1.25f, 13.0f, 1.85f, 25.0f},
+      {"PhysicsSettingAhoge", "Ahoge (呆毛)", "ParamAhoge",
+       {{"ParamAngleX", 60.0f, "X", false}, {"ParamAngleZ", 70.0f, "Angle", true}},
+       0.72f, 0.94f, 1.50f, 4.5f, 1.90f, 15.0f},
+      {"PhysicsSettingCatEar", "Cat Ears (兽耳)", "ParamCatEarBounce",
+       {{"ParamAngleY", 70.0f, "X", false}, {"ParamBreath", 30.0f, "X", true}},
+       0.78f, 0.86f, 1.55f, 4.0f, 1.35f, 10.0f},
+      {"PhysicsSettingSkirt", "Skirt & Apron (裙摆)", "ParamSkirtSway",
+       {{"ParamBodyAngleX", 70.0f, "X", false}, {"ParamBodyAngleZ", 70.0f, "Angle", true}},
+       0.85f, 0.88f, 1.35f, 10.0f, 1.55f, 18.0f},
+      {"PhysicsSettingRibbon", "Ribbons & Straps (飘带)", "ParamRibbonSway",
+       {{"ParamBodyAngleX", 65.0f, "X", false}, {"ParamBodyAngleZ", 60.0f, "Angle", true}, {"ParamAngleZ", 30.0f, "Angle", true}},
+       0.78f, 0.90f, 1.45f, 8.0f, 1.65f, 18.0f},
+      {"PhysicsSettingTail", "Tail (尾巴)", "ParamTailSway",
+       {{"ParamBodyAngleX", 70.0f, "X", false}, {"ParamBodyAngleZ", 75.0f, "Angle", true}},
+       0.90f, 0.92f, 1.20f, 12.0f, 1.80f, 20.0f},
+      {"PhysicsSettingBustX", "Bust Sway X (胸部横向)", "ParamBustX",
+       {{"ParamBodyAngleX", 70.0f, "X", false}, {"ParamAngleX", 30.0f, "X", false}, {"ParamBodyAngleZ", 50.0f, "Angle", true}},
+       0.80f, 0.82f, 1.50f, 4.0f, 1.15f, 12.0f},
+      {"PhysicsSettingBustY", "Bust Bounce Y (胸部纵向)", "ParamBustY",
+       {{"ParamBodyAngleY", 65.0f, "X", true}, {"ParamBreath", 35.0f, "X", true}},
+       0.80f, 0.82f, 1.50f, 4.0f, 1.15f, 12.0f},
   };
 
   nlohmann::json settings = nlohmann::json::array();
+  nlohmann::json dictionary = nlohmann::json::array();
   int totalInputs = 0;
   int totalOutputs = 0;
   int totalVerts = 0;
   for (const auto& g : kGroups) {
     if (!usedPhysicsOutputs.count(g.outParam)) continue;
+    nlohmann::json inArr = nlohmann::json::array();
+    for (const auto& inp : g.inputs) {
+      inArr.push_back({
+          {"Source", {{"Target", "Parameter"}, {"Id", inp.paramId}}},
+          {"Weight", inp.weight},
+          {"Type", inp.type},
+          {"Reflect", inp.reflect},
+      });
+    }
+    dictionary.push_back({{"Id", g.id}, {"Name", g.dictName}});
     settings.push_back({
         {"Id", g.id},
-        {"Input", {
-            {{"Source", {{"Target", "Parameter"}, {"Id", g.inParam1}}}, {"Weight", g.inW1}, {"Type", g.inType1}, {"Reflect", false}},
-            {{"Source", {{"Target", "Parameter"}, {"Id", g.inParam2}}}, {"Weight", g.inW2}, {"Type", g.inType2}, {"Reflect", false}},
-        }},
+        {"Input", inArr},
         {"Output", {
             {{"Destination", {{"Target", "Parameter"}, {"Id", g.outParam}}}, {"VertexIndex", 1}, {"Scale", g.outScale}, {"Weight", 100.0f}, {"Type", "Angle"}, {"Reflect", false}},
         }},
@@ -428,10 +487,10 @@ nlohmann::json BuildPhysics3Json(const std::set<std::string>& usedPhysicsOutputs
         }},
         {"Normalization", {
             {"Position", {{"Minimum", -10.0f}, {"Default", 0.0f}, {"Maximum", 10.0f}}},
-            {"Angle", {{"Minimum", -10.0f}, {"Default", 0.0f}, {"Maximum", 10.0f}}},
+            {"Angle", {{"Minimum", -g.normAngleSpan}, {"Default", 0.0f}, {"Maximum", g.normAngleSpan}}},
         }},
     });
-    totalInputs += 2;
+    totalInputs += static_cast<int>(g.inputs.size());
     totalOutputs += 1;
     totalVerts += 2;
   }
@@ -443,14 +502,237 @@ nlohmann::json BuildPhysics3Json(const std::set<std::string>& usedPhysicsOutputs
           {"TotalInputCount", totalInputs},
           {"TotalOutputCount", totalOutputs},
           {"VertexCount", totalVerts},
-          {"Fps", 60},
+          {"Fps", 30},
           {"EffectiveForces", {
               {"Gravity", {{"X", 0.0f}, {"Y", -1.0f}}},
               {"Wind", {{"X", 0.0f}, {"Y", 0.0f}}},
           }},
-          {"PhysicsDictionary", nlohmann::json::array()},
+          {"PhysicsDictionary", dictionary},
       }},
       {"PhysicsSettings", settings},
+  };
+}
+
+std::string DeterministicHexId32(const std::string& seed) {
+  uint64_t h1 = 14695981039346656037ull;
+  uint64_t h2 = 1099511628211ull;
+  for (unsigned char c : seed) {
+    h1 ^= static_cast<uint64_t>(c);
+    h1 *= 1099511628211ull;
+    h2 = (h2 * 1315423911ull) ^ (static_cast<uint64_t>(c) + 0x9e3779b97f4a7c15ull);
+  }
+  char buf[33];
+  std::snprintf(buf, sizeof(buf), "%016llx%016llx",
+                static_cast<unsigned long long>(h1),
+                static_cast<unsigned long long>(h2));
+  return std::string(buf, 32);
+}
+
+nlohmann::json BuildIdleMotion3Json(const std::unordered_map<std::string, int>& paramIdxById) {
+  // Smooth 6.0s looping idle motion: gentle breath cycle + subtle alive arm/ear/tail motion.
+  // Does NOT lock head/face tracking params so live VTube Studio face tracking overrides seamlessly!
+  nlohmann::json curves = nlohmann::json::array();
+  int totalSegs = 0;
+  int totalPts = 0;
+  auto addSmoothCycle = [&](const std::string& pid, float v0, float vMid, float vEnd) {
+    if (!paramIdxById.count(pid)) return;
+    curves.push_back({
+        {"Target", "Parameter"},
+        {"Id", pid},
+        {"Segments", {
+            0.0f, v0,
+            1, 1.0f, v0, 2.0f, vMid, 3.0f, vMid,
+            1, 4.0f, vMid, 5.0f, vEnd, 6.0f, vEnd,
+        }},
+    });
+    totalSegs += 2;
+    totalPts += 7;
+  };
+  auto addGentleSway = [&](const std::string& pid, float amp) {
+    if (!paramIdxById.count(pid)) return;
+    curves.push_back({
+        {"Target", "Parameter"},
+        {"Id", pid},
+        {"Segments", {
+            0.0f, 0.0f,
+            1, 0.5f, amp * 0.55f, 1.0f, amp, 1.5f, amp,
+            1, 2.5f, amp, 3.5f, -amp, 4.5f, -amp,
+            1, 5.0f, -amp, 5.5f, -amp * 0.55f, 6.0f, 0.0f,
+        }},
+    });
+    totalSegs += 3;
+    totalPts += 10;
+  };
+
+  addSmoothCycle("ParamBreath", 0.0f, 1.0f, 0.0f);
+  addGentleSway("ParamArmL", 0.06f);
+  addGentleSway("ParamArmR", -0.06f);
+  addGentleSway("ParamTailPos", 0.14f);
+  addSmoothCycle("ParamEarL", 0.0f, 0.06f, 0.0f);
+  addSmoothCycle("ParamEarR", 0.0f, 0.05f, 0.0f);
+
+  return {
+      {"Version", 3},
+      {"Meta", {
+          {"Duration", 6.0f},
+          {"Fps", 30.0f},
+          {"Loop", true},
+          {"AreBeziersRestricted", true},
+          {"CurveCount", static_cast<int>(curves.size())},
+          {"TotalSegmentCount", totalSegs},
+          {"TotalPointCount", totalPts},
+          {"UserDataCount", 0},
+          {"TotalUserDataSize", 0},
+      }},
+      {"Curves", curves},
+  };
+}
+
+nlohmann::json BuildVtubeJson(
+    const std::string& modelId,
+    const std::string& modelName,
+    const std::string& iconRel,
+    const std::string& idleMotionRel,
+    const std::unordered_map<std::string, int>& paramIdxById,
+    const nlohmann::json& expList) {
+  nlohmann::json paramSettings = nlohmann::json::array();
+  auto addParam = [&](const char* name, const char* input,
+                      double inLo, double inHi, double outLo, double outHi,
+                      int smoothing, bool clampIn, bool clampOut,
+                      bool useBlink, bool useBreath, const char* outLive2D) {
+    if (!paramIdxById.count(outLive2D)) return;
+    paramSettings.push_back({
+        {"Folder", ""},
+        {"Name", name},
+        {"Input", input},
+        {"InputRangeLower", inLo},
+        {"InputRangeUpper", inHi},
+        {"OutputRangeLower", outLo},
+        {"OutputRangeUpper", outHi},
+        {"ClampInput", clampIn},
+        {"ClampOutput", clampOut},
+        {"UseBlinking", useBlink},
+        {"UseBreathing", useBreath},
+        {"OutputLive2D", outLive2D},
+        {"Smoothing", smoothing},
+        {"Minimized", false},
+    });
+  };
+
+  // Full VTube Studio + ARKit/VBridger calibrated parameter bindings (zero 18-param generic popup!)
+  addParam("Face Left/Right Rotation", "FaceAngleX", -30.0, 30.0, -30.0, 30.0, 15, false, false, false, false, "ParamAngleX");
+  addParam("Face Up/Down Rotation", "FaceAngleY", -20.0, 20.0, -30.0, 30.0, 15, false, false, false, false, "ParamAngleY");
+  addParam("Face Lean Rotation", "FaceAngleZ", -30.0, 30.0, -30.0, 30.0, 25, false, false, false, false, "ParamAngleZ");
+  addParam("Body Rotation X", "FaceAngleX", -30.0, 30.0, -10.0, 10.0, 20, false, false, false, false, "ParamBodyAngleX");
+  addParam("Body Rotation Y", "FaceAngleY", -25.0, 25.0, -10.0, 10.0, 20, false, false, false, false, "ParamBodyAngleY");
+  addParam("Body Rotation Z", "FaceAngleZ", -30.0, 30.0, -10.0, 10.0, 20, false, false, false, false, "ParamBodyAngleZ");
+  addParam("Eye Open Left", "EyeOpenLeft", 0.0, 1.0, 0.0, 1.25, 8, false, true, false, false, "ParamEyeLOpen");
+  addParam("Eye Open Right", "EyeOpenRight", 0.0, 1.0, 0.0, 1.25, 8, false, true, false, false, "ParamEyeROpen");
+  addParam("Eye Smile Left", "MouthSmile", 0.25, 1.0, 0.0, 1.0, 12, true, true, false, false, "ParamEyeLSmile");
+  addParam("Eye Smile Right", "MouthSmile", 0.25, 1.0, 0.0, 1.0, 12, true, true, false, false, "ParamEyeRSmile");
+  addParam("Eye X", "EyeRightX", -1.0, 1.0, 1.0, -1.0, 10, false, true, false, false, "ParamEyeBallX");
+  addParam("Eye Y", "EyeRightY", -1.0, 1.0, -1.0, 1.0, 10, false, true, false, false, "ParamEyeBallY");
+  addParam("Brow Height Left", "BrowLeftY", 0.0, 1.0, -1.0, 1.0, 10, false, true, false, false, "ParamBrowLY");
+  addParam("Brow Height Right", "BrowRightY", 0.0, 1.0, -1.0, 1.0, 10, false, true, false, false, "ParamBrowRY");
+  addParam("Brow Form Left", "BrowLeftY", 0.0, 1.0, -1.0, 1.0, 14, false, true, false, false, "ParamBrowLForm");
+  addParam("Brow Form Right", "BrowRightY", 0.0, 1.0, -1.0, 1.0, 14, false, true, false, false, "ParamBrowRForm");
+  addParam("Mouth Open", "MouthOpen", 0.0, 1.0, 0.0, 1.0, 0, true, true, false, false, "ParamMouthOpenY");
+  addParam("Mouth Smile", "MouthSmile", 0.0, 1.0, -1.0, 1.0, 0, true, true, false, false, "ParamMouthForm");
+  addParam("Mouth Position X", "MouthX", -1.0, 1.0, -1.0, 1.0, 15, false, true, false, false, "ParamMouthX");
+  addParam("Mouth Funnel", "MouthFunnel", 0.0, 1.0, 0.0, 1.0, 10, true, true, false, false, "ParamMouthFunnel");
+  addParam("Mouth Pucker", "MouthPucker", 0.0, 1.0, 0.0, 1.0, 10, true, true, false, false, "ParamMouthPucker");
+  addParam("Tongue Out", "TongueOut", 0.0, 1.0, 0.0, 1.0, 10, true, true, false, false, "ParamMouthTongueOut");
+  addParam("Cheek Puff", "CheekPuff", 0.0, 1.0, 0.0, 1.0, 12, true, true, false, false, "ParamCheekPuff");
+  addParam("Blush When Smiling", "MouthSmile", 0.55, 1.0, 0.22, 0.85, 40, true, true, false, false, "ParamCheek");
+  addParam("Auto Breath", "", 0.0, 1.0, 0.0, 1.0, 0, false, false, false, true, "ParamBreath");
+
+  // Auto-generate VTS Hotkeys for every exported expression (VTube Studio expects bare filenames!)
+  nlohmann::json hotkeys = nlohmann::json::array();
+  int hkNum = 1;
+  for (const auto& ex : expList) {
+    if (!ex.is_object()) continue;
+    const std::string exName = ex.value("Name", "");
+    const std::string exFileRaw = ex.value("File", "");
+    if (exFileRaw.empty()) continue;
+    const std::string exFileBare = fs::path(exFileRaw).filename().string();
+    hotkeys.push_back({
+        {"HotkeyID", DeterministicHexId32(modelId + ":hk:" + exFileBare)},
+        {"Name", exName.empty() ? exFileBare : exName},
+        {"Action", "ToggleExpression"},
+        {"File", exFileBare},
+        {"Folder", ""},
+        {"AutoCreated", false},
+        {"Position", {{"X", 0.0}, {"Y", 0.0}, {"Z", 0.0}, {"Rotation", 0.0}}},
+        {"Triggers", {
+            {"Trigger1", (hkNum <= 9) ? ("N" + std::to_string(hkNum)) : ""},
+            {"Trigger2", ""},
+            {"Trigger3", ""},
+            {"ScreenButton", hkNum},
+        }},
+        {"IsGlobal", true},
+        {"IsActive", true},
+        {"Minimized", false},
+        {"StopsOnLastFrame", false},
+        {"DeactivateAfterKeyUp", false},
+        {"OnlyLoadOneRandomItem", false},
+        {"DeactivateAfterSeconds", false},
+        {"DeactivateAfterSecondsAmount", 10.0},
+        {"FadeSecondsAmount", 0.3},
+        {"OnScreenHotkeyColor", {{"r", 1.0}, {"g", 1.0}, {"b", 1.0}, {"a", 1.0}}},
+    });
+    ++hkNum;
+  }
+
+  const std::string idleMotionBare =
+      idleMotionRel.empty() ? std::string() : fs::path(idleMotionRel).filename().string();
+
+  return {
+      {"Version", 1},
+      {"Name", modelName.empty() ? modelId : modelName},
+      {"ModelID", DeterministicHexId32("langrig:" + modelId)},
+      {"FileReferences", {
+          {"Icon", iconRel},
+          {"Model", modelId + ".model3.json"},
+          {"IdleAnimation", idleMotionBare},
+          {"IdleAnimationWhenTrackingLost", idleMotionBare},
+      }},
+      {"SavedModelPosition", {
+          {"Position", {{"x", 0.0}, {"y", 0.0}, {"z", 0.0}}},
+          {"Rotation", {{"x", 0.0}, {"y", 0.0}, {"z", 0.0}, {"w", 1.0}}},
+          {"Scale", {{"x", 1.0}, {"y", 1.0}, {"z", 1.0}}},
+      }},
+      {"ModelPositionMovement", {
+          {"Use", true},
+          {"X", 6},
+          {"Y", 7},
+          {"Z", 8},
+          {"SmoothingX", 10},
+          {"SmoothingY", 10},
+          {"SmoothingZ", 10},
+      }},
+      {"PhysicsSettings", {
+          {"Use", true},
+          {"UseLegacyPhysics", false},
+          {"Live2DPhysicsFPS", 3},
+          {"PhysicsStrength", 50},
+          {"WindStrength", 0},
+          {"DraggingPhysicsStrength", 15},
+      }},
+      {"GeneralSettings", {
+          {"ModelVolume", 90},
+          {"TimeUntilTrackingLostIdleAnimation", 0.0},
+          {"WorkshopSharingForbidden", false},
+          {"EnableExpressionSaving", true},
+      }},
+      {"ParameterSettings", paramSettings},
+      {"Hotkeys", hotkeys},
+      {"HotkeySettings", {
+          {"UseOnScreenHotkeys", false},
+          {"UseKeyboardHotkeys", true},
+          {"SendOnScreenHotkeysToPC", true},
+          {"OnScreenHotkeyAlpha", 75},
+      }},
+      {"SavedActiveExpressions", nlohmann::json::array()},
   };
 }
 
@@ -479,13 +761,32 @@ bool LangRigEngine::ExportToMoc3(
 
   const fs::path texDir = outDir / "textures";
   const fs::path exprDir = outDir / "expressions";
+  const fs::path motionsDir = outDir / "motions";
   fs::create_directories(texDir, ec);
   if (options.includeExpressions) fs::create_directories(exprDir, ec);
+  if (options.includeIdleMotion) fs::create_directories(motionsDir, ec);
 
   const fs::path mocPath = outDir / (modelId + ".moc3");
   const fs::path model3Path = outDir / (modelId + ".model3.json");
   const fs::path physics3Path = outDir / (modelId + ".physics3.json");
   const fs::path cdi3Path = outDir / (modelId + ".cdi3.json");
+  const fs::path vtubePath = outDir / (modelId + ".vtube.json");
+  const fs::path idleMotionPath = motionsDir / "idle.motion3.json";
+
+  // Copy avatar.png -> icon.png if present beside source .l2rig.json so VTS displays a crisp model icon
+  std::string iconRel;
+  if (!currentModelPath_.empty()) {
+    const fs::path srcDir = currentModelPath_.parent_path();
+    for (const char* cand : {"avatar.png", "icon.png", "icon.jpg"}) {
+      const fs::path srcIcon = srcDir / cand;
+      if (fs::is_regular_file(srcIcon, ec)) {
+        const std::string dstIconName = std::string("icon") + srcIcon.extension().string();
+        fs::copy_file(srcIcon, outDir / dstIconName, fs::copy_options::overwrite_existing, ec);
+        if (!ec) iconRel = dstIconName;
+        break;
+      }
+    }
+  }
 
   // -------------------------------------------------------------------------
   // Fast path: already native .moc3-backed model -> package cleanly with updated expressions
@@ -603,6 +904,8 @@ bool LangRigEngine::ExportToMoc3(
   for (size_t i = 0; i < parts_.size(); ++i) {
     const auto& lp = parts_[i];
     if (lp.vertCount < 3 || lp.indexCount < 3 || lp.texPath.empty()) continue;
+    // Skip permanently disabled zero-opacity layers (e.g. unused fallback mouth_tongue_out)
+    if (lp.meta.opacity <= 0.001f && !lp.meta.angleOpacity.has_value()) continue;
     StraightRgbaImage img;
     if (!DecodeStraightRgbaWic(wicFactory.Get(), lp.texPath, img)) continue;
     if (img.width > maxPartEdge || img.height > maxPartEdge) {
@@ -872,6 +1175,17 @@ bool LangRigEngine::ExportToMoc3(
     }
   }
 
+  // Hierarchical Breath poses so Head, Face, Hair, Ears, Arms, Torso, Skirt & Tail ALL breathe cohesively in VTS!
+  const std::vector<float> kBreathKeys = {0.0f, 1.0f};
+  std::vector<SampledPose> breathPoses;
+  breathPoses.reserve(2);
+  breathPoses.push_back(restPose);
+  {
+    ParamValues pv = restParams;
+    pv[ParamId::ParamBreath] = 1.0f;
+    breathPoses.push_back(evalPose(pv));
+  }
+
   // Helper: compute max world displacement (in pixels) of part ei across a list of poses vs restPose
   auto maxPartMotionPx = [&](size_t ei, const std::vector<SampledPose>& poses, bool& outOpacityChanged) -> float {
     float maxPx = 0.0f;
@@ -914,11 +1228,30 @@ bool LangRigEngine::ExportToMoc3(
   const int ktBx = builder.AddKeyTable(paramIdxById["ParamBodyAngleX"], kBodyXY);
   const int ktBy = builder.AddKeyTable(paramIdxById["ParamBodyAngleY"], kBodyXY);
   const int ktBz = builder.AddKeyTable(paramIdxById["ParamBodyAngleZ"], kBodyZ);
+  const int ktBreath = builder.AddKeyTable(paramIdxById["ParamBreath"], kBreathKeys);
 
   const int bindHeadXY = builder.AddBinding({ktAx, ktAy});
   const int bindHeadZ = builder.AddBinding({ktAz});
   const int bindBodyXY = builder.AddBinding({ktBx, ktBy});
   const int bindBodyZ = builder.AddBinding({ktBz});
+  const int bindBreath = builder.AddBinding({ktBreath});
+
+  // Reusable 1D key-tables & bindings for VBridger/ARKit/QiTide extra WarpDeformer axes
+  std::unordered_map<std::string, int> extra1DBindingCache;
+  auto get1DBinding = [&](const std::string& pid, const std::vector<float>& keys) -> int {
+    std::string ck = pid + ":";
+    for (float k : keys) {
+      char buf[24];
+      std::snprintf(buf, sizeof(buf), "%.2f,", k);
+      ck += buf;
+    }
+    auto it = extra1DBindingCache.find(ck);
+    if (it != extra1DBindingCache.end()) return it->second;
+    const int kt = builder.AddKeyTable(paramIdxById[pid], keys);
+    const int b = builder.AddBinding({kt});
+    extra1DBindingCache.emplace(std::move(ck), b);
+    return b;
+  };
 
   // Cache local pose evaluations by key string so 83 parts share sampled poses in milliseconds!
   std::unordered_map<std::string, SampledPose> localPoseCache;
@@ -979,14 +1312,14 @@ bool LangRigEngine::ExportToMoc3(
       case PartRole::MOUTH_TEETH:
       case PartRole::MOUTH_GENERIC:
         return {
-            {"ParamMouthOpenY", {0.0f, 0.35f, 0.75f, 1.0f}},
+            {"ParamMouthOpenY", {0.0f, 0.05f, 0.16f, 0.45f, 0.75f, 1.0f}},
             {"ParamMouthForm", {-1.0f, 0.0f, 1.0f}},
         };
       case PartRole::MOUTH_TONGUE:
       case PartRole::MOUTH_TONGUE_OUT:
         return {
-            {"ParamMouthOpenY", {0.0f, 0.4f, 1.0f}},
-            {"ParamMouthTongueOut", {0.0f, 1.0f}},
+            {"ParamMouthOpenY", {0.0f, 0.05f, 0.20f, 0.55f, 1.0f}},
+            {"ParamMouthTongueOut", {0.0f, 0.15f, 0.50f, 1.0f}},
         };
       case PartRole::BLUSH:
         return {{"ParamCheek", {0.0f, 1.0f}}};
@@ -1013,10 +1346,12 @@ bool LangRigEngine::ExportToMoc3(
       case PartRole::WAIST_RIBBON:
       case PartRole::BUTTERFLY:
         return {{"ParamRibbonSway", {-1.0f, 0.0f, 1.0f}}};
+      case PartRole::ARM_LIMB:
+        return {{isLeft ? "ParamArmL" : "ParamArmR", {-1.0f, 0.0f, 1.0f}}};
       case PartRole::TAIL:
         return {
             {"ParamTailSway", {-1.0f, 0.0f, 1.0f}},
-            {"ParamTailWag", {-1.0f, 0.0f, 1.0f}},
+            {"ParamTailWag", {0.0f, 1.0f}},
         };
       case PartRole::JACKET_TORSO:
       case PartRole::STRAP:
@@ -1025,12 +1360,11 @@ bool LangRigEngine::ExportToMoc3(
           return {
               {"ParamBustX", {-1.0f, 0.0f, 1.0f}},
               {"ParamBustY", {-1.0f, 0.0f, 1.0f}},
-              {"ParamBreath", {0.0f, 1.0f}},
           };
         }
-        return {{"ParamBreath", {0.0f, 1.0f}}};
+        return {};
       default:
-        return {{"ParamBreath", {0.0f, 1.0f}}};
+        return {};
     }
   };
 
@@ -1044,13 +1378,21 @@ bool LangRigEngine::ExportToMoc3(
     const auto git = groupPartIdx.find(lp.meta.group);
     const int partIdx = (git != groupPartIdx.end()) ? git->second : rootPartIdx;
 
-    // World rest bounding box of this part (with generous margin so local motions remain inside [0..1]^2)
+    // World bounding box = UNION of restWorldPos and undeformed basePositions so collapsed-at-rest
+    // parts (e.g. mouth_cavity at MouthOpenY=0) ALWAYS have a well-conditioned 2D WarpDeformer box!
     float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
     for (const auto& p : ep.restWorldPos) {
       if (p.X < minX) minX = p.X;
       if (p.X > maxX) maxX = p.X;
       if (p.Y < minY) minY = p.Y;
       if (p.Y > maxY) maxY = p.Y;
+    }
+    for (size_t v = 0; v < lp.vertCount; ++v) {
+      const auto bp = toWorld(lp.basePositions[v * 2], lp.basePositions[v * 2 + 1]);
+      if (bp.X < minX) minX = bp.X;
+      if (bp.X > maxX) maxX = bp.X;
+      if (bp.Y < minY) minY = bp.Y;
+      if (bp.Y > maxY) maxY = bp.Y;
     }
     const float rawW = std::max(0.01f, maxX - minX);
     const float rawH = std::max(0.01f, maxY - minY);
@@ -1128,6 +1470,34 @@ bool LangRigEngine::ExportToMoc3(
       warpCount++;
     };
 
+    // Helper to append a lightweight 1x1 identity-geometry opacity-only WarpDeformer (exact crossfades!)
+    auto appendOpacityOnlyWarp = [&](const std::string& suffix,
+                                     int bindingIdx,
+                                     const std::vector<float>& opacities) {
+      std::vector<moc3_native::Moc3WarpKeyformSpec> kfs;
+      kfs.reserve(opacities.size());
+      for (float op : opacities) {
+        moc3_native::Moc3WarpKeyformSpec wk;
+        wk.opacity = std::clamp(op, 0.0f, 1.0f);
+        wk.points.resize(4);
+        if (parentDef < 0) {
+          wk.points[0] = {boxX0, boxY0};
+          wk.points[1] = {boxX0 + boxW, boxY0};
+          wk.points[2] = {boxX0, boxY0 + boxH};
+          wk.points[3] = {boxX0 + boxW, boxY0 + boxH};
+        } else {
+          wk.points[0] = {0.0f, 0.0f};
+          wk.points[1] = {1.0f, 0.0f};
+          wk.points[2] = {0.0f, 1.0f};
+          wk.points[3] = {1.0f, 1.0f};
+        }
+        kfs.push_back(std::move(wk));
+      }
+      parentDef = builder.AddWarpDeformer(
+          "D_" + lp.meta.id + "_" + suffix, partIdx, parentDef, bindingIdx, 1, 1, kfs, true);
+      warpCount++;
+    };
+
     bool opChg = false;
     if (maxPartMotionPx(ei, bodyXYPoses, opChg) > 0.25f) {
       appendWarpLevel("BodyXY", bindBodyXY, 2, 2, bodyXYPoses, false);
@@ -1135,15 +1505,122 @@ bool LangRigEngine::ExportToMoc3(
     if (maxPartMotionPx(ei, bodyZPoses, opChg) > 0.25f) {
       appendWarpLevel("BodyZ", bindBodyZ, 2, 2, bodyZPoses, false);
     }
+    if (maxPartMotionPx(ei, breathPoses, opChg) > 0.15f) {
+      appendWarpLevel("Breath", bindBreath, 2, 2, breathPoses, false);
+    }
     if (maxPartMotionPx(ei, headZPoses, opChg) > 0.25f) {
       // 3x3 grid captures smooth non-rigid gravity relaxation on back/side hair!
       appendWarpLevel("HeadZ", bindHeadZ, 3, 3, headZPoses, false);
     }
     bool headOpChg = false;
     const float headXYDisp = maxPartMotionPx(ei, headXYPoses, headOpChg);
-    if (headXYDisp > 0.25f || headOpChg) {
+    const bool hasAngleOpacity = lp.meta.angleOpacity.has_value();
+    if (headXYDisp > 0.25f || (headOpChg && !hasAngleOpacity)) {
       // 3x3 (16-point) grid captures exact Head 9-Axis & Skull 3D parallax!
-      appendWarpLevel("HeadXY", bindHeadXY, 3, 3, headXYPoses, headOpChg);
+      // When angleOpacity is present, exact crossfade lives on its own high-precision AngleXOp/AngleYOp warp!
+      appendWarpLevel("HeadXY", bindHeadXY, 3, 3, headXYPoses, headOpChg && !hasAngleOpacity);
+    }
+
+    // Exact angleOpacity breakpoints (eliminates translucent side-hair streaks over eye/cheek & enables far-side hair!)
+    if (hasAngleOpacity) {
+      const auto& ao = *lp.meta.angleOpacity;
+      if (ao.x.has_value()) {
+        std::vector<float> axKeys = {-30.0f, 0.0f, 30.0f};
+        auto addKey = [&](const std::optional<float>& v) {
+          if (v.has_value()) axKeys.push_back(std::clamp(*v, -30.0f, 30.0f));
+        };
+        addKey(ao.x->fadeInStart);
+        addKey(ao.x->fadeInEnd);
+        addKey(ao.x->fadeOutStart);
+        addKey(ao.x->fadeOutEnd);
+        std::sort(axKeys.begin(), axKeys.end());
+        std::vector<float> uniqKeys;
+        for (float k : axKeys) {
+          if (uniqKeys.empty() || std::fabs(k - uniqKeys.back()) > 0.05f) uniqKeys.push_back(k);
+        }
+        std::vector<float> ops;
+        ops.reserve(uniqKeys.size());
+        for (float ax : uniqKeys) {
+          ops.push_back(EvaluateAngleOpacity(ao, ax, 0.0f, true));
+        }
+        appendOpacityOnlyWarp("AngleXOp", get1DBinding("ParamAngleX", uniqKeys), ops);
+      }
+      if (ao.y.has_value()) {
+        std::vector<float> ayKeys = {-30.0f, 0.0f, 30.0f};
+        auto addKey = [&](const std::optional<float>& v) {
+          if (v.has_value()) ayKeys.push_back(std::clamp(*v, -30.0f, 30.0f));
+        };
+        addKey(ao.y->fadeInStart);
+        addKey(ao.y->fadeInEnd);
+        addKey(ao.y->fadeOutStart);
+        addKey(ao.y->fadeOutEnd);
+        std::sort(ayKeys.begin(), ayKeys.end());
+        std::vector<float> uniqKeys;
+        for (float k : ayKeys) {
+          if (uniqKeys.empty() || std::fabs(k - uniqKeys.back()) > 0.05f) uniqKeys.push_back(k);
+        }
+        std::vector<float> ops;
+        ops.reserve(uniqKeys.size());
+        for (float ay : uniqKeys) {
+          ops.push_back(EvaluateAngleOpacity(ao, 0.0f, ay, true));
+        }
+        appendOpacityOnlyWarp("AngleYOp", get1DBinding("ParamAngleY", uniqKeys), ops);
+      }
+    }
+
+    // Extra 1D VTS/ARKit/VBridger & QiTide WarpDeformers (zero Cartesian keyform blowup!)
+    auto maybeAppend1DWarp = [&](const std::string& suffix,
+                                 const std::string& pid,
+                                 const std::vector<float>& keys,
+                                 int rows,
+                                 int cols) {
+      std::vector<SampledPose> poses;
+      poses.reserve(keys.size());
+      for (float kv : keys) {
+        if (std::fabs(kv) < 1e-5f) {
+          poses.push_back(restPose);
+        } else {
+          poses.push_back(getLocalPose({{pid, kv}}));
+        }
+      }
+      bool dummyOp = false;
+      if (maxPartMotionPx(ei, poses, dummyOp) > 0.20f) {
+        appendWarpLevel(suffix, get1DBinding(pid, keys), rows, cols, poses, false);
+      }
+    };
+    const bool isLeft = lp.sideSign >= 0.0f;
+    switch (lp.role) {
+      case PartRole::MOUTH_CLOSED:
+      case PartRole::MOUTH_CAVITY:
+      case PartRole::MOUTH_TONGUE:
+      case PartRole::MOUTH_GENERIC:
+        maybeAppend1DWarp("MouthX", "ParamMouthX", {-1.0f, 0.0f, 1.0f}, 2, 2);
+        maybeAppend1DWarp("MouthFunnel", "ParamMouthFunnel", {0.0f, 1.0f}, 2, 2);
+        maybeAppend1DWarp("MouthPucker", "ParamMouthPucker", {0.0f, 1.0f}, 2, 2);
+        maybeAppend1DWarp("MouthPress", "ParamMouthPress", {0.0f, 1.0f}, 2, 2);
+        maybeAppend1DWarp("MouthShrug", "ParamMouthShrug", {0.0f, 1.0f}, 2, 2);
+        break;
+      case PartRole::FACE_BASE:
+        maybeAppend1DWarp("CheekPuff", "ParamCheekPuff", {0.0f, 1.0f}, 3, 3);
+        maybeAppend1DWarp("NoseSneer", "ParamNoseSneer", {0.0f, 1.0f}, 2, 2);
+        break;
+      case PartRole::BLUSH:
+        maybeAppend1DWarp("CheekPuff", "ParamCheekPuff", {0.0f, 1.0f}, 2, 2);
+        maybeAppend1DWarp("NoseSneer", "ParamNoseSneer", {0.0f, 1.0f}, 2, 2);
+        break;
+      case PartRole::NOSE:
+        maybeAppend1DWarp("NoseSneer", "ParamNoseSneer", {0.0f, 1.0f}, 2, 2);
+        break;
+      case PartRole::BROW:
+        maybeAppend1DWarp("BrowForm", isLeft ? "ParamBrowLForm" : "ParamBrowRForm", {-1.0f, 0.0f, 1.0f}, 2, 2);
+        break;
+      case PartRole::TAIL:
+        maybeAppend1DWarp("TailPos", "ParamTailPos", {-1.0f, 0.0f, 1.0f}, 2, 2);
+        maybeAppend1DWarp("TailHeight", "ParamTailHeight", {-1.0f, 0.0f, 1.0f}, 2, 2);
+        maybeAppend1DWarp("TailSide", "ParamTailSide", {-1.0f, 0.0f, 1.0f}, 2, 2);
+        break;
+      default:
+        break;
     }
 
     // Check which candidate local axes actually affect this part's vertices or opacity
@@ -1215,7 +1692,18 @@ bool LangRigEngine::ExportToMoc3(
 
       const SampledPose& sp = kvLocal.empty() ? restPose : getLocalPose(kvLocal);
       moc3_native::Moc3ArtMeshKeyformSpec mk;
-      mk.opacity = sp.opacity[ei];
+      if (hasAngleOpacity) {
+        // AngleOpacity crossfade is evaluated cleanly on the dedicated AngleXOp/AngleYOp WarpDeformer,
+        // so keep the ArtMesh base opacity intact (fixes behind-face *_far* hair staying 0.0!).
+        const float ao0 = EvaluateAngleOpacity(*lp.meta.angleOpacity, 0.0f, 0.0f, true);
+        if (ao0 > 1e-4f) {
+          mk.opacity = std::clamp(sp.opacity[ei] / ao0, 0.0f, 1.0f);
+        } else {
+          mk.opacity = lp.meta.visible ? std::clamp(lp.meta.opacity, 0.0f, 1.0f) : 0.0f;
+        }
+      } else {
+        mk.opacity = sp.opacity[ei];
+      }
       mk.drawOrder = sp.drawOrder[ei];
       if (hasAxDrawOrder) {
         const int hIdx = (axOverride < -1.0f) ? 3 : (axOverride > 1.0f ? 5 : 4);  // row ay=0 -> indices 3,4,5
@@ -1368,7 +1856,20 @@ bool LangRigEngine::ExportToMoc3(
     hasCdi3 = cfs.good();
   }
 
-  // 10. Write .model3.json
+  // 10. Write motions/idle.motion3.json (smooth looping Idle + Breath animation for VTube Studio!)
+  bool hasIdleMotion = false;
+  std::string idleMotionRel;
+  if (options.includeIdleMotion) {
+    const auto idleDoc = BuildIdleMotion3Json(paramIdxById);
+    std::ofstream imfs(idleMotionPath, std::ios::binary | std::ios::trunc);
+    imfs << idleDoc.dump(2) << "\n";
+    if (imfs.good()) {
+      hasIdleMotion = true;
+      idleMotionRel = "motions/idle.motion3.json";
+    }
+  }
+
+  // 11. Write .model3.json
   nlohmann::json fileRefs = {
       {"Moc", modelId + ".moc3"},
       {"Textures", relTextures},
@@ -1376,6 +1877,13 @@ bool LangRigEngine::ExportToMoc3(
   if (hasPhys3) fileRefs["Physics"] = modelId + ".physics3.json";
   if (hasCdi3) fileRefs["DisplayInfo"] = modelId + ".cdi3.json";
   if (!expList.empty()) fileRefs["Expressions"] = expList;
+  if (hasIdleMotion) {
+    fileRefs["Motions"] = {
+        {"Idle", {
+            {{"File", idleMotionRel}, {"FadeInTime", 0.5f}, {"FadeOutTime", 0.5f}},
+        }},
+    };
+  }
 
   nlohmann::json model3Doc = {
       {"Version", 3},
@@ -1394,6 +1902,15 @@ bool LangRigEngine::ExportToMoc3(
     m3fs << model3Doc.dump(2) << "\n";
   }
 
+  // 12. Write <modelId>.vtube.json (complete calibrated VTS parameter bindings + Auto Breath + Hotkeys!)
+  bool hasVtubeJson = false;
+  if (options.includeVtubeJson) {
+    const auto vtubeDoc = BuildVtubeJson(modelId, modelName, iconRel, idleMotionRel, paramIdxById, expList);
+    std::ofstream vfs(vtubePath, std::ios::binary | std::ios::trunc);
+    vfs << vtubeDoc.dump(4) << "\n";
+    hasVtubeJson = vfs.good();
+  }
+
   if (outReport) {
     *outReport = {
         {"ok", true},
@@ -1406,6 +1923,8 @@ bool LangRigEngine::ExportToMoc3(
         {"model3Path", model3Path.string()},
         {"physics3Path", hasPhys3 ? physics3Path.string() : ""},
         {"cdi3Path", hasCdi3 ? cdi3Path.string() : ""},
+        {"vtubeJsonPath", hasVtubeJson ? vtubePath.string() : ""},
+        {"idleMotionPath", hasIdleMotion ? idleMotionPath.string() : ""},
         {"moc3Bytes", static_cast<uint64_t>(mocBytes.size())},
         {"textureCount", static_cast<int>(relTextures.size())},
         {"atlasSize", atlasSize},

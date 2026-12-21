@@ -76,6 +76,8 @@ int wmain(int argc, wchar_t** argv) {
     else if (arg == L"--no-physics") opts.includePhysics = false;
     else if (arg == L"--no-expressions") opts.includeExpressions = false;
     else if (arg == L"--no-cdi") opts.includeCdi = false;
+    else if (arg == L"--no-vtube") opts.includeVtubeJson = false;
+    else if (arg == L"--no-idle") opts.includeIdleMotion = false;
     else if (!arg.empty() && arg[0] != L'-' && inputPathW.empty()) inputPathW = arg;
   }
 
