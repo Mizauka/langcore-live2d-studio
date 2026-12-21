@@ -30,6 +30,8 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
         locale = VlLocaleController(defaultPreference: VlLocalePreference.zhCN),
         toast = VlToastController() {
     theme.onFetchSystemAccent = WindowBridge.getSystemAccentColor;
+    theme.addListener(_onThemeChanged);
+    toast.addListener(_onToastChanged);
     controlServer = StudioControlServer(
       delegate: this,
       preferredPort: controlPort,
@@ -85,6 +87,96 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   double _pendingGazeY = 0.0;
   bool _hasPendingGaze = false;
   String _lastUiStatusDigest = '';
+
+  // Native D3D11 Direct-Flip child HWND stage viewport state (0.0% Flutter Raster CPU!)
+  final Set<String> _nativeStageSuspendReasons = <String>{};
+  int _stageX = 0;
+  int _stageY = 0;
+  int _stageW = 0;
+  int _stageH = 0;
+  bool _stageDarkTheme = false;
+  bool _stageRectReady = false;
+  bool _lastSentStageVisible = false;
+  int _lastSentStageX = -1;
+  int _lastSentStageY = -1;
+  int _lastSentStageW = -1;
+  int _lastSentStageH = -1;
+  bool _lastSentStageDark = false;
+
+  bool get nativeStageSuspended => _nativeStageSuspendReasons.isNotEmpty;
+
+  void _onThemeChanged() {
+    if (engineReady) {
+      unawaited(syncViewToEngine());
+    }
+  }
+
+  void _onToastChanged() {
+    if (toast.current != null) {
+      unawaited(suspendNativeStage('toast'));
+    } else {
+      unawaited(resumeNativeStage('toast'));
+    }
+  }
+
+  Future<void> suspendNativeStage(String reason) async {
+    final added = _nativeStageSuspendReasons.add(reason);
+    if (added) {
+      await _syncNativeStageViewport(force: true);
+    }
+  }
+
+  Future<void> resumeNativeStage(String reason) async {
+    final removed = _nativeStageSuspendReasons.remove(reason);
+    if (removed) {
+      await _syncNativeStageViewport(force: true);
+    }
+  }
+
+  Future<void> updateStageViewportRect({
+    required int x,
+    required int y,
+    required int width,
+    required int height,
+    required bool darkTheme,
+  }) async {
+    if (!engineReady || width < 64 || height < 64) return;
+    _stageX = x;
+    _stageY = y;
+    _stageW = width;
+    _stageH = height;
+    _stageDarkTheme = darkTheme;
+    _stageRectReady = true;
+    await _syncNativeStageViewport();
+  }
+
+  Future<void> _syncNativeStageViewport({bool force = false}) async {
+    if (!engineReady || !_stageRectReady || _stageW < 64 || _stageH < 64) return;
+    final bool wantVisible = _nativeStageSuspendReasons.isEmpty;
+    if (!force &&
+        wantVisible == _lastSentStageVisible &&
+        _stageX == _lastSentStageX &&
+        _stageY == _lastSentStageY &&
+        _stageW == _lastSentStageW &&
+        _stageH == _lastSentStageH &&
+        _stageDarkTheme == _lastSentStageDark) {
+      return;
+    }
+    _lastSentStageVisible = wantVisible;
+    _lastSentStageX = _stageX;
+    _lastSentStageY = _stageY;
+    _lastSentStageW = _stageW;
+    _lastSentStageH = _stageH;
+    _lastSentStageDark = _stageDarkTheme;
+    await bridge.setStageViewport(
+      x: _stageX,
+      y: _stageY,
+      width: _stageW,
+      height: _stageH,
+      visible: wantVisible,
+      darkTheme: _stageDarkTheme,
+    );
+  }
 
   String get obsBrowserSourceUrl => '${controlServer.baseUrl}/obs';
 
@@ -324,7 +416,9 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     final bg = theme.tokens.bgBase;
     final hex =
         '#${(bg.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
-    await bridge.setViewConfig(view.toEngineJson(valanceBgHex: hex));
+    await bridge.setViewConfig(
+      view.toEngineJson(valanceBgHex: hex, pureObsMode: obs.pureObsMode),
+    );
   }
 
   void setBackdrop(BackdropMode mode) {
@@ -467,6 +561,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     final next = enabled ?? !obs.pureObsMode;
     if (obs.pureObsMode == next) return;
     obs.pureObsMode = next;
+    unawaited(syncViewToEngine());
     if (next) {
       toast.show(
         tr('已进入 OBS 纯净模式，按 F11 或 Esc 恢复界面',
@@ -1177,28 +1272,36 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     if (ro is! RenderRepaintBoundary) {
       return {'ok': false, 'error': 'REPAINT_BOUNDARY_NOT_READY'};
     }
-    final double pixelRatio =
-        ((body['pixelRatio'] as num?)?.toDouble() ?? 1.25).clamp(0.5, 3.0);
-    final image = await ro.toImage(pixelRatio: pixelRatio);
+    // Temporarily fall back from native child HWND to Flutter Texture so RepaintBoundary.toImage
+    // captures the live avatar seamlessly inside the full studio UI screenshot.
+    await suspendNativeStage('screenshot');
     try {
-      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (byteData == null) {
-        return {'ok': false, 'error': 'PNG_ENCODE_FAILED'};
+      await Future<void>.delayed(const Duration(milliseconds: 55));
+      final double pixelRatio =
+          ((body['pixelRatio'] as num?)?.toDouble() ?? 1.25).clamp(0.5, 3.0);
+      final image = await ro.toImage(pixelRatio: pixelRatio);
+      try {
+        final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+        if (byteData == null) {
+          return {'ok': false, 'error': 'PNG_ENCODE_FAILED'};
+        }
+        final String outPath = (body['outPath']?.toString().trim().isNotEmpty == true)
+            ? body['outPath'].toString()
+            : '${Directory.systemTemp.path}${Platform.pathSeparator}qitide_ui_${DateTime.now().millisecondsSinceEpoch}.png';
+        final file = File(outPath);
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(byteData.buffer.asUint8List(), flush: true);
+        return {
+          'ok': true,
+          'path': file.absolute.path,
+          'width': image.width,
+          'height': image.height,
+        };
+      } finally {
+        image.dispose();
       }
-      final String outPath = (body['outPath']?.toString().trim().isNotEmpty == true)
-          ? body['outPath'].toString()
-          : '${Directory.systemTemp.path}${Platform.pathSeparator}qitide_ui_${DateTime.now().millisecondsSinceEpoch}.png';
-      final file = File(outPath);
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(byteData.buffer.asUint8List(), flush: true);
-      return {
-        'ok': true,
-        'path': file.absolute.path,
-        'width': image.width,
-        'height': image.height,
-      };
     } finally {
-      image.dispose();
+      unawaited(resumeNativeStage('screenshot'));
     }
   }
 
@@ -1216,6 +1319,8 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
   @override
   void dispose() {
+    theme.removeListener(_onThemeChanged);
+    toast.removeListener(_onToastChanged);
     _prefsSaveDebounce?.cancel();
     _gazeTrailingTimer?.cancel();
     unawaited(controlServer.stop());

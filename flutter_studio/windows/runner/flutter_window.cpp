@@ -78,7 +78,8 @@ bool FlutterWindow::OnCreate() {
     IDXGIAdapter* adapter = nullptr;
     flutter_controller_->engine()->GetGraphicsAdapter(&adapter);
     langrig_bridge_ = std::make_unique<LangRigFlutterBridge>(
-        GetHandle(), registrar->messenger(), registrar->texture_registrar(),
+        GetHandle(), flutter_controller_->view()->GetNativeWindow(),
+        registrar->messenger(), registrar->texture_registrar(),
         adapter);
     if (adapter) {
       adapter->Release();

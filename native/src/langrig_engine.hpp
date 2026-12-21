@@ -75,6 +75,11 @@ class LangRigEngine {
 
   // Per-frame physics + D3D11 multi-pass render
   bool StepAndDeform(float dt);
+  void RenderStage(
+      const ViewConfig& stageView,
+      ID3D11RenderTargetView* targetRtv,
+      uint32_t width,
+      uint32_t height);
   void UpdateAndRender(
       float dt,
       ID3D11RenderTargetView* targetRtv,
@@ -132,6 +137,13 @@ class LangRigEngine {
       std::string* outError = nullptr);
 
   bool IsModelLoaded() const { return modelLoaded_; }
+  bool LastFrameVisualChanged() const { return lastFrameVisualChanged_; }
+  void MarkVisualDirty() { lastRenderHadDirtyView_ = true; }
+  void DrawCheckerboardBackdrop(
+      ID3D11RenderTargetView* targetRtv,
+      uint32_t width,
+      uint32_t height,
+      bool darkTheme);
   nlohmann::json GetStatusJson(float currentFps) const;
   nlohmann::json GetVramBreakdownJson() const;
   void ReleaseUnusedAuxTargets(uint32_t keepW1, uint32_t keepH1, uint32_t keepW2, uint32_t keepH2);
@@ -253,6 +265,17 @@ class LangRigEngine {
     std::vector<float> deformedPositions;
     std::vector<float> uvs;     // Logical [0..1] parametric coords over meta.bounds (for DeformPart)
     std::vector<float> texUvs;  // Actual [0..1] texture UV coords over cropped PNG textureRect
+    struct PrecompVert {
+      float w1 = 0.0f;         // Role-specific static weight 1 (sin/pow/bezier/chestBell/chinLock)
+      float w2 = 0.0f;         // Role-specific static weight 2 (tip pow/ear tipT/dropCurve)
+      float hairRootW = 0.0f;  // Precomputed ComputeHairRootWeight(anchors_.hairRoots, by0, gv)
+      float neckJoinW = 0.0f;  // Precomputed smoothstep weight for neckJoin (0 when outside radius)
+      float extra = 0.0f;      // Tail: s (0..1) / Lashes: smile bezier curve
+      float extra2 = 0.0f;     // Tail: sin(s*pi*1.75)
+      float extra3 = 0.0f;     // Tail: cos(s*pi*1.75)
+    };
+    std::vector<PrecompVert> precompVerts;
+    bool isReferencedByOther = false;
     int cols = 1;
     int rows = 1;
     std::vector<float> uBreaks;
@@ -412,6 +435,7 @@ class LangRigEngine {
   void BuildFaceProfileCache();
 
   // Frame deformation helpers
+  void RebuildPartPrecompCache();
   void Rotate2D(float x, float y, float px, float py, float rad, float& outX, float& outY) const;
   void ApplyBustField(float x, float y, float& outX, float& outY) const;
   void EvalBodyPoint(float xIn, float yIn, float depthParallax, bool applyBreathLift, float& outX, float& outY) const;
@@ -580,6 +604,8 @@ class LangRigEngine {
   std::vector<size_t> activeBangs_;
   std::vector<uint8_t> deformRunMask_;
   bool hasDeformedFrame_ = false;
+  bool lastFrameVisualChanged_ = true;
+  bool lastRenderHadDirtyView_ = true;
   ParamValues lastDeformedParams_;
   bool vsCbValid_ = false;
   float lastVsCanvasW_ = 0.0f;

@@ -39,6 +39,7 @@ class QiTideStudioApp extends StatefulWidget {
 class _QiTideStudioAppState extends State<QiTideStudioApp>
     with WidgetsBindingObserver {
   late final StudioController _controller;
+  late final _NativeStageModalObserver _modalObserver;
   bool _ownsController = false;
 
   @override
@@ -51,6 +52,7 @@ class _QiTideStudioAppState extends State<QiTideStudioApp>
       _controller = StudioController(controlPort: widget.controlPort);
       _ownsController = true;
     }
+    _modalObserver = _NativeStageModalObserver(_controller);
     _controller.theme.updatePlatformBrightness(
       WidgetsBinding.instance.platformDispatcher.platformBrightness,
     );
@@ -106,6 +108,7 @@ class _QiTideStudioAppState extends State<QiTideStudioApp>
             debugShowCheckedModeBanner: false,
             theme: themed,
             scrollBehavior: const VlScrollBehavior(),
+            navigatorObservers: [_modalObserver],
             builder: (context, child) {
               final width = MediaQuery.sizeOf(context).width;
               return VlThemeRippleHost(
@@ -121,5 +124,45 @@ class _QiTideStudioAppState extends State<QiTideStudioApp>
         },
       ),
     );
+  }
+}
+
+/// Automatically suspends the native D3D11 Direct-Flip child HWND whenever any
+/// Flutter modal/dialog/command-palette/popup route is pushed above the root shell,
+/// ensuring 100% seamless Z-order with zero occlusion.
+class _NativeStageModalObserver extends NavigatorObserver {
+  _NativeStageModalObserver(this._controller);
+  final StudioController _controller;
+  int _overlayDepth = 0;
+
+  bool _isOverlayRoute(Route<dynamic>? route) =>
+      route != null && !route.isFirst;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (_isOverlayRoute(route)) {
+      _overlayDepth++;
+      unawaited(_controller.suspendNativeStage('route'));
+    }
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (_isOverlayRoute(route)) {
+      _overlayDepth = (_overlayDepth - 1).clamp(0, 999);
+      if (_overlayDepth == 0) {
+        unawaited(_controller.resumeNativeStage('route'));
+      }
+    }
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (_isOverlayRoute(route)) {
+      _overlayDepth = (_overlayDepth - 1).clamp(0, 999);
+      if (_overlayDepth == 0) {
+        unawaited(_controller.resumeNativeStage('route'));
+      }
+    }
   }
 }

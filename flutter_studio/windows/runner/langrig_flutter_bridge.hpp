@@ -20,6 +20,7 @@ constexpr UINT kWmAppLangRigEvents = WM_APP + 0x41;
 class LangRigFlutterBridge {
  public:
   LangRigFlutterBridge(HWND hwnd,
+                       HWND flutter_view_hwnd,
                        flutter::BinaryMessenger* messenger,
                        flutter::TextureRegistrar* texture_registrar,
                        IDXGIAdapter* preferred_adapter = nullptr);

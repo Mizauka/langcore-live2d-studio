@@ -427,10 +427,12 @@ float4 PSBlendMain(PSIn input) : SV_Target {
   return outA_final;
 }
 
-// Tier 3: Ultra-fast Single-Render Dual-Output Blit (4K OBS Clean-Feed -> Flutter Stage Preview)
+// Tier 3: Ultra-fast Single-Render Dual-Output Blit (4K OBS Clean-Feed -> Stage Preview)
 cbuffer BlitCB : register(b0) {
-  float4 u_uvScaleOffset;  // xy = scale, zw = offset
-  float4 u_blitFlags;      // x = srcIsTransparent (0/1)
+  float4 u_uvScaleOffset;  // xy = scale, zw = offset (or cropXY)
+  float4 u_blitFlags;      // x = srcIsTransparent, y = exactLoadMode, z = checkerboardMode, w = cellPx
+  float4 u_checkerLight;
+  float4 u_checkerDark;
 };
 
 struct BlitPSIn {
@@ -446,6 +448,10 @@ BlitPSIn BlitVSMain(uint id : SV_VertexID) {
 }
 
 float4 BlitPSMain(BlitPSIn input) : SV_Target {
+  if (u_blitFlags.z > 0.5) {
+    uint2 cell = uint2(input.svPos.xy) / max(1u, uint(u_blitFlags.w));
+    return ((cell.x ^ cell.y) & 1u) != 0u ? u_checkerDark : u_checkerLight;
+  }
   if (u_blitFlags.y > 0.5) {
     // Exact 1:1 integer pixel copy for Tier 2B StaticBand cache (zero UV drift / zero bilinear blur!)
     int2 coord = int2(input.svPos.xy) - int2(u_uvScaleOffset.zw);
@@ -462,6 +468,8 @@ float4 BlitPSMain(BlitPSIn input) : SV_Target {
 struct alignas(16) BlitCBData {
   float uvScaleOffset[4];
   float blitFlags[4];
+  float checkerLight[4];
+  float checkerDark[4];
 };
 
 std::vector<float> BuildAxisBreaks(
@@ -595,6 +603,7 @@ void LangRigEngine::Shutdown() {
 void LangRigEngine::OnResize(uint32_t width, uint32_t height) {
   viewportW_ = std::max(1u, width);
   viewportH_ = std::max(1u, height);
+  lastRenderHadDirtyView_ = true;
   EnsureRenderTargets(viewportW_, viewportH_);
 }
 
@@ -853,6 +862,7 @@ bool LangRigEngine::EnsureRenderTargets(uint32_t width, uint32_t height) {
 }
 
 void LangRigEngine::InvalidateAllStaticBands(bool releaseGpu) {
+  lastRenderHadDirtyView_ = true;
   for (auto& slot : auxTargets_) {
     for (auto& b : slot.staticBands) {
       if (releaseGpu) {
@@ -2345,6 +2355,183 @@ void LangRigEngine::BuildDerivedCaches() {
   }
   forceFullDeform_ = true;
   hasLastDeformDomains_ = false;
+  lastRenderHadDirtyView_ = true;
+  RebuildPartPrecompCache();
+}
+
+void LangRigEngine::RebuildPartPrecompCache() {
+  const float eyeSpan = ClampF(
+      std::hypot(manifest_.eyeLCenterX - manifest_.eyeRCenterX,
+                 manifest_.eyeLCenterY - manifest_.eyeRCenterY),
+      40.0f, 120.0f);
+  const float staticPoseSpan = (manifest_.faceTurn.has_value() && manifest_.kinematics.head.skull3D) ? eyeSpan : 0.0f;
+  const float chestTopY = anchors_.neckBase0Y + 8.0f;
+  const float chinStart = manifest_.kinematics.head.chinLockStartV;
+  const float chinStr = manifest_.kinematics.head.chinLockStrength;
+  const float chinDenom = std::max(0.05f, 1.0f - chinStart);
+  const bool hasNeckJoin = manifest_.faceTurn.has_value() && manifest_.faceTurn->hasNeckJoin && staticPoseSpan > 0.0f;
+  const float neckJoinX = hasNeckJoin ? manifest_.faceTurn->neckJoinX : 0.0f;
+  const float neckJoinY = hasNeckJoin ? manifest_.faceTurn->neckJoinY : 0.0f;
+  const float earSpan = std::max(48.0f, staticPoseSpan > 0.0f ? staticPoseSpan * 1.45f : 92.0f);
+
+  for (auto& p : parts_) {
+    p.isReferencedByOther = (p.role == PartRole::FACE_BASE || p.role == PartRole::EYE_SCLERA ||
+                             p.role == PartRole::HAIR_BANGS || p.role == PartRole::MOUTH_CAVITY ||
+                             p.role == PartRole::MOUTH_TONGUE || p.role == PartRole::MOUTH_TONGUE_OUT ||
+                             p.role == PartRole::EYE_LASHES_UPPER || p.role == PartRole::BROW);
+  }
+  for (const auto& p : parts_) {
+    if (p.gripTargetIndex >= 0 && static_cast<size_t>(p.gripTargetIndex) < parts_.size()) {
+      parts_[static_cast<size_t>(p.gripTargetIndex)].isReferencedByOther = true;
+    }
+    if (p.clipByIndex >= 0 && static_cast<size_t>(p.clipByIndex) < parts_.size()) {
+      parts_[static_cast<size_t>(p.clipByIndex)].isReferencedByOther = true;
+    }
+  }
+
+  for (auto& part : parts_) {
+    const size_t nVerts = part.basePositions.size() >> 1;
+    part.precompVerts.resize(nVerts);
+    const auto& b = part.meta.bounds;
+    const bool isLeftPart = part.sideSign >= 0.0f;
+    const float rootX = part.rootX;
+    const float rootY = part.rootY;
+    const bool hasSideParent = isLeftPart ? anchors_.hasSideHairL : anchors_.hasSideHairR;
+    const float sideParentTopY = isLeftPart ? (anchors_.hasSideHairL ? anchors_.sideHairLTopY : b.y) : (anchors_.hasSideHairR ? anchors_.sideHairRTopY : b.y);
+    const float sideParentH = isLeftPart ? (anchors_.hasSideHairL ? anchors_.sideHairLH : std::max(1.0f, b.h)) : (anchors_.hasSideHairR ? anchors_.sideHairRH : std::max(1.0f, b.h));
+    const float armTopY = isLeftPart ? (anchors_.hasArmL ? anchors_.armLTopY : b.y) : (anchors_.hasArmR ? anchors_.armRTopY : b.y);
+    const float armH = isLeftPart ? (anchors_.hasArmL ? anchors_.armLH : std::max(1.0f, b.h)) : (anchors_.hasArmR ? anchors_.armRH : std::max(1.0f, b.h));
+    const float finRootX = part.role == PartRole::HEAD_FIN
+                               ? (isLeftPart ? (anchors_.hasHeadFinL ? anchors_.headFinLRootX : rootX) : (anchors_.hasHeadFinR ? anchors_.headFinRRootX : rootX))
+                               : rootX;
+    const float finRootY = part.role == PartRole::HEAD_FIN
+                               ? (isLeftPart ? (anchors_.hasHeadFinL ? anchors_.headFinLRootY : rootY) : (anchors_.hasHeadFinR ? anchors_.headFinRRootY : rootY))
+                               : rootY;
+    const auto& tailSpine = anchors_.tailSpine;
+    const bool needNeckJoin = hasNeckJoin && (part.role == PartRole::BODY_INNER || part.role == PartRole::NECK_SHADOW || part.role == PartRole::FACE_BASE);
+
+    for (size_t vi = 0; vi < nVerts; ++vi) {
+      const float bx0 = part.basePositions[vi * 2];
+      const float by0 = part.basePositions[vi * 2 + 1];
+      const float u = part.uvs[vi * 2];
+      const float v = part.uvs[vi * 2 + 1];
+      LoadedPart::PrecompVert pv;
+
+      if (needNeckJoin) {
+        const float d = std::hypot((bx0 - neckJoinX) * 0.76f, by0 - neckJoinY) / staticPoseSpan;
+        if (d < 1.22f) {
+          const float t = Clamp01((1.22f - d) / 0.88f);
+          pv.neckJoinW = t * t * (3.0f - 2.0f * t);
+        }
+      }
+
+      switch (part.role) {
+        case PartRole::BODY_INNER:
+          pv.w1 = std::sin(Clamp01((by0 - chestTopY) / 240.0f) * kPi);
+          if (hasNeckJoin) {
+            pv.w2 = Clamp01((std::fabs(bx0 - anchors_.neckBase0X) / staticPoseSpan - 0.65f) / 1.15f);
+          }
+          break;
+        case PartRole::BODY_GENERIC:
+          pv.w1 = std::sin(Clamp01(v) * kPi);
+          break;
+        case PartRole::JACKET_TORSO:
+          pv.w1 = v * std::sqrt(std::max(0.0f, v));
+          break;
+        case PartRole::CLOTH_SWAY:
+          pv.w1 = std::sin(v * kPi * 0.85f);
+          pv.w2 = v * std::sqrt(std::max(0.0f, v));
+          break;
+        case PartRole::STRAP:
+          pv.w1 = std::pow(std::max(0.0f, v), 1.55f);
+          break;
+        case PartRole::HIP_POUCH:
+          pv.w1 = std::min(1.0f, v / 0.42f);
+          pv.w2 = std::pow(std::max(0.0f, (v - 0.32f) / 0.68f), 1.45f);
+          break;
+        case PartRole::WAIST_RIBBON:
+          pv.w1 = std::sin(v * kPi * 0.85f);
+          pv.w2 = std::pow(std::max(0.0f, (v - 0.16f) / 0.84f), 1.45f);
+          break;
+        case PartRole::RIBBON:
+          pv.w1 = std::sin(v * kPi);
+          pv.w2 = std::pow(std::max(0.0f, v), 1.35f);
+          break;
+        case PartRole::TAIL: {
+          const float proj = (bx0 - tailSpine.rootX) * tailSpine.dirX + (by0 - tailSpine.rootY) * tailSpine.dirY;
+          const float s = Clamp01(proj / tailSpine.maxProj);
+          pv.w1 = std::sin(s * kPi * 1.15f);
+          pv.w2 = std::pow(s, 1.55f);
+          pv.extra = s;
+          pv.extra2 = std::sin(s * kPi * 1.75f);
+          pv.extra3 = std::cos(s * kPi * 1.75f);
+          break;
+        }
+        case PartRole::ARM_LIMB: {
+          const float armV = Clamp01((by0 - armTopY) / armH);
+          pv.w1 = std::pow(armV, 1.65f);
+          break;
+        }
+        case PartRole::TWINTAIL:
+          pv.w1 = std::sin(v * kPi * 0.9f);
+          pv.w2 = std::pow(std::max(0.0f, v), 1.65f);
+          break;
+        case PartRole::BACK_HAIR_WARP:
+          pv.hairRootW = ComputeHairRootWeight(anchors_.hairRoots, by0, v);
+          break;
+        case PartRole::HAIR_BACK_STRAND: {
+          const float gv = anchors_.hasBackHairBounds ? Clamp01((by0 - anchors_.backHairTopY) / anchors_.backHairH) : v;
+          pv.w1 = std::sin(gv * kPi * 0.88f);
+          pv.w2 = std::pow(gv, 1.6f);
+          pv.hairRootW = ComputeHairRootWeight(anchors_.hairRoots, by0, gv);
+          break;
+        }
+        case PartRole::HAIR_SIDE: {
+          const float gv = Clamp01((by0 - sideParentTopY) / sideParentH);
+          pv.w1 = std::sin(gv * kPi * 0.85f);
+          pv.w2 = std::pow(gv, 1.75f);
+          pv.hairRootW = ComputeHairRootWeight(anchors_.hairRoots, by0, hasSideParent ? gv : 0.0f);
+          break;
+        }
+        case PartRole::HAIR_BANGS: {
+          const float gv = anchors_.hasBangsBounds ? Clamp01((by0 - anchors_.bangsTopY) / anchors_.bangsH) : v;
+          pv.w2 = std::pow(std::max(0.0f, (gv - 0.18f) / 0.82f), 1.65f);
+          pv.hairRootW = ComputeHairRootWeight(anchors_.hairRoots, by0, gv);
+          break;
+        }
+        case PartRole::CAT_EAR:
+        case PartRole::HEAD_FIN:
+          pv.w2 = std::min(1.25f, std::hypot(bx0 - finRootX, by0 - finRootY) / earSpan);
+          break;
+        case PartRole::MAID_HEADDRESS:
+          pv.w1 = std::pow(std::fabs(u - 0.5f) * 2.0f, 1.4f);
+          break;
+        case PartRole::FACE_BASE:
+          pv.w1 = 1.0f - std::pow(std::max(0.0f, (v - chinStart) / chinDenom), 1.5f) * chinStr;
+          break;
+        case PartRole::EYE_LASHES_UPPER:
+          pv.w1 = isLeftPart ? std::pow(u, 2.2f) : std::pow(1.0f - u, 2.2f);
+          pv.w2 = EvalBezierPath1D(u, 0.55f, 1.12f, 1.12f, 0.55f);
+          pv.extra = EvalBezierPath1D(u, 0.15f, -0.45f, -0.45f, 0.15f);
+          break;
+        case PartRole::EYE_LASHES_LOWER:
+          pv.w1 = EvalBezierPath1D(u, 0.1f, 1.0f, 1.0f, 0.1f);
+          break;
+        case PartRole::EYE_CREASE:
+          pv.w1 = EvalBezierPath1D(u, 0.5f, 1.08f, 1.08f, 0.5f);
+          break;
+        case PartRole::EYE_CLOSED:
+          pv.w1 = EvalBezierPath1D(u, 0.1f, 1.1f, 1.1f, 0.1f);
+          break;
+        case PartRole::BROW:
+          pv.w1 = EvalBezierPath1D(u, -0.3f, 1.0f, 1.0f, -0.3f);
+          break;
+        default:
+          break;
+      }
+      part.precompVerts[vi] = pv;
+    }
+  }
 }
 
 void LangRigEngine::ComputeUnifiedAnchors() {
@@ -2742,6 +2929,7 @@ void LangRigEngine::ResetPhysics() {
 }
 
 void LangRigEngine::SetViewConfig(const ViewConfig& viewCfg) {
+  lastRenderHadDirtyView_ = true;
   const uint32_t prevMaxTex = viewCfg_.maxTextureSize;
   const bool prevBake = viewCfg_.bakeCoMovingStacks;
   const bool prevStaticCache = viewCfg_.staticCacheEnabled;
@@ -2767,6 +2955,7 @@ void LangRigEngine::SetViewConfig(const ViewConfig& viewCfg) {
 }
 
 bool LangRigEngine::PatchPostFxJson(const nlohmann::json& patch, std::string* outError) {
+  lastRenderHadDirtyView_ = true;
   const uint64_t beforeBytes = postFx_.GetAllocatedVramBytes();
   const bool ok = postFx_.PatchFromJson(patch, outError);
   const uint64_t afterBytes = postFx_.GetAllocatedVramBytes();
@@ -2927,11 +3116,66 @@ nlohmann::json LangRigEngine::GetVramBreakdownJson() const {
 // Frame Kinematics & Vertex Deformation (1:1 port of webglRenderer.ts)
 // ---------------------------------------------------------------------------
 
+void LangRigEngine::DrawCheckerboardBackdrop(
+    ID3D11RenderTargetView* targetRtv,
+    uint32_t width,
+    uint32_t height,
+    bool darkTheme) {
+  if (!context_ || !targetRtv || !blitVs_ || !blitPs_ || !blitCb_ || width == 0 || height == 0) return;
+  ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
+  context_->PSSetShaderResources(0, 3, nullSrvs);
+  context_->OMSetRenderTargets(1, &targetRtv, nullptr);
+  context_->OMSetDepthStencilState(dsDisabled_.Get(), 0);
+  const float bf[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+  context_->OMSetBlendState(blendReplace_.Get(), bf, 0xFFFFFFFF);
+  D3D11_VIEWPORT vp = {0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
+  context_->RSSetViewports(1, &vp);
+  context_->RSSetState(rastState_.Get());
+  context_->IASetInputLayout(nullptr);
+  context_->IASetVertexBuffers(0, 0, nullptr, nullptr, nullptr);
+  context_->IASetIndexBuffer(nullptr, DXGI_FORMAT_R32_UINT, 0);
+  context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+  D3D11_MAPPED_SUBRESOURCE mapped = {};
+  if (SUCCEEDED(context_->Map(blitCb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+    BlitCBData cb = {};
+    cb.blitFlags[2] = 1.0f;   // procedural checkerboard mode
+    cb.blitFlags[3] = 16.0f;  // 16 physical px cells (~12-14 logical px)
+    if (darkTheme) {
+      cb.checkerLight[0] = 0x1F / 255.0f; cb.checkerLight[1] = 0x24 / 255.0f; cb.checkerLight[2] = 0x2D / 255.0f; cb.checkerLight[3] = 1.0f;
+      cb.checkerDark[0]  = 0x15 / 255.0f; cb.checkerDark[1]  = 0x19 / 255.0f; cb.checkerDark[2]  = 0x20 / 255.0f; cb.checkerDark[3]  = 1.0f;
+    } else {
+      cb.checkerLight[0] = 0xEB / 255.0f; cb.checkerLight[1] = 0xEE / 255.0f; cb.checkerLight[2] = 0xF5 / 255.0f; cb.checkerLight[3] = 1.0f;
+      cb.checkerDark[0]  = 0xDC / 255.0f; cb.checkerDark[1]  = 0xE1 / 255.0f; cb.checkerDark[2]  = 0xEC / 255.0f; cb.checkerDark[3]  = 1.0f;
+    }
+    std::memcpy(mapped.pData, &cb, sizeof(cb));
+    context_->Unmap(blitCb_.Get(), 0);
+  }
+  context_->VSSetShader(blitVs_.Get(), nullptr, 0);
+  context_->PSSetShader(blitPs_.Get(), nullptr, 0);
+  ID3D11Buffer* bcb = blitCb_.Get();
+  context_->PSSetConstantBuffers(0, 1, &bcb);
+  context_->Draw(3, 0);
+  lastBoundSrv0_ = nullptr;
+}
+
 void LangRigEngine::Rotate2D(float x, float y, float px, float py, float rad, float& outX, float& outY) const {
+  if (std::fabs(rad) < 1e-7f) {
+    outX = x;
+    outY = y;
+    return;
+  }
   const float dx = x - px;
   const float dy = y - py;
   const float c = std::cos(rad);
   const float s = std::sin(rad);
+  outX = px + dx * c - dy * s;
+  outY = py + dx * s + dy * c;
+}
+
+inline void Rotate2DCS(float x, float y, float px, float py, float c, float s, float& outX, float& outY) {
+  const float dx = x - px;
+  const float dy = y - py;
   outX = px + dx * c - dy * s;
   outY = py + dx * s + dy * c;
 }
@@ -3553,6 +3797,15 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
     opacity *= EvaluateAngleOpacity(*part.meta.angleOpacity, p[ParamId::ParamAngleX], p[ParamId::ParamAngleY], true);
   }
 
+  // Zero-opacity unreferenced part skip: skips vertex math on ~15-20 hidden layers once initialized
+  if (opacity <= kMainPassMinOpacity && !part.isReferencedByOther && part.hasValidDeform) {
+    part.liveOpacity = opacity;
+    part.liveLedGlow = ledGlow;
+    part.liveCheekBlush = cheekBlush;
+    part.liveSparkleBoost = sparkleBoost;
+    return;
+  }
+
   const float rootX = part.rootX;
   const float rootY = part.rootY;
   const float boxCx = b.x + b.w * 0.5f;
@@ -3610,7 +3863,216 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
   const float backRelax = manifest_.kinematics.hair.backGravityRelax;
   const float sideRelax = manifest_.kinematics.hair.sideGravityRelax;
 
+  // Hoist loop-invariant per-part trig, anchors, and kinematics OUTSIDE the per-vertex loop!
+  const float sideSign = isLeftPart ? 1.0f : -1.0f;
+  const bool usePrecomp = (part.precompVerts.size() == (base.size() >> 1));
+  const LoadedPart::PrecompVert* precomp = usePrecomp ? part.precompVerts.data() : nullptr;
+
+  // Hoist part-constant rotations & values by role
+  float partRotC = 1.0f, partRotS = 0.0f;
+  float armLiveShX = 0.0f, armLiveShY = 0.0f, armRollC = 1.0f, armRollS = 0.0f;
+  float propBob = 0.0f, propDrift = 0.0f;
+  float hairEffSide1 = 0.0f, hairEffSide2 = 0.0f, hairSideAsym = 1.0f, hairSideParallaxX = 0.76f;
+  float hairEffFront = 0.0f, hairBangsPhaseScale = 1.0f;
+  float hairBackFreeMix = 0.0f, hairBackSway1 = 0.0f, hairBackSway2 = 0.0f;
+  float twSway1 = 0.0f, twSway2 = 0.0f, twOutBreath = 0.0f;
+  float tailPos = 0.0f, tailHeight = 0.0f, tailWag = 0.0f, tailSideSign = 1.0f;
+  float tailFlipProg = 0.0f, tailFlipScaleX = 1.0f, tailFlipSin = 0.0f;
+  float tailEffSway = 0.0f, tailEffBx = 0.0f, tailLocalPos = 0.0f, tailRotBase = 0.0f;
+  float tailTravelCos = 1.0f, tailTravelSin = 0.0f, tailTravelAmp = 0.0f;
+  float earDroopAmt = 0.0f, earPerkAmt = 0.0f, earPerk = 0.0f, earTwitch = 0.0f, earNearScale = 0.0f;
+  float starTwinkle = 1.0f;
+
+  switch (role) {
+    case PartRole::STRAP: {
+      const float r = -p[ParamId::ParamRibbonSway] * 0.05f * pScale;
+      partRotC = std::cos(r); partRotS = std::sin(r);
+      break;
+    }
+    case PartRole::HIP_POUCH: {
+      const float r = -(p[ParamId::ParamSkirtSway] * 0.03f + p[ParamId::ParamRibbonSway] * 0.04f);
+      partRotC = std::cos(r); partRotS = std::sin(r);
+      break;
+    }
+    case PartRole::WAIST_RIBBON: {
+      const float r = -(p[ParamId::ParamSkirtSway] * 0.03f + p[ParamId::ParamRibbonSway] * 0.05f);
+      partRotC = std::cos(r); partRotS = std::sin(r);
+      break;
+    }
+    case PartRole::RIBBON: {
+      const float r = -p[ParamId::ParamRibbonSway] * 0.06f * pScale;
+      partRotC = std::cos(r); partRotS = std::sin(r);
+      break;
+    }
+    case PartRole::TAIL: {
+      tailPos = ClampF(p[ParamId::ParamTailPos], -1.0f, 1.0f);
+      tailHeight = ClampF(p[ParamId::ParamTailHeight], -1.0f, 1.0f);
+      tailWag = Clamp01(p[ParamId::ParamTailWag]);
+      const float tailSide = ClampF(p[ParamId::ParamTailSide], -1.0f, 1.0f);
+      tailSideSign = tailSpine.dirX >= 0.0f ? 1.0f : -1.0f;
+      tailFlipProg = Clamp01(-tailSide * tailSideSign);
+      tailFlipScaleX = tailFlipProg <= 0.0f ? 1.0f : (tailFlipProg >= 1.0f ? -1.0f : std::cos(tailFlipProg * kPi));
+      tailFlipSin = (tailFlipProg > 0.0f && tailFlipProg < 1.0f) ? std::sin(tailFlipProg * kPi) : 0.0f;
+      const float worldXParity = tailFlipScaleX >= 0.0f ? 1.0f : -1.0f;
+      tailEffSway = p[ParamId::ParamTailSway] * worldXParity;
+      tailEffBx = bx * worldXParity;
+      tailLocalPos = tailPos * tailSideSign;
+      tailRotBase = -tailEffSway * 0.14f - tailLocalPos * 0.24f - tailHeight * 0.42f * tailSideSign + tailEffBx * 0.06f;
+      if (fTailTravelActive_) {
+        const float phase = fTimeSec_ * (2.1f + tailWag * 4.2f);
+        tailTravelCos = std::cos(phase);
+        tailTravelSin = std::sin(phase);
+        tailTravelAmp = 2.6f + std::fabs(p[ParamId::ParamTailSway]) * 5.5f + tailWag * 7.5f;
+      }
+      break;
+    }
+    case PartRole::ARM_LIMB: {
+      const float armParam = isLeftArm ? p[ParamId::ParamArmL] : p[ParamId::ParamArmR];
+      const float breathSwing = (breath - 0.5f) * 0.048f * (isLeftArm ? -1.0f : 1.0f);
+      const float physicsSwing = -p[ParamId::ParamSkirtSway] * 0.058f;
+      const float manualSwing = armParam * 0.25f * (isLeftArm ? -1.0f : 1.0f);
+      const float armRot = breathSwing + physicsSwing + manualSwing;
+      partRotC = std::cos(armRot); partRotS = std::sin(armRot);
+      EvalBodyPoint(armShX, armShY, 1.0f, true, armLiveShX, armLiveShY);
+      const float shUw = ClampF((fBodyPivotY_ - armShY) / fUpperSpan_, 0.0f, 1.05f);
+      const float shRollW = std::min(1.0f, 0.32f + 0.68f * shUw);
+      const float shRoll = bzRad * 0.52f * shRollW * (poseSpan_ > 0.0f ? kBodyRollSwing : 1.0f);
+      armRollC = std::cos(shRoll); armRollS = std::sin(shRoll);
+      break;
+    }
+    case PartRole::TWINTAIL: {
+      const float asym = (isLeftPart ? 1.06f : 0.94f) * (1.0f + strandLag * 0.25f);
+      twSway1 = (p[ParamId::ParamHairBack1] * 22.0f + p[ParamId::ParamHairSide1] * 10.0f) * asym * pScale;
+      twSway2 = (p[ParamId::ParamHairBack2] * 48.0f + p[ParamId::ParamHairSide2] * 18.0f) * asym * pScale;
+      twOutBreath = sideSign * (breath * 5.5f + std::fabs(p[ParamId::ParamHairBack2]) * 8.0f) * pScale;
+      const float r = -p[ParamId::ParamHairBack1] * 0.11f * pScale;
+      partRotC = std::cos(r); partRotS = std::sin(r);
+      break;
+    }
+    case PartRole::BUTTERFLY: {
+      const float flutter = ((fSmileL_ + fSmileR_) * 0.5f * 0.1f + p[ParamId::ParamCatEarBounce] * 0.19f) * sideSign;
+      partRotC = std::cos(flutter); partRotS = std::sin(flutter);
+      break;
+    }
+    case PartRole::BACK_HAIR_WARP:
+      hairBackFreeMix = std::min(1.0f, 4.0f * (std::fabs(p[ParamId::ParamHairBack1]) + std::fabs(p[ParamId::ParamHairBack2])));
+      break;
+    case PartRole::HAIR_BACK_STRAND: {
+      const float phaseScale = 1.0f + strandLag * 0.55f;
+      hairBackSway1 = p[ParamId::ParamHairBack1] * 18.0f * phaseScale * pScale;
+      hairBackSway2 = p[ParamId::ParamHairBack2] * 36.0f * phaseScale * pScale;
+      hairBackFreeMix = std::min(1.0f, 4.0f * (std::fabs(p[ParamId::ParamHairBack1]) + std::fabs(p[ParamId::ParamHairBack2])));
+      break;
+    }
+    case PartRole::HAIR_SIDE: {
+      const bool hasSplitSide = isLeftPart
+                                    ? (p[ParamId::ParamHairSideL1] != 0.0f || p[ParamId::ParamHairSideL2] != 0.0f)
+                                    : (p[ParamId::ParamHairSideR1] != 0.0f || p[ParamId::ParamHairSideR2] != 0.0f);
+      hairEffSide1 = hasSplitSide
+                         ? (isLeftPart ? p[ParamId::ParamHairSideL1] : p[ParamId::ParamHairSideR1])
+                         : DampInwardHairSway(p[ParamId::ParamHairSide1], sideSign, 0.22f);
+      hairEffSide2 = hasSplitSide
+                         ? (isLeftPart ? p[ParamId::ParamHairSideL2] : p[ParamId::ParamHairSideR2])
+                         : DampInwardHairSway(p[ParamId::ParamHairSide2], sideSign, 0.22f);
+      hairSideAsym = (isLeftPart ? 1.05f : 0.95f) * (1.0f + strandLag * 0.35f);
+      hairSideParallaxX = 0.76f + axParallax * sideSign * 0.12f;
+      if (!skull_.active) {
+        const float r = -hairEffSide1 * 0.05f * pScale;
+        partRotC = std::cos(r); partRotS = std::sin(r);
+      }
+      break;
+    }
+    case PartRole::HAIR_BANGS:
+      hairBangsPhaseScale = 1.0f + strandLag * 0.4f;
+      hairEffFront = DampInwardHairSway(p[ParamId::ParamHairFront], part.sideSign, 0.24f);
+      break;
+    case PartRole::CAT_EAR:
+    case PartRole::HEAD_FIN: {
+      const float earPose = ClampF(isLeftPart ? p[ParamId::ParamEarL] : p[ParamId::ParamEarR], -1.0f, 1.0f);
+      earTwitch = ClampF(isLeftPart ? p[ParamId::ParamEarTwitchL] : p[ParamId::ParamEarTwitchR], -1.2f, 1.2f);
+      earDroopAmt = earPose < 0.0f ? -earPose : 0.0f;
+      earPerkAmt = earPose > 0.0f ? earPose : 0.0f;
+      earPerk = ((fSmileL_ + fSmileR_) * 0.5f * 0.12f + p[ParamId::ParamCatEarBounce] * 0.17f) * sideSign;
+      earNearScale = -fAx_ * fHead9AxisParallaxScale_ * sideSign;
+      if (skull_.active && role == PartRole::CAT_EAR) {
+        SkullSurface& sk = gTlsSkull ? *gTlsSkull : skull_;
+        sk.AnchorAt(finRootX, finRootY, kCatEarSeat);
+      }
+      break;
+    }
+    case PartRole::MAID_HEADDRESS: {
+      if (!part.isBowHead) {
+        const float r = p[ParamId::ParamCatEarBounce] * 0.025f;
+        partRotC = std::cos(r); partRotS = std::sin(r);
+      } else if (part.sideSign != 0.0f) {
+        const float r = p[ParamId::ParamCatEarBounce] * 0.08f * part.sideSign;
+        partRotC = std::cos(r); partRotS = std::sin(r);
+      }
+      break;
+    }
+    case PartRole::EYE_STARRY: {
+      starTwinkle = 0.62f + 0.08f * std::sin(fTimeSec_ * 5.2f + (isLeftPart ? 0.8f : 0.0f));
+      const float starRot = std::sin(fTimeSec_ * 2.4f + (isLeftPart ? 0.5f : 0.0f)) * 0.07f;
+      partRotC = std::cos(starRot); partRotS = std::sin(starRot);
+      break;
+    }
+    case PartRole::BROW: {
+      const float browAngle = isLeftPart ? p[ParamId::ParamBrowLAngle] : p[ParamId::ParamBrowRAngle];
+      const float r = browAngle * 0.22f * (isLeftPart ? -1.0f : 1.0f);
+      partRotC = std::cos(r); partRotS = std::sin(r);
+      break;
+    }
+    case PartRole::AHOGE: {
+      const float r = p[ParamId::ParamAhoge] * 0.36f * pScale;
+      partRotC = std::cos(r); partRotS = std::sin(r);
+      break;
+    }
+    case PartRole::PROP_HEAD: {
+      const float r = p[ParamId::ParamAhoge] * 0.045f;
+      partRotC = std::cos(r); partRotS = std::sin(r);
+      break;
+    }
+    case PartRole::PROP_SHOULDER: {
+      propBob = std::sin(fTimeSec_ * 2.0f + part.hashPhase * 3.1f) * 2.2f - fBreath_ * 2.4f;
+      const float tilt = std::sin(fTimeSec_ * 1.6f + part.hashPhase * 2.6f) * 0.024f * (part.sideSign != 0.0f ? part.sideSign : 1.0f);
+      partRotC = std::cos(tilt); partRotS = std::sin(tilt);
+      break;
+    }
+    case PartRole::PROP_HAND: {
+      const bool isRightHand = rootX < fHeadBase0X_;
+      const float armSwing = isRightHand ? p[ParamId::ParamArmR] : p[ParamId::ParamArmL];
+      propBob = std::sin(fTimeSec_ * 2.2f + part.hashPhase * 3.1f) * 3.4f - fBreath_ * 3.2f - std::fabs(armSwing) * 4.0f;
+      propDrift = std::cos(fTimeSec_ * 1.5f + part.hashPhase * 2.4f) * 2.2f + p[ParamId::ParamRibbonSway] * 5.0f + armSwing * 10.0f;
+      const float tilt = armSwing * 0.14f + std::sin(fTimeSec_ * 1.8f + part.hashPhase * 3.0f) * 0.028f;
+      partRotC = std::cos(tilt); partRotS = std::sin(tilt);
+      break;
+    }
+    case PartRole::PROP_FLOAT: {
+      propBob = std::sin(fTimeSec_ * 2.4f + part.hashPhase * 4.2f) * 5.2f;
+      propDrift = std::cos(fTimeSec_ * 1.6f + part.hashPhase * 2.8f) * 2.4f;
+      const float tilt = std::sin(fTimeSec_ * 1.9f + part.hashPhase * 3.5f) * 0.042f + fAzRad_ * 0.25f;
+      partRotC = std::cos(tilt); partRotS = std::sin(tilt);
+      break;
+    }
+    default:
+      break;
+  }
+
+  const float neckJoinGain =
+      (manifest_.faceTurn.has_value() && manifest_.faceTurn->hasNeckJoin && poseSpan_ > 0.0f &&
+       (role == PartRole::BODY_INNER || role == PartRole::NECK_SHADOW || role == PartRole::FACE_BASE))
+          ? std::min(1.0f, 6.0f * (std::fabs(fAx_) + std::fabs(fAy_) + std::fabs(fAzRad_)))
+          : 0.0f;
+  const bool applyNeckJoin = (neckJoinGain > 1e-6f);
+  const bool bodyOuterNeckActive = (role == PartRole::BODY_INNER && manifest_.faceTurn.has_value() &&
+                                    manifest_.faceTurn->hasNeckJoin && poseSpan_ > 0.0f && std::fabs(fAzRad_) > 1e-6f);
+  const float bodyOuterAz = bodyOuterNeckActive ? std::min(1.0f, std::fabs(fAzRad_) * 4.0f) : 0.0f;
+  const bool hasBustOffset = bustSoft || (bustRigidDx != 0.0f) || (bustRigidDy != 0.0f);
+  const float bodyBreathMul = breath * 4.8f;
+  const float bodyGenericBreathMul = breath * 3.8f;
+
   for (size_t i = 0; i < base.size(); i += 2) {
+    const size_t vi = i >> 1;
     const float bx0 = base[i];
     const float by0 = base[i + 1];
     const float u = uvs[i];
@@ -3644,17 +4106,19 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
         case PartRole::BODY_INNER: {
           if (by0 < fNeckCollarY_) {
             ApplyNeckDeform(x, y, x, y);
-            if (manifest_.faceTurn.has_value() && manifest_.faceTurn->hasNeckJoin && poseSpan_ > 0.0f) {
-              const float outer = std::min(1.0f, std::fabs(fAzRad_) * 4.0f) *
-                                  Clamp01((std::fabs(bx0 - fNeckBase0X_) / poseSpan_ - 0.65f) / 1.15f);
-              float tx = 0.0f, ty = 0.0f;
-              EvalBodyPoint(bx0, by0, 1.0f, true, tx, ty);
-              x += (tx - x) * outer;
-              y += (ty - y) * outer;
+            if (bodyOuterNeckActive) {
+              const float outer = bodyOuterAz * (precomp ? precomp[vi].w2
+                                                         : Clamp01((std::fabs(bx0 - fNeckBase0X_) / poseSpan_ - 0.65f) / 1.15f));
+              if (outer > 0.0f) {
+                float tx = 0.0f, ty = 0.0f;
+                EvalBodyPoint(bx0, by0, 1.0f, true, tx, ty);
+                x += (tx - x) * outer;
+                y += (ty - y) * outer;
+              }
             }
           } else {
-            const float chestBell = std::sin(Clamp01((by0 - fChestTopY_) / 240.0f) * kPi);
-            x += (u - 0.5f) * chestBell * breath * 4.8f;
+            const float chestBell = precomp ? precomp[vi].w1 : std::sin(Clamp01((by0 - fChestTopY_) / 240.0f) * kPi);
+            x += (u - 0.5f) * chestBell * bodyBreathMul;
             EvalBodyPoint(x, y, 1.0f, true, x, y);
           }
           break;
@@ -3663,15 +4127,15 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
           if (part.isNeckSubPart && by0 < fNeckCollarY_) {
             ApplyNeckDeform(x, y, x, y);
           } else {
-            const float chestBell = std::sin(Clamp01(v) * kPi);
-            x += (u - 0.5f) * chestBell * breath * 3.8f;
+            const float chestBell = precomp ? precomp[vi].w1 : std::sin(Clamp01(v) * kPi);
+            x += (u - 0.5f) * chestBell * bodyGenericBreathMul;
             EvalBodyPoint(x, y, 1.0f, true, x, y);
           }
           break;
         }
         case PartRole::JACKET_TORSO: {
           const float lapelSpread = (u - 0.5f) * (breath * 7.8f + std::fabs(bx) * 3.5f) * (0.35f + v * 0.65f);
-          const float hemFloat = p[ParamId::ParamSkirtSway] * 7.0f * v * std::sqrt(std::max(0.0f, v));
+          const float hemFloat = p[ParamId::ParamSkirtSway] * 7.0f * (precomp ? precomp[vi].w1 : (v * std::sqrt(std::max(0.0f, v))));
           x += lapelSpread + hemFloat;
           EvalBodyPoint(x, y, 1.1f, true, x, y);
           break;
@@ -3698,13 +4162,13 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
               y -= std::fabs(p[ParamId::ParamSkirtSway]) * 3.5f * extraV * pScale;
             }
             if (part.isSkirtRibbon) {
-              const float tipPow = v * std::sqrt(std::max(0.0f, v));
+              const float tipPow = precomp ? precomp[vi].w2 : (v * std::sqrt(std::max(0.0f, v)));
               x += p[ParamId::ParamRibbonSway] * 10.0f * tipPow * pScale;
               y -= std::fabs(p[ParamId::ParamRibbonSway]) * 2.5f * tipPow * pScale;
             }
           } else {
-            const float midW = std::sin(v * kPi * 0.85f);
-            const float tipPow = v * std::sqrt(std::max(0.0f, v));
+            const float midW = precomp ? precomp[vi].w1 : std::sin(v * kPi * 0.85f);
+            const float tipPow = precomp ? precomp[vi].w2 : (v * std::sqrt(std::max(0.0f, v)));
             x += (p[ParamId::ParamSkirtSway] * (18.0f * midW + 26.0f * tipPow) +
                   p[ParamId::ParamRibbonSway] * 8.0f * tipPow) * pScale;
             y -= std::fabs(p[ParamId::ParamSkirtSway]) * 5.2f * tipPow * pScale;
@@ -3713,102 +4177,90 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
           break;
         }
         case PartRole::STRAP: {
-          const float tipPow = std::pow(std::max(0.0f, v), 1.55f);
-          x += (p[ParamId::ParamRibbonSway] * 22.0f * tipPow + (isLeftPart ? 1.0f : -1.0f) * breath * 2.2f * tipPow) * pScale;
+          const float tipPow = precomp ? precomp[vi].w1 : std::pow(std::max(0.0f, v), 1.55f);
+          x += (p[ParamId::ParamRibbonSway] * 22.0f * tipPow + sideSign * breath * 2.2f * tipPow) * pScale;
           y -= std::fabs(p[ParamId::ParamRibbonSway]) * 4.5f * tipPow * pScale;
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, rootX, rootY, -p[ParamId::ParamRibbonSway] * 0.05f * pScale, rx, ry);
+          Rotate2DCS(x, y, rootX, rootY, partRotC, partRotS, rx, ry);
           EvalBodyPoint(rx, ry, 1.14f, true, x, y);
           break;
         }
         case PartRole::HIP_POUCH: {
-          const float pouchW = std::min(1.0f, v / 0.42f);
-          const float ribEx = std::pow(std::max(0.0f, (v - 0.32f) / 0.68f), 1.45f);
+          const float pouchW = precomp ? precomp[vi].w1 : std::min(1.0f, v / 0.42f);
+          const float ribEx = precomp ? precomp[vi].w2 : std::pow(std::max(0.0f, (v - 0.32f) / 0.68f), 1.45f);
           x += p[ParamId::ParamSkirtSway] * 14.0f * pouchW + p[ParamId::ParamRibbonSway] * 32.0f * ribEx;
           y -= std::fabs(p[ParamId::ParamRibbonSway]) * 5.5f * ribEx;
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, rootX, rootY, -(p[ParamId::ParamSkirtSway] * 0.03f + p[ParamId::ParamRibbonSway] * 0.04f), rx, ry);
+          Rotate2DCS(x, y, rootX, rootY, partRotC, partRotS, rx, ry);
           EvalBodyPoint(rx, ry, 1.12f, true, x, y);
           break;
         }
         case PartRole::WAIST_RIBBON: {
-          const float midW = std::sin(v * kPi * 0.85f);
-          const float tipPow = std::pow(std::max(0.0f, (v - 0.16f) / 0.84f), 1.45f);
+          const float midW = precomp ? precomp[vi].w1 : std::sin(v * kPi * 0.85f);
+          const float tipPow = precomp ? precomp[vi].w2 : std::pow(std::max(0.0f, (v - 0.16f) / 0.84f), 1.45f);
           x += (p[ParamId::ParamSkirtSway] * 16.0f * midW + p[ParamId::ParamRibbonSway] * 38.0f * tipPow + breath * 3.0f * tipPow) *
                (1.0f + strandLag * 0.25f);
           y -= std::fabs(p[ParamId::ParamRibbonSway]) * 7.5f * tipPow;
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, rootX, rootY, -(p[ParamId::ParamSkirtSway] * 0.03f + p[ParamId::ParamRibbonSway] * 0.05f), rx, ry);
+          Rotate2DCS(x, y, rootX, rootY, partRotC, partRotS, rx, ry);
           EvalBodyPoint(rx, ry, 1.09f, true, x, y);
           break;
         }
         case PartRole::RIBBON: {
-          const float tipPow = std::pow(std::max(0.0f, v), 1.35f);
-          x += (std::sin(v * kPi) * p[ParamId::ParamSkirtSway] * 10.0f + p[ParamId::ParamRibbonSway] * 34.0f * tipPow) *
+          const float sinV = precomp ? precomp[vi].w1 : std::sin(v * kPi);
+          const float tipPow = precomp ? precomp[vi].w2 : std::pow(std::max(0.0f, v), 1.35f);
+          x += (sinV * p[ParamId::ParamSkirtSway] * 10.0f + p[ParamId::ParamRibbonSway] * 34.0f * tipPow) *
                pScale * (1.0f + strandLag * 0.25f);
           y -= std::fabs(p[ParamId::ParamRibbonSway]) * 6.5f * tipPow * pScale;
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, rootX, rootY, -p[ParamId::ParamRibbonSway] * 0.06f * pScale, rx, ry);
+          Rotate2DCS(x, y, rootX, rootY, partRotC, partRotS, rx, ry);
           EvalBodyPoint(rx, ry, 0.96f, true, x, y);
           break;
         }
         case PartRole::TAIL: {
-          const float tailPos = ClampF(p[ParamId::ParamTailPos], -1.0f, 1.0f);
-          const float tailHeight = ClampF(p[ParamId::ParamTailHeight], -1.0f, 1.0f);
-          const float tailWag = Clamp01(p[ParamId::ParamTailWag]);
-          const float tailSide = ClampF(p[ParamId::ParamTailSide], -1.0f, 1.0f);
-          const float tailSideSign = tailSpine.dirX >= 0.0f ? 1.0f : -1.0f;
-          const float flipProgress = Clamp01(-tailSide * tailSideSign);
-          const float flipScaleX = flipProgress <= 0.0f ? 1.0f : (flipProgress >= 1.0f ? -1.0f : std::cos(flipProgress * kPi));
-          const float worldXParity = flipScaleX >= 0.0f ? 1.0f : -1.0f;
-          const float effTailSway = p[ParamId::ParamTailSway] * worldXParity;
-          const float effBx = bx * worldXParity;
-          const float localPos = tailPos * tailSideSign;
-          const float proj = (x - tailSpine.rootX) * tailSpine.dirX + (y - tailSpine.rootY) * tailSpine.dirY;
-          const float s = Clamp01(proj / tailSpine.maxProj);
-          const float wave1 = std::sin(s * kPi * 1.15f);
-          const float sTip = std::pow(s, 1.55f);
-          const float wagSpeed = 2.1f + tailWag * 4.2f;
-          const float travelingWave = fTailTravelActive_
-                                          ? std::sin(s * kPi * 1.75f - fTimeSec_ * wagSpeed) *
-                                                (2.6f + std::fabs(p[ParamId::ParamTailSway]) * 5.5f + tailWag * 7.5f) * s
-                                          : 0.0f;
-          const float amp1 = (effTailSway * 22.0f + localPos * 18.0f + effBx * 8.0f) * wave1;
-          const float amp2 = (effTailSway * 40.0f + localPos * 46.0f - effBx * 10.0f) * sTip;
+          float s, wave1, sTip, travelingWave;
+          if (precomp && !hasBustOffset) {
+            const auto& pv = precomp[vi];
+            s = pv.extra;
+            wave1 = pv.w1;
+            sTip = pv.w2;
+            travelingWave = fTailTravelActive_
+                                ? ((pv.extra2 * tailTravelCos - pv.extra3 * tailTravelSin) * tailTravelAmp * s)
+                                : 0.0f;
+          } else {
+            const float proj = (x - tailSpine.rootX) * tailSpine.dirX + (y - tailSpine.rootY) * tailSpine.dirY;
+            s = Clamp01(proj / tailSpine.maxProj);
+            wave1 = std::sin(s * kPi * 1.15f);
+            sTip = std::pow(s, 1.55f);
+            travelingWave = fTailTravelActive_
+                                ? std::sin(s * kPi * 1.75f - fTimeSec_ * (2.1f + tailWag * 4.2f)) * tailTravelAmp * s
+                                : 0.0f;
+          }
+          const float amp1 = (tailEffSway * 22.0f + tailLocalPos * 18.0f + tailEffBx * 8.0f) * wave1;
+          const float amp2 = (tailEffSway * 40.0f + tailLocalPos * 46.0f - tailEffBx * 10.0f) * sTip;
           const float dispPerp = amp1 + amp2 + travelingWave;
           const float dispSpine = -std::fabs(p[ParamId::ParamTailSway]) * 6.5f * sTip -
                                   std::fabs(tailPos) * 4.0f * sTip + (breath - 0.5f) * 3.5f * s;
-          x += tailSpine.perpX * dispPerp + tailSpine.dirX * dispSpine + localPos * 20.0f;
+          x += tailSpine.perpX * dispPerp + tailSpine.dirX * dispSpine + tailLocalPos * 20.0f;
           y += tailSpine.perpY * dispPerp + tailSpine.dirY * dispSpine - tailHeight * (12.0f + 24.0f * sTip);
-          const float rotBase = -effTailSway * 0.14f - localPos * 0.24f - tailHeight * 0.42f * tailSideSign + effBx * 0.06f;
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, tailSpine.rootX, tailSpine.rootY, rotBase * std::min(1.0f, s * 1.35f), rx, ry);
-          if (flipProgress > 0.0f) {
-            rx = tailSpine.centerX + (rx - tailSpine.centerX) * flipScaleX;
-            if (flipProgress < 1.0f) ry += std::sin(flipProgress * kPi) * 14.0f * std::min(1.0f, s * 1.25f);
+          Rotate2D(x, y, tailSpine.rootX, tailSpine.rootY, tailRotBase * std::min(1.0f, s * 1.35f), rx, ry);
+          if (tailFlipProg > 0.0f) {
+            rx = tailSpine.centerX + (rx - tailSpine.centerX) * tailFlipScaleX;
+            if (tailFlipProg < 1.0f) ry += tailFlipSin * 14.0f * std::min(1.0f, s * 1.25f);
           }
           EvalBodyPoint(rx, ry, 0.92f, true, x, y);
           break;
         }
         case PartRole::ARM_LIMB: {
-          const float armParam = isLeftArm ? p[ParamId::ParamArmL] : p[ParamId::ParamArmR];
-          const float breathSwing = (breath - 0.5f) * 0.048f * (isLeftArm ? -1.0f : 1.0f);
-          const float physicsSwing = -p[ParamId::ParamSkirtSway] * 0.058f;
-          const float manualSwing = armParam * 0.25f * (isLeftArm ? -1.0f : 1.0f);
-          const float armV = Clamp01((by0 - armTopY) / armH);
-          x += p[ParamId::ParamRibbonSway] * 9.5f * std::pow(armV, 1.65f);
+          x += p[ParamId::ParamRibbonSway] * 9.5f * (precomp ? precomp[vi].w1 : std::pow(Clamp01((by0 - armTopY) / armH), 1.65f));
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, armShX, armShY, breathSwing + physicsSwing + manualSwing, rx, ry);
+          Rotate2DCS(x, y, armShX, armShY, partRotC, partRotS, rx, ry);
           const float armLocalX = rx - armShX, armLocalY = ry - armShY;
-          float liveShX = 0.0f, liveShY = 0.0f;
-          EvalBodyPoint(armShX, armShY, 1.0f, true, liveShX, liveShY);
-          const float shUw = ClampF((fBodyPivotY_ - armShY) / fUpperSpan_, 0.0f, 1.05f);
-          const float shRollW = std::min(1.0f, 0.32f + 0.68f * shUw);
-          const float shRoll = bzRad * 0.52f * shRollW * (poseSpan_ > 0.0f ? kBodyRollSwing : 1.0f);
           float tx = 0.0f, ty = 0.0f;
-          Rotate2D(armLocalX, armLocalY, 0.0f, 0.0f, shRoll, tx, ty);
-          x = liveShX + tx;
-          y = liveShY + ty;
+          Rotate2DCS(armLocalX, armLocalY, 0.0f, 0.0f, armRollC, armRollS, tx, ty);
+          x = armLiveShX + tx;
+          y = armLiveShY + ty;
           break;
         }
         case PartRole::LOWER_BODY: {
@@ -3835,27 +4287,20 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
           break;
         }
         case PartRole::TWINTAIL: {
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
-          const float midW = std::sin(v * kPi * 0.9f);
-          const float tipW = std::pow(std::max(0.0f, v), 1.65f);
-          const float asym = (isLeftPart ? 1.06f : 0.94f) * (1.0f + strandLag * 0.25f);
-          const float sway1 = (p[ParamId::ParamHairBack1] * 22.0f + p[ParamId::ParamHairSide1] * 10.0f) * asym * pScale;
-          const float sway2 = (p[ParamId::ParamHairBack2] * 48.0f + p[ParamId::ParamHairSide2] * 18.0f) * asym * pScale;
-          const float outwardBreath = sideSign * (breath * 5.5f + std::fabs(p[ParamId::ParamHairBack2]) * 8.0f) * tipW * pScale;
-          x += sway1 * midW + sway2 * tipW + outwardBreath;
-          y -= std::fabs(sway2) * 0.14f * tipW;
+          const float midW = precomp ? precomp[vi].w1 : std::sin(v * kPi * 0.9f);
+          const float tipW = precomp ? precomp[vi].w2 : std::pow(std::max(0.0f, v), 1.65f);
+          x += twSway1 * midW + twSway2 * tipW + twOutBreath * tipW;
+          y -= std::fabs(twSway2) * 0.14f * tipW;
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, rootX, rootY, -p[ParamId::ParamHairBack1] * 0.11f * pScale, rx, ry);
+          Rotate2DCS(x, y, rootX, rootY, partRotC, partRotS, rx, ry);
           ApplyHeadTransform(rx, ry, -0.34f + axParallax * sideSign * 0.08f + part.hashPhase * 0.03f, -0.22f, 0.045f, false, x, y);
           break;
         }
         case PartRole::BUTTERFLY: {
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
-          const float flutter = ((fSmileL_ + fSmileR_) * 0.5f * 0.1f + p[ParamId::ParamCatEarBounce] * 0.19f) * sideSign;
           x = rootX + (x - rootX) * (1.0f + p[ParamId::ParamCatEarBounce] * 0.06f);
           y = rootY + (y - rootY) * (1.0f + std::fabs(p[ParamId::ParamCatEarBounce]) * 0.04f);
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, rootX, rootY, flutter, rx, ry);
+          Rotate2DCS(x, y, rootX, rootY, partRotC, partRotS, rx, ry);
           ApplyHeadTransform(rx, ry, -0.22f, 0.06f, 0.05f, false, x, y);
           break;
         }
@@ -3865,87 +4310,79 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
             EvalCubicWarpDelta(u, v, backHairWarpDx_, backHairWarpDy_, wdx, wdy);
             x += wdx * pScale;
             y += wdy * pScale;
-            if (skull_.active) {
-              const float free = 1.0f - (1.0f - skull_.StrandWeight(bx0, by0)) *
-                                            std::min(1.0f, 4.0f * (std::fabs(p[ParamId::ParamHairBack1]) + std::fabs(p[ParamId::ParamHairBack2])));
+            if (skull_.active && hairBackFreeMix > 0.0f) {
+              const float free = 1.0f - (1.0f - skull_.StrandWeight(bx0, by0)) * hairBackFreeMix;
               x = bx0 + (x - bx0) * free;
               y = by0 + (y - by0) * free;
             }
           }
-          ApplyHairTransform(x, y, ComputeHairRootWeight(anchors_.hairRoots, by0, v), -0.45f, -0.32f, 0.04f, x, y);
+          const float rootW = precomp ? precomp[vi].hairRootW : ComputeHairRootWeight(anchors_.hairRoots, by0, v);
+          ApplyHairTransform(x, y, rootW, -0.45f, -0.32f, 0.04f, x, y);
           RelaxHair(by0, backRelax, true, x, y);
           break;
         }
         case PartRole::HAIR_BACK_STRAND: {
-          const float gv = anchors_.hasBackHairBounds ? Clamp01((by0 - anchors_.backHairTopY) / anchors_.backHairH) : v;
-          const float midW = std::sin(gv * kPi * 0.88f);
-          const float tipW = std::pow(gv, 1.6f);
-          const float phaseScale = 1.0f + strandLag * 0.55f;
-          const float sway1 = p[ParamId::ParamHairBack1] * 18.0f * phaseScale * pScale;
-          const float sway2 = p[ParamId::ParamHairBack2] * 36.0f * phaseScale * pScale;
+          const float midW = precomp ? precomp[vi].w1 : std::sin((anchors_.hasBackHairBounds ? Clamp01((by0 - anchors_.backHairTopY) / anchors_.backHairH) : v) * kPi * 0.88f);
+          const float tipW = precomp ? precomp[vi].w2 : std::pow((anchors_.hasBackHairBounds ? Clamp01((by0 - anchors_.backHairTopY) / anchors_.backHairH) : v), 1.6f);
           const float sideSpread = ((bx0 - fHeadBase0X_) / 220.0f) * breath * 5.0f * tipW * pScale;
-          x += sway1 * midW + sway2 * tipW + sideSpread;
-          y -= std::fabs(sway2) * 0.15f * tipW;
-          if (skull_.active) {
-            const float free = 1.0f - (1.0f - skull_.StrandWeight(bx0, by0)) *
-                                          std::min(1.0f, 4.0f * (std::fabs(p[ParamId::ParamHairBack1]) + std::fabs(p[ParamId::ParamHairBack2])));
+          x += hairBackSway1 * midW + hairBackSway2 * tipW + sideSpread;
+          y -= std::fabs(hairBackSway2) * 0.15f * tipW;
+          if (skull_.active && hairBackFreeMix > 0.0f) {
+            const float free = 1.0f - (1.0f - skull_.StrandWeight(bx0, by0)) * hairBackFreeMix;
             x = bx0 + (x - bx0) * free;
             y = by0 + (y - by0) * free;
           }
-          ApplyHairTransform(x, y, ComputeHairRootWeight(anchors_.hairRoots, by0, gv), -0.45f, -0.32f, 0.04f, x, y);
+          const float rootW = precomp ? precomp[vi].hairRootW : ComputeHairRootWeight(anchors_.hairRoots, by0, v);
+          ApplyHairTransform(x, y, rootW, -0.45f, -0.32f, 0.04f, x, y);
           RelaxHair(by0, backRelax, true, x, y);
           break;
         }
         case PartRole::CAT_EAR:
         case PartRole::HEAD_FIN: {
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
-          const float earPose = ClampF(isLeftPart ? p[ParamId::ParamEarL] : p[ParamId::ParamEarR], -1.0f, 1.0f);
-          const float earTwitch = ClampF(isLeftPart ? p[ParamId::ParamEarTwitchL] : p[ParamId::ParamEarTwitchR], -1.2f, 1.2f);
-          const float earSpan = std::max(48.0f, poseSpan_ > 0.0f ? poseSpan_ * 1.45f : 92.0f);
-          const float tipT = std::min(1.25f, std::hypot(x - finRootX, y - finRootY) / earSpan);
-          const float droopAmt = earPose < 0.0f ? -earPose : 0.0f;
-          const float perkAmt = earPose > 0.0f ? earPose : 0.0f;
-          const float perk = ((fSmileL_ + fSmileR_) * 0.5f * 0.12f + p[ParamId::ParamCatEarBounce] * 0.17f) * sideSign;
+          const float tipT = (precomp && !hasBustOffset)
+                                 ? precomp[vi].w2
+                                 : std::min(1.25f, std::hypot(x - finRootX, y - finRootY) / std::max(48.0f, poseSpan_ > 0.0f ? poseSpan_ * 1.45f : 92.0f));
           const float manualEarRot =
-              (droopAmt * (0.46f + 0.34f * tipT * tipT) - perkAmt * 0.24f +
+              (earDroopAmt * (0.46f + 0.34f * tipT * tipT) - earPerkAmt * 0.24f +
                earTwitch * 0.36f * (0.52f + 0.58f * tipT)) * sideSign;
-          const float squash = 1.0f + p[ParamId::ParamCatEarBounce] * 0.055f + perkAmt * 0.065f * tipT - earTwitch * 0.045f;
+          const float squash = 1.0f + p[ParamId::ParamCatEarBounce] * 0.055f + earPerkAmt * 0.065f * tipT - earTwitch * 0.045f;
           y = finRootY + (y - finRootY) * squash;
           const float flex = (skull_.active && role == PartRole::CAT_EAR)
                                  ? Clamp01((finRootY - by0) / poseSpan_)
                                  : 1.0f;
           y = by0 + (y - by0) * flex;
           if (skull_.active && role == PartRole::CAT_EAR) {
-            const float nearFactor = -fAx_ * fHead9AxisParallaxScale_ * sideSign * flex;
+            const float nearFactor = earNearScale * flex;
             x += (x - finRootX) * nearFactor * 0.14f;
             y += (y - finRootY) * nearFactor * 0.085f;
           }
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, finRootX, finRootY, (perk + manualEarRot) * flex, rx, ry);
+          Rotate2D(x, y, finRootX, finRootY, (earPerk + manualEarRot) * flex, rx, ry);
           x = finRootX + (rx - finRootX) * (1.0f + axParallax * sideSign * 0.09f);
-          y = ry + droopAmt * 7.5f * tipT * tipT * flex;
-          if (skull_.active && role == PartRole::CAT_EAR) skull_.AnchorAt(finRootX, finRootY, kCatEarSeat);
+          y = ry + earDroopAmt * 7.5f * tipT * tipT * flex;
           ApplyHeadTransform(x, y, -0.14f, 0.1f, 0.05f, false, x, y);
-          skull_.ClearAnchor();
           break;
         }
         case PartRole::MAID_HEADDRESS: {
-          const float edgeFlex = std::pow(std::fabs(u - 0.5f) * 2.0f, 1.4f);
+          const float edgeFlex = precomp ? precomp[vi].w1 : std::pow(std::fabs(u - 0.5f) * 2.0f, 1.4f);
           float rx = 0.0f, ry = 0.0f;
           if (part.isBowHead) {
-            const float wingSide = part.sideSign != 0.0f ? part.sideSign : (u < 0.5f ? -1.0f : 1.0f);
             x = rootX + (x - rootX) * (1.0f + p[ParamId::ParamCatEarBounce] * 0.045f);
             y += p[ParamId::ParamCatEarBounce] * 2.6f * edgeFlex;
-            Rotate2D(x, y, rootX, rootY, p[ParamId::ParamCatEarBounce] * 0.08f * wingSide, rx, ry);
+            if (part.sideSign != 0.0f) {
+              Rotate2DCS(x, y, rootX, rootY, partRotC, partRotS, rx, ry);
+            } else {
+              const float wingSide = u < 0.5f ? -1.0f : 1.0f;
+              Rotate2D(x, y, rootX, rootY, p[ParamId::ParamCatEarBounce] * 0.08f * wingSide, rx, ry);
+            }
           } else {
             y += p[ParamId::ParamCatEarBounce] * 2.0f * edgeFlex - breath * 1.0f * (1.0f - v);
-            Rotate2D(x, y, hdRootX, hdRootY, p[ParamId::ParamCatEarBounce] * 0.025f, rx, ry);
+            Rotate2DCS(x, y, hdRootX, hdRootY, partRotC, partRotS, rx, ry);
           }
           ApplyHeadTransform(rx, ry, kCrownDepthX, kCrownDepthY, kCrownPerspective, false, x, y);
           break;
         }
         case PartRole::EAR: {
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
           x = rootX + (x - rootX) * std::max(0.62f, 1.0f + axParallax * sideSign * 0.2f);
           ApplyHeadTransform(x, y, -0.32f, -0.18f, 0.04f, false, x, y);
           break;
@@ -3953,8 +4390,9 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
         case PartRole::FACE_BASE: {
           float wdx = 0.0f, wdy = 0.0f;
           EvalCubicWarpDelta(u, v, faceWarpDx_, faceWarpDy_, wdx, wdy);
-          const float chinLock =
-              1.0f - std::pow(std::max(0.0f, (v - chinStart) / std::max(0.05f, 1.0f - chinStart)), 1.5f) * chinStr;
+          const float chinLock = precomp
+                                     ? precomp[vi].w1
+                                     : (1.0f - std::pow(std::max(0.0f, (v - chinStart) / std::max(0.05f, 1.0f - chinStart)), 1.5f) * chinStr);
           ApplyHeadTransform(x + wdx, y + wdy, 0.42f * chinLock, 0.36f * chinLock, 0.055f, false, x, y);
           break;
         }
@@ -3987,7 +4425,6 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
           if (smile > 0.01f && v > 0.50f) {
             y -= smile * 4.2f * EvalBezierPath1D(u, 0.0f, 1.0f, 1.0f, 0.0f) * ((v - 0.50f) / 0.50f);
           }
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
           x = boxCx + (x - boxCx) * (1.0f - std::max(0.0f, -axParallax * sideSign) * 0.10f);
           ApplyHeadTransform(x, y, 0.72f, 0.68f, 0.05f, true, x, y);
           break;
@@ -4008,7 +4445,6 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
                                            : (1.0f - p[ParamId::ParamEyeJellyX] * 0.028f + p[ParamId::ParamEyeJellyY] * 0.042f);
           x = boxCx + (x - boxCx) * pupilScale * jSqX + gX;
           y = boxCy + (y - boxCy) * pupilScale * jSqY + gY;
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
           x = boxCx + (x - boxCx) * (1.0f - std::max(0.0f, -axParallax * sideSign) * 0.09f);
           ApplyHeadTransform(x, y, 0.74f, 0.69f, 0.05f, true, x, y);
           break;
@@ -4025,7 +4461,6 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
           const float jSqY = 1.0f - p[ParamId::ParamEyeJellyX] * 0.030f + p[ParamId::ParamEyeJellyY] * 0.046f;
           x = boxCx + (x - boxCx) * bScale * (1.0f - std::fabs(eyeBallX) * 0.08f) * jSqX + gX;
           y = boxCy + (y - boxCy) * bScale * (1.0f - std::fabs(eyeBallY) * 0.06f) * jSqY + gY;
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
           x = boxCx + (x - boxCx) * (1.0f - std::max(0.0f, -axParallax * sideSign) * 0.09f);
           ApplyHeadTransform(x, y, 0.74f, 0.69f, 0.05f, true, x, y);
           break;
@@ -4038,7 +4473,6 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
                            p[ParamId::ParamEyeJellyY] * 3.0f * std::max(0.55f, anchors_.eyeGazeScaleY);
           x = boxCx + (x - boxCx) * (1.0f + (1.0f - std::min(1.0f, open)) * 0.18f) + gX;
           y = boxCy + (y - boxCy) * (0.68f + std::min(1.0f, open) * 0.32f) + gY;
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
           x = boxCx + (x - boxCx) * (1.0f - std::max(0.0f, -axParallax * sideSign) * 0.09f);
           ApplyHeadTransform(x, y, 0.76f, 0.70f, 0.05f, true, x, y);
           break;
@@ -4048,23 +4482,19 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
                p[ParamId::ParamEyeJellyX] * 1.8f * std::max(0.55f, anchors_.eyeGazeScaleX);
           y += -eyeBallY * eg.highlightSubY * anchors_.eyeGazeScaleY +
                p[ParamId::ParamEyeJellyY] * 2.2f * std::max(0.55f, anchors_.eyeGazeScaleY);
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
           x = boxCx + (x - boxCx) * (1.0f - std::max(0.0f, -axParallax * sideSign) * 0.09f);
           ApplyHeadTransform(x, y, 0.75f, 0.70f, 0.05f, true, x, y);
           break;
         }
         case PartRole::EYE_STARRY: {
-          const float twinkle = 0.62f + 0.08f * std::sin(fTimeSec_ * 5.2f + (isLeftPart ? 0.8f : 0.0f));
-          const float starRot = std::sin(fTimeSec_ * 2.4f + (isLeftPart ? 0.5f : 0.0f)) * 0.07f;
           const float gX = eyeBallX * ResolveStarryEyeGazeX(manifest_.render.eyeGaze, hasIndepPupil) * anchors_.eyeGazeScaleX +
                            p[ParamId::ParamEyeJellyX] * 3.0f * std::max(0.55f, anchors_.eyeGazeScaleX);
           const float gY = -eyeBallY * ResolveStarryEyeGazeY(manifest_.render.eyeGaze, hasIndepPupil) * anchors_.eyeGazeScaleY +
                            p[ParamId::ParamEyeJellyY] * 2.6f * std::max(0.55f, anchors_.eyeGazeScaleY);
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(boxCx + (x - boxCx) * twinkle, boxCy + (y - boxCy) * twinkle, boxCx, boxCy, starRot, rx, ry);
+          Rotate2DCS(boxCx + (x - boxCx) * starTwinkle, boxCy + (y - boxCy) * starTwinkle, boxCx, boxCy, partRotC, partRotS, rx, ry);
           x = rx + gX;
           y = ry + gY;
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
           x = boxCx + (x - boxCx) * (1.0f - std::max(0.0f, -axParallax * sideSign) * 0.09f);
           ApplyHeadTransform(x, y, 0.76f, 0.70f, 0.05f, true, x, y);
           break;
@@ -4086,23 +4516,22 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
             const float cover = whiteLeft * SmoothStep01(0.6f, 1.0f, c);
             y = lid0 + ((lid0 - eyeCy) * (lidScaleY - 1.0f) + cover) * reach + (y - lid0) * thin;
           } else {
-            const float dropCurve = EvalBezierPath1D(u, 0.55f, 1.12f, 1.12f, 0.55f);
+            const float dropCurve = precomp ? precomp[vi].w2 : EvalBezierPath1D(u, 0.55f, 1.12f, 1.12f, 0.55f);
             y += (closeAmt * 18.0f * dropCurve - wideAmt * 4.5f * dropCurve) * anchors_.eyeBlinkScale;
           }
           if (smile > 0.01f) {
-            y += smile * 3.2f * EvalBezierPath1D(u, 0.15f, -0.45f, -0.45f, 0.15f);
+            y += smile * 3.2f * (precomp ? precomp[vi].extra : EvalBezierPath1D(u, 0.15f, -0.45f, -0.45f, 0.15f));
           }
-          const float wingW = isLeftPart ? std::pow(u, 2.2f) : std::pow(1.0f - u, 2.2f);
+          const float wingW = precomp ? precomp[vi].w1 : (isLeftPart ? std::pow(u, 2.2f) : std::pow(1.0f - u, 2.2f));
           y += p[ParamId::ParamLashWiggle] * 3.0f * wingW;
-          x += p[ParamId::ParamLashWiggle] * 1.1f * wingW * (isLeftPart ? 1.0f : -1.0f);
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
+          x += p[ParamId::ParamLashWiggle] * 1.1f * wingW * sideSign;
           x = boxCx + (x - boxCx) * (1.0f - std::max(0.0f, -axParallax * sideSign) * 0.10f);
           ApplyHeadTransform(x, y, 0.73f, 0.69f, 0.05f, true, x, y);
           break;
         }
         case PartRole::EYE_LASHES_LOWER: {
           const float smile = isLeftPart ? fSmileL_ : fSmileR_;
-          const float arch = EvalBezierPath1D(u, 0.1f, 1.0f, 1.0f, 0.1f);
+          const float arch = precomp ? precomp[vi].w1 : EvalBezierPath1D(u, 0.1f, 1.0f, 1.0f, 0.1f);
           const float bot0 = fLashBend_ ? LidYAt(isLeftPart, x, true) : std::numeric_limits<float>::quiet_NaN();
           if (!std::isnan(bot0) && scleraPart) {
             const float open = isLeftPart ? fOpenL_ : fOpenR_;
@@ -4120,7 +4549,6 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
           } else {
             y -= smile * 4.2f * arch;
           }
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
           x = boxCx + (x - boxCx) * (1.0f - std::max(0.0f, -axParallax * sideSign) * 0.10f);
           ApplyHeadTransform(x, y, 0.72f, 0.68f, 0.05f, true, x, y);
           break;
@@ -4130,17 +4558,15 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
           const float smile = isLeftPart ? fSmileL_ : fSmileR_;
           const float closeAmt = std::max(0.0f, 1.0f - open);
           const float wideAmt = std::max(0.0f, open - 1.0f);
-          const float curve = EvalBezierPath1D(u, 0.5f, 1.08f, 1.08f, 0.5f);
+          const float curve = precomp ? precomp[vi].w1 : EvalBezierPath1D(u, 0.5f, 1.08f, 1.08f, 0.5f);
           y += (closeAmt * 11.0f * curve - wideAmt * 5.0f * curve) * anchors_.eyeBlinkScale - smile * 1.8f * curve;
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
           x = boxCx + (x - boxCx) * (1.0f - std::max(0.0f, -axParallax * sideSign) * 0.10f);
           ApplyHeadTransform(x, y, 0.74f, 0.70f, 0.05f, true, x, y);
           break;
         }
         case PartRole::EYE_CLOSED: {
           const float smile = isLeftPart ? fSmileL_ : fSmileR_;
-          y += (0.55f - smile) * 6.0f * EvalBezierPath1D(u, 0.1f, 1.1f, 1.1f, 0.1f);
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
+          y += (0.55f - smile) * 6.0f * (precomp ? precomp[vi].w1 : EvalBezierPath1D(u, 0.1f, 1.1f, 1.1f, 0.1f));
           x = boxCx + (x - boxCx) * (1.0f - std::max(0.0f, -axParallax * sideSign) * 0.10f);
           ApplyHeadTransform(x, y, 0.73f, 0.69f, 0.05f, true, x, y);
           break;
@@ -4148,18 +4574,16 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
         case PartRole::EYE_GENERIC: {
           const float open = isLeftPart ? fOpenL_ : fOpenR_;
           y = boxCy + (y - boxCy) * (0.25f + std::max(0.05f, open) * 0.75f);
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
           x = boxCx + (x - boxCx) * (1.0f - std::max(0.0f, -axParallax * sideSign) * 0.10f);
           ApplyHeadTransform(x, y, 0.73f, 0.69f, 0.05f, true, x, y);
           break;
         }
         case PartRole::BROW: {
           const float browY = isLeftPart ? p[ParamId::ParamBrowLY] : p[ParamId::ParamBrowRY];
-          const float browAngle = isLeftPart ? p[ParamId::ParamBrowLAngle] : p[ParamId::ParamBrowRAngle];
           const float browForm = isLeftPart ? p[ParamId::ParamBrowLForm] : p[ParamId::ParamBrowRForm];
-          y -= browForm * 3.8f * EvalBezierPath1D(u, -0.3f, 1.0f, 1.0f, -0.3f);
+          y -= browForm * 3.8f * (precomp ? precomp[vi].w1 : EvalBezierPath1D(u, -0.3f, 1.0f, 1.0f, -0.3f));
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, boxCx, boxCy, browAngle * 0.22f * (isLeftPart ? -1.0f : 1.0f), rx, ry);
+          Rotate2DCS(x, y, boxCx, boxCy, partRotC, partRotS, rx, ry);
           ApplyHeadTransform(rx, ry - browY * 10.5f, 0.76f, 0.74f, 0.05f, true, x, y);
           break;
         }
@@ -4187,7 +4611,7 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
         }
         case PartRole::MOUTH_POUT: {
           MouthShape(role, b, x, y, u, v, x, y);
-          if (fMouthLine_) KeepMouthLine(part, i >> 1, role, b, bx0, by0, x, y);
+          if (fMouthLine_) KeepMouthLine(part, vi, role, b, bx0, by0, x, y);
           ApplyHeadTransform(x, y, 0.77f, 0.71f, 0.05f, true, x, y);
           break;
         }
@@ -4207,7 +4631,7 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
             }
           } else {
             MouthShape(role, b, x, y, u, v, x, y);
-            if (fMouthLine_) KeepMouthLine(part, i >> 1, role, b, bx0, by0, x, y);
+            if (fMouthLine_) KeepMouthLine(part, vi, role, b, bx0, by0, x, y);
           }
           if (IsCavityTonguePartId(part.meta.id) && !fHasVisibleDedicatedTongueOut_ && fMouthTongueOut_ > 0.0f) {
             ApplyTongueProtrusionDelta(x, y, v, b, fMouthShiftX_, fMouthX_, fMouthTongueOut_, x, y);
@@ -4258,41 +4682,32 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
           break;
         }
         case PartRole::HAIR_SIDE: {
-          const float sideSign = isLeftPart ? 1.0f : -1.0f;
-          const bool hasSplitSide = isLeftPart
-                                        ? (p[ParamId::ParamHairSideL1] != 0.0f || p[ParamId::ParamHairSideL2] != 0.0f)
-                                        : (p[ParamId::ParamHairSideR1] != 0.0f || p[ParamId::ParamHairSideR2] != 0.0f);
-          const float effSide1 = hasSplitSide
-                                     ? (isLeftPart ? p[ParamId::ParamHairSideL1] : p[ParamId::ParamHairSideR1])
-                                     : DampInwardHairSway(p[ParamId::ParamHairSide1], sideSign, 0.22f);
-          const float effSide2 = hasSplitSide
-                                     ? (isLeftPart ? p[ParamId::ParamHairSideL2] : p[ParamId::ParamHairSideR2])
-                                     : DampInwardHairSway(p[ParamId::ParamHairSide2], sideSign, 0.22f);
-          const float gv = Clamp01((by0 - sideParentTopY) / sideParentH);
-          const float midW = std::sin(gv * kPi * 0.85f);
-          const float tipW = std::pow(gv, 1.75f);
-          const float asym = (isLeftPart ? 1.05f : 0.95f) * (1.0f + strandLag * 0.35f);
-          const float swayX = (effSide1 * 15.0f * midW + effSide2 * 30.0f * tipW) * asym * pScale;
-          const float liftY = -std::fabs(effSide2) * 6.0f * tipW * pScale;
+          const float midW = precomp ? precomp[vi].w1 : std::sin(Clamp01((by0 - sideParentTopY) / sideParentH) * kPi * 0.85f);
+          const float tipW = precomp ? precomp[vi].w2 : std::pow(Clamp01((by0 - sideParentTopY) / sideParentH), 1.75f);
+          const float swayX = (hairEffSide1 * 15.0f * midW + hairEffSide2 * 30.0f * tipW) * hairSideAsym * pScale;
+          const float liftY = -std::fabs(hairEffSide2) * 6.0f * tipW * pScale;
           const float free = skull_.active ? skull_.StrandWeight(bx0, by0) : 1.0f;
           x += swayX * free;
           y += liftY * free;
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, sideParentRootX, sideParentRootY, -effSide1 * 0.05f * free * pScale, rx, ry);
-          const float parallaxX = 0.76f + axParallax * sideSign * 0.12f;
-          const float rootWeight = ComputeHairRootWeight(anchors_.hairRoots, by0, hasSideParent ? gv : 0.0f);
-          ApplyHairTransform(rx, ry, rootWeight, parallaxX, 0.76f, 0.05f, x, y);
+          if (!skull_.active) {
+            Rotate2DCS(x, y, sideParentRootX, sideParentRootY, partRotC, partRotS, rx, ry);
+          } else {
+            Rotate2D(x, y, sideParentRootX, sideParentRootY, -hairEffSide1 * 0.05f * free * pScale, rx, ry);
+          }
+          const float rootWeight = precomp ? precomp[vi].hairRootW
+                                           : ComputeHairRootWeight(anchors_.hairRoots, by0, hasSideParent ? Clamp01((by0 - sideParentTopY) / sideParentH) : 0.0f);
+          ApplyHairTransform(rx, ry, rootWeight, hairSideParallaxX, 0.76f, 0.05f, x, y);
           RelaxHair(by0, sideRelax, false, x, y);
           break;
         }
         case PartRole::HAIR_BANGS: {
-          const float gv = anchors_.hasBangsBounds ? Clamp01((by0 - anchors_.bangsTopY) / anchors_.bangsH) : v;
-          const float tipW = std::pow(std::max(0.0f, (gv - 0.18f) / 0.82f), 1.65f);
-          const float phaseScale = 1.0f + strandLag * 0.4f;
-          const float effFront = DampInwardHairSway(p[ParamId::ParamHairFront], part.sideSign, 0.24f);
-          x += effFront * 15.0f * tipW * phaseScale * pScale * (skull_.active ? skull_.StrandWeight(bx0, by0) : 1.0f);
-          y -= std::fabs(effFront) * 2.8f * tipW * pScale;
-          ApplyHairTransform(x, y, ComputeHairRootWeight(anchors_.hairRoots, by0, gv), 0.88f, 0.82f, 0.05f, x, y);
+          const float tipW = precomp ? precomp[vi].w2
+                                     : std::pow(std::max(0.0f, ((anchors_.hasBangsBounds ? Clamp01((by0 - anchors_.bangsTopY) / anchors_.bangsH) : v) - 0.18f) / 0.82f), 1.65f);
+          x += hairEffFront * 15.0f * tipW * hairBangsPhaseScale * pScale * (skull_.active ? skull_.StrandWeight(bx0, by0) : 1.0f);
+          y -= std::fabs(hairEffFront) * 2.8f * tipW * pScale;
+          const float rootW = precomp ? precomp[vi].hairRootW : ComputeHairRootWeight(anchors_.hairRoots, by0, v);
+          ApplyHairTransform(x, y, rootW, 0.88f, 0.82f, 0.05f, x, y);
           break;
         }
         case PartRole::AHOGE: {
@@ -4300,43 +4715,34 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
           y = rootY + (y - rootY) * (1.0f + p[ParamId::ParamCatEarBounce] * 0.085f * pScale);
           x += p[ParamId::ParamAhoge] * 11.0f * tipFlex * tipFlex * pScale;
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, rootX, rootY, p[ParamId::ParamAhoge] * 0.36f * pScale, rx, ry);
+          Rotate2DCS(x, y, rootX, rootY, partRotC, partRotS, rx, ry);
           ApplyHeadTransform(rx, ry, 0.72f, 0.88f, 0.04f, false, x, y);
           break;
         }
         case PartRole::PROP_HEAD: {
           y -= p[ParamId::ParamCatEarBounce] * 5.2f;
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, rootX, rootY, p[ParamId::ParamAhoge] * 0.045f, rx, ry);
+          Rotate2DCS(x, y, rootX, rootY, partRotC, partRotS, rx, ry);
           ApplyHeadTransform(rx, ry, 0.92f, 0.94f, 0.06f, false, x, y);
           break;
         }
         case PartRole::PROP_SHOULDER: {
-          const float bob = std::sin(fTimeSec_ * 2.0f + part.hashPhase * 3.1f) * 2.2f - fBreath_ * 2.4f;
-          const float tilt = std::sin(fTimeSec_ * 1.6f + part.hashPhase * 2.6f) * 0.024f * (part.sideSign != 0.0f ? part.sideSign : 1.0f);
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, rootX, rootY, tilt, rx, ry);
-          EvalBodyPoint(rx, ry + bob, 1.02f, true, x, y);
+          Rotate2DCS(x, y, rootX, rootY, partRotC, partRotS, rx, ry);
+          EvalBodyPoint(rx, ry + propBob, 1.02f, true, x, y);
           break;
         }
         case PartRole::PROP_HAND: {
-          const bool isRightHand = rootX < fHeadBase0X_;
-          const float armSwing = isRightHand ? p[ParamId::ParamArmR] : p[ParamId::ParamArmL];
-          const float bob = std::sin(fTimeSec_ * 2.2f + part.hashPhase * 3.1f) * 3.4f - fBreath_ * 3.2f;
-          const float sway = std::cos(fTimeSec_ * 1.5f + part.hashPhase * 2.4f) * 2.2f + p[ParamId::ParamRibbonSway] * 5.0f;
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, rootX, rootY, armSwing * 0.14f + std::sin(fTimeSec_ * 1.8f + part.hashPhase * 3.0f) * 0.028f, rx, ry);
-          EvalBodyPoint(rx + sway + armSwing * 10.0f, ry + bob - std::fabs(armSwing) * 4.0f, 0.45f, true, x, y);
+          Rotate2DCS(x, y, rootX, rootY, partRotC, partRotS, rx, ry);
+          EvalBodyPoint(rx + propDrift, ry + propBob, 0.45f, true, x, y);
           break;
         }
         case PartRole::PROP_FLOAT: {
-          const float bob = std::sin(fTimeSec_ * 2.4f + part.hashPhase * 4.2f) * 5.2f;
-          const float drift = std::cos(fTimeSec_ * 1.6f + part.hashPhase * 2.8f) * 2.4f;
-          const float tilt = std::sin(fTimeSec_ * 1.9f + part.hashPhase * 3.5f) * 0.042f + fAzRad_ * 0.25f;
           float rx = 0.0f, ry = 0.0f;
-          Rotate2D(x, y, rootX, rootY, tilt, rx, ry);
-          x = rx + drift + fAx_ * 0.26f;
-          y = ry + bob + fAy_ * 0.16f;
+          Rotate2DCS(x, y, rootX, rootY, partRotC, partRotS, rx, ry);
+          x = rx + propDrift + fAx_ * 0.26f;
+          y = ry + propBob + fAy_ * 0.16f;
           break;
         }
         case PartRole::FALLBACK_HEAD: {
@@ -4351,12 +4757,9 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
       }
     }
 
-    if (manifest_.faceTurn.has_value() && manifest_.faceTurn->hasNeckJoin && poseSpan_ > 0.0f &&
-        (role == PartRole::BODY_INNER || role == PartRole::NECK_SHADOW || role == PartRole::FACE_BASE)) {
-      const float d = std::hypot((bx0 - manifest_.faceTurn->neckJoinX) * 0.76f, by0 - manifest_.faceTurn->neckJoinY) / poseSpan_;
-      if (d < 1.22f) {
-        const float t = Clamp01((1.22f - d) / 0.88f);
-        const float w = t * t * (3.0f - 2.0f * t);
+    if (applyNeckJoin) {
+      const float w = precomp ? precomp[vi].neckJoinW : 0.0f;
+      if (w > 0.0f) {
         SkullSurface& sk = gTlsSkull ? *gTlsSkull : skull_;
         sk.Project(bx0, by0, PartRole::FACE_BASE, false);
         const float dx = sk.x - fHeadBase0X_, dy = sk.y - fHeadBase0Y_;
@@ -4364,8 +4767,7 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
         const float hy = fLiveHeadPivotY_ + dx * fSinHeadRoll_ + dy * fCosHeadRoll_;
         float tx = 0.0f, ty = 0.0f;
         EvalBodyPoint(bx0, by0, 1.0f, true, tx, ty);
-        const float gain = std::min(1.0f, 6.0f * (std::fabs(fAx_) + std::fabs(fAy_) + std::fabs(fAzRad_)));
-        const float blend = w * gain;
+        const float blend = w * neckJoinGain;
         x += (hx * 0.68f + tx * 0.32f - x) * blend;
         y += (hy * 0.68f + ty * 0.32f - y) * blend;
         if (role == PartRole::BODY_INNER) {
@@ -4402,9 +4804,14 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p) {
 
     dst[i] = x;
     dst[i + 1] = y;
-    auto& sv = sharedStagingVerts_[part.baseVertexLocation + (i >> 1)];
+    auto& sv = sharedStagingVerts_[part.baseVertexLocation + vi];
     sv.x = x;
     sv.y = y;
+  }
+
+  if (skull_.active && role == PartRole::CAT_EAR) {
+    SkullSurface& sk = gTlsSkull ? *gTlsSkull : skull_;
+    sk.ClearAnchor();
   }
 
   part.liveOpacity = opacity;
@@ -5139,6 +5546,16 @@ void LangRigEngine::UpdateFrameDeformation(
 
   lastDeformedParams_ = params;
   hasDeformedFrame_ = true;
+
+  bool anyAttrChanged = false;
+  for (const auto& pt : parts_) {
+    if (pt.attrsChangedThisFrame) {
+      anyAttrChanged = true;
+      break;
+    }
+  }
+  lastFrameVisualChanged_ =
+      (deformedCount > 0) || anyAttrChanged || lastRenderHadDirtyView_ || postFx_.IsActive(false);
 }
 
 void LangRigEngine::RenderDeformed(
@@ -5258,14 +5675,24 @@ void LangRigEngine::RenderDeformed(
     activeSceneDsv = dsv_;
   }
 
+  const bool useCheckerBg = view.checkerboardBg && !isObsPass;
   if (fxPass.active) {
     static const float kTransparentClear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    context_->ClearRenderTargetView(targetRtv, clearColor);
+    if (useCheckerBg) {
+      DrawCheckerboardBackdrop(targetRtv, width, height, view.checkerboardDark);
+    } else {
+      context_->ClearRenderTargetView(targetRtv, clearColor);
+    }
     context_->OMSetRenderTargets(1, &sceneRtv, activeSceneDsv);
     context_->ClearRenderTargetView(sceneRtv, kTransparentClear);
   } else {
-    context_->OMSetRenderTargets(1, &sceneRtv, activeSceneDsv);
-    context_->ClearRenderTargetView(sceneRtv, clearColor);
+    if (useCheckerBg) {
+      DrawCheckerboardBackdrop(sceneRtv, width, height, view.checkerboardDark);
+      context_->OMSetRenderTargets(1, &sceneRtv, activeSceneDsv);
+    } else {
+      context_->OMSetRenderTargets(1, &sceneRtv, activeSceneDsv);
+      context_->ClearRenderTargetView(sceneRtv, clearColor);
+    }
   }
   if (activeSceneDsv) {
     context_->ClearDepthStencilView(activeSceneDsv, D3D11_CLEAR_STENCIL, 1.0f, 0);
@@ -5653,7 +6080,7 @@ void LangRigEngine::RenderDeformed(
           band.snapFxActive != fxPass.active) {
         return false;
       }
-      const bool wantOpaque = isBand0 && !sceneIsTransparent;
+      const bool wantOpaque = isBand0 && !sceneIsTransparent && !useCheckerBg;
       if (band.snapOpaqueBg != wantOpaque) return false;
       if (wantOpaque && (std::fabs(band.snapBgR - view.bgR) > 0.002f ||
                          std::fabs(band.snapBgG - view.bgG) > 0.002f ||
@@ -5692,7 +6119,7 @@ void LangRigEngine::RenderDeformed(
 
     auto captureBand = [&](StaticBandCache& band, size_t s, size_t e, bool isBand0,
                            uint32_t draws, bool usesStencil) -> bool {
-      const bool opaqueBand = isBand0 && !sceneIsTransparent;
+      const bool opaqueBand = isBand0 && !sceneIsTransparent && !useCheckerBg;
       uint32_t cropX = 0, cropY = 0, cropW = width, cropH = height;
       if (!usesStencil) {
         // Compute tight screen-space bounding box of visible parts in [s..e) (+6px AA pad)
@@ -5977,6 +6404,9 @@ void LangRigEngine::RenderDeformed(
   if (fxPass.active) {
     postFx_.EndAndComposite(fxPass, targetRtv, view.transparentBg, static_cast<float>(elapsedSec_));
   }
+  if (cacheAuxTargets && !isObsPass) {
+    lastRenderHadDirtyView_ = false;
+  }
 }
 
 void LangRigEngine::RenderInternal(
@@ -6107,7 +6537,11 @@ void LangRigEngine::BlitResampledView(
   context_->OMSetRenderTargets(1, &dstRtv, nullptr);
 
   const float bf[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-  if (!dstView.transparentBg && srcView.transparentBg) {
+  if (dstView.checkerboardBg && srcView.transparentBg) {
+    DrawCheckerboardBackdrop(dstRtv, dstW, dstH, dstView.checkerboardDark);
+    context_->OMSetRenderTargets(1, &dstRtv, nullptr);
+    context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
+  } else if (!dstView.transparentBg && srcView.transparentBg) {
     const float bgClear[4] = {dstView.bgR, dstView.bgG, dstView.bgB, 1.0f};
     context_->ClearRenderTargetView(dstRtv, bgClear);
     context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
@@ -6150,6 +6584,19 @@ void LangRigEngine::BlitResampledView(
   context_->OMSetRenderTargets(1, &nullRtv, nullptr);
   lastBoundSrv0_ = nullptr;
   lastFrameSharedDualOutput_ = true;
+}
+
+void LangRigEngine::RenderStage(
+    const ViewConfig& stageView,
+    ID3D11RenderTargetView* targetRtv,
+    uint32_t width,
+    uint32_t height) {
+  if (!modelLoaded_ || !targetRtv || width == 0 || height == 0) return;
+  if (!hasDeformedFrame_) {
+    const bool active9Axis = stageView.head9AxisEnabled && manifest_.head9Axis.present;
+    UpdateFrameDeformation(uiParams_, static_cast<float>(elapsedSec_), active9Axis);
+  }
+  RenderDeformed(stageView, targetRtv, width, height, true, false);
 }
 
 void LangRigEngine::UpdateAndRender(

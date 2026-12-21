@@ -690,6 +690,8 @@ struct ViewConfig {
   float panX = 0.0f;
   float panY = 0.0f;
   bool transparentBg = false;
+  bool checkerboardBg = false;  // Render opaque Valance checkerboard onto targetRtv (for native FLIP_DISCARD stage)
+  bool checkerboardDark = false;
   bool showMeshWireframe = false;
   bool head9AxisEnabled = true;
   bool renderPaused = false;

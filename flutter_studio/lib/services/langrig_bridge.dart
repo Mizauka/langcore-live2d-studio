@@ -61,6 +61,24 @@ class LangRigBridge {
     await _safeInvoke('resizeTexture', {'width': width, 'height': height});
   }
 
+  Future<void> setStageViewport({
+    required int x,
+    required int y,
+    required int width,
+    required int height,
+    required bool visible,
+    required bool darkTheme,
+  }) async {
+    await _safeInvoke('setStageViewport', {
+      'x': x,
+      'y': y,
+      'width': width,
+      'height': height,
+      'visible': visible,
+      'darkTheme': darkTheme,
+    });
+  }
+
   Future<Map<String, dynamic>> getStatus() async {
     final raw = await _safeInvokeString('getStatus');
     return _tryDecodeMap(raw) ?? const {};

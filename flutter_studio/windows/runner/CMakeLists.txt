@@ -30,6 +30,7 @@ add_library(langrig_core STATIC
   "${LANGRIG_NATIVE_SRC}/vts_udp_tracker.cpp"
   "spout_sender.cpp"
   "obs_output_window.cpp"
+  "stage_swapchain_window.cpp"
   "langrig_flutter_bridge.cpp"
 )
 

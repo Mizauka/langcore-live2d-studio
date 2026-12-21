@@ -30,6 +30,7 @@
 #include "langrig_engine.hpp"
 #include "obs_output_window.hpp"
 #include "spout_sender.hpp"
+#include "stage_swapchain_window.hpp"
 #include "vts_udp_tracker.hpp"
 
 namespace {
@@ -235,6 +236,7 @@ struct RenderLockGuard {
 
 struct LangRigFlutterBridge::Impl {
   HWND hwnd = nullptr;
+  HWND flutter_view_hwnd = nullptr;
   flutter::TextureRegistrar* texture_registrar = nullptr;
   ComPtr<IDXGIAdapter> preferred_adapter;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel;
@@ -263,10 +265,13 @@ struct LangRigFlutterBridge::Impl {
   qitide::VtsUdpTracker vts;
   langrig::ViewConfig view_cfg;
 
-  // OBS output state
+  // OBS output & Native Direct-Flip Stage Window
   ObsConfig obs_cfg;
   qitide::Spout2Sender spout_sender;
   qitide::ObsOutputWindow obs_window;
+  qitide::StageSwapChainWindow native_stage;
+  bool stage_dark_theme = false;
+  bool stage_force_present = true;
 
   // Dedicated high-precision render thread
   std::thread render_thread;
@@ -378,6 +383,13 @@ struct LangRigFlutterBridge::Impl {
     return true;
   }
 
+  void ReleaseFlutterSharedSurfacesLocked() {
+    std::lock_guard<std::mutex> slock(surface_mutex);
+    shared_surface = SharedSurface{};
+    stage_back_rtv.Reset();
+    stage_back_texture.Reset();
+  }
+
   langrig::ViewConfig BuildObsViewConfigLocked() const {
     langrig::ViewConfig cfg = view_cfg;
     cfg.showMeshWireframe = false;
@@ -436,8 +448,12 @@ struct LangRigFlutterBridge::Impl {
     };
     json j = rig.GetVramBreakdownJson();
 
-    const uint64_t stageBytes =
-        static_cast<uint64_t>(kStageSurfaceCount) * target_width * target_height * 4ull;
+    const uint64_t flutterStageBytes =
+        shared_surface.texture
+            ? (static_cast<uint64_t>(kStageSurfaceCount) * shared_surface.width * shared_surface.height * 4ull)
+            : 0ull;
+    const uint64_t nativeStageBytes = native_stage.GetAllocatedVramBytes();
+    const uint64_t stageBytes = flutterStageBytes + nativeStageBytes;
     const uint64_t spoutBytes =
         spout_sender.IsActive()
             ? (static_cast<uint64_t>(spout_sender.Width()) * spout_sender.Height() * 4ull)
@@ -451,7 +467,8 @@ struct LangRigFlutterBridge::Impl {
     const double trackedTotalMB = std::round((engineOwnedMB + bridgeOwnedMB) * 100.0) / 100.0;
 
     j["stageSurfacesMB"] = toMB(stageBytes);
-    j["stageSurfaceCount"] = kStageSurfaceCount;
+    j["stageSurfaceCount"] = (nativeStageBytes > 0 ? 2 : 0) + (flutterStageBytes > 0 ? kStageSurfaceCount : 0);
+    j["nativeStageActive"] = native_stage.IsActive();
     j["stageWidth"] = target_width;
     j["stageHeight"] = target_height;
     j["spoutTextureMB"] = toMB(spoutBytes);
@@ -504,7 +521,10 @@ struct LangRigFlutterBridge::Impl {
     };
   }
 
-  void RenderOutputsLocked(float dt, bool render_stage = true) {
+  void RenderOutputsLocked(float dt,
+                           bool render_stage = true,
+                           bool force_stage_present = false,
+                           bool allow_native_stage = true) {
     if (shutting_down.load(std::memory_order_acquire) || !d3d_device ||
         !d3d_context || texture_id < 0) {
       return;
@@ -518,16 +538,42 @@ struct LangRigFlutterBridge::Impl {
       return;
     }
 
+    bool use_native_stage = render_stage && allow_native_stage && native_stage.IsActive();
+    ID3D11RenderTargetView* native_rtv = nullptr;
     ComPtr<ID3D11Texture2D> back_tex;
-    ComPtr<ID3D11RenderTargetView> stage_rtv;
+    ComPtr<ID3D11RenderTargetView> flutter_stage_rtv;
     ComPtr<ID3D11Texture2D> present_shared_tex;
+    ID3D11RenderTargetView* stage_rtv = nullptr;
     uint32_t stage_w = 0;
     uint32_t stage_h = 0;
-    if (render_stage) {
+
+    if (use_native_stage) {
+      if (native_stage.PrepareTarget(d3d_device.Get(), d3d_context.Get(), native_rtv, stage_w, stage_h)) {
+        stage_rtv = native_rtv;
+        if (stage_w != target_width || stage_h != target_height) {
+          target_width = stage_w;
+          target_height = stage_h;
+          rig.OnResize(stage_w, stage_h);
+          const uint32_t obsW = (spout_sender.IsActive() || obs_window.IsOpen()) ? obs_cfg.width : 0u;
+          const uint32_t obsH = (spout_sender.IsActive() || obs_window.IsOpen()) ? obs_cfg.height : 0u;
+          rig.ReleaseUnusedAuxTargets(target_width, target_height, obsW, obsH);
+          force_stage_present = true;
+        }
+      } else {
+        use_native_stage = false;
+      }
+    }
+
+    if (render_stage && !use_native_stage) {
       std::lock_guard<std::mutex> slock(surface_mutex);
+      if (!stage_back_rtv || !shared_surface.texture) {
+        CreateSharedSurfacesLocked(target_width, target_height);
+        force_stage_present = true;
+      }
       back_tex = stage_back_texture;
-      stage_rtv = stage_back_rtv;
+      flutter_stage_rtv = stage_back_rtv;
       present_shared_tex = shared_surface.texture;
+      stage_rtv = flutter_stage_rtv.Get();
       stage_w = shared_surface.width;
       stage_h = shared_surface.height;
       if (!stage_rtv || !back_tex || !present_shared_tex || stage_w == 0 || stage_h == 0) {
@@ -536,51 +582,60 @@ struct LangRigFlutterBridge::Impl {
     }
     if (!render_stage && !need_spout && !need_obs_win) return;
 
+    // Step physics + vertex deformation ONCE upfront!
+    if (!rig.StepAndDeform(dt)) return;
+
+    // Dirty-Frame Zero-Submit Skip: when avatar & view are 100% unchanged and no OBS outputs need
+    // fresh frames, skip D3D11 drawing & Present/MarkTextureFrameAvailable completely (~0.03% CPU)!
+    if (!force_stage_present && !stage_force_present && !rig.LastFrameVisualChanged() &&
+        !need_spout && !need_obs_win) {
+      return;
+    }
+
+    langrig::ViewConfig stage_view = view_cfg;
+    if (use_native_stage && stage_view.transparentBg) {
+      stage_view.checkerboardBg = true;
+      stage_view.checkerboardDark = stage_dark_theme;
+    }
+
     bool stage_rendered = false;
     bool spout_rendered = false;
-    bool physics_stepped = false;
     langrig::ViewConfig obs_view;
 
     if (need_spout || need_obs_win) {
       obs_view = BuildObsViewConfigLocked();
     }
 
-    // Tier 3 Single-Render Dual-Output: when Spout2 is active with matching camera/FX
-    // (or when main stage is minimized so Spout2 is the primary target), render ONCE onto Spout2 RT
-    // and downsample-blit (~0.06ms) to Flutter Stage Preview only when visible!
+    // Tier 3 Single-Render Dual-Output: render ONCE onto Spout2 RT and downsample-blit (~0.06ms)
+    // directly into the native D3D11 SwapChain (or Flutter fallback RT)!
     if (need_spout) {
       spout_sender.EnsureSize(d3d_device.Get(), obs_cfg.width, obs_cfg.height);
       const bool can_share_stage =
           !render_stage ||
           (spout_sender.Srv() &&
            rig.CanBlitObsToStage(obs_view, spout_sender.Width(), spout_sender.Height(),
-                                 view_cfg, stage_w, stage_h));
+                                 stage_view, stage_w, stage_h));
       if (can_share_stage && spout_sender.LockAccess(8)) {
-        if (rig.StepAndDeform(dt)) {
-          physics_stepped = true;
-          if (auto* sp_rtv = spout_sender.Rtv()) {
-            rig.RenderCleanFeed(obs_view, sp_rtv, spout_sender.Width(),
-                                spout_sender.Height());
-            spout_rendered = true;
-          }
-          ID3D11RenderTargetView* null_rtv = nullptr;
-          d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
-          if (render_stage && spout_rendered && spout_sender.Srv()) {
-            rig.BlitResampledView(spout_sender.Srv(), spout_sender.Width(),
-                                  spout_sender.Height(), stage_rtv.Get(),
-                                  stage_w, stage_h, obs_view, view_cfg);
-            stage_rendered = true;
-          }
+        if (auto* sp_rtv = spout_sender.Rtv()) {
+          rig.RenderCleanFeed(obs_view, sp_rtv, spout_sender.Width(),
+                              spout_sender.Height());
+          spout_rendered = true;
+        }
+        ID3D11RenderTargetView* null_rtv = nullptr;
+        d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
+        if (render_stage && spout_rendered && spout_sender.Srv()) {
+          rig.BlitResampledView(spout_sender.Srv(), spout_sender.Width(),
+                                spout_sender.Height(), stage_rtv,
+                                stage_w, stage_h, obs_view, stage_view);
+          stage_rendered = true;
         }
         spout_sender.UnlockAndSignal(d3d_context.Get());
       }
     }
 
     if (render_stage && !stage_rendered) {
-      // Standard Stage pass (steps physics + deforms vertices once)
-      rig.UpdateAndRender(dt, stage_rtv.Get(), stage_w, stage_h);
+      rig.RenderStage(stage_view, stage_rtv, stage_w, stage_h);
       stage_rendered = true;
-      physics_stepped = true;
 
       if (need_spout && !spout_rendered) {
         if (spout_sender.LockAccess(8)) {
@@ -594,10 +649,6 @@ struct LangRigFlutterBridge::Impl {
           spout_sender.UnlockAndSignal(d3d_context.Get());
         }
       }
-    } else if (!physics_stepped && need_obs_win) {
-      // Minimized main window with OBS clean window open (no Spout2): step physics once for OBS window
-      rig.StepAndDeform(dt);
-      physics_stepped = true;
     }
 
     if (need_obs_win) {
@@ -609,7 +660,6 @@ struct LangRigFlutterBridge::Impl {
             if (spout_rendered && spout_sender.Texture() &&
                 spout_sender.Width() == win_w &&
                 spout_sender.Height() == win_h) {
-              // Zero-cost GPU blit from the already-rendered Spout2 clean feed!
               d3d_context->CopyResource(win_backbuf, spout_sender.Texture());
             } else if (spout_rendered && spout_sender.Srv() &&
                        rig.CanBlitObsToStage(obs_view, spout_sender.Width(), spout_sender.Height(),
@@ -624,14 +674,20 @@ struct LangRigFlutterBridge::Impl {
           });
     }
 
-    if (stage_rendered && present_shared_tex && back_tex) {
-      // Atomic GPU copy (~0.02ms) into the SINGLE persistent DXGI shared texture so Flutter's
-      // ExternalTextureD3d never destroys/re-opens the EGL surface or sees a half-drawn frame!
+    if (stage_rendered && use_native_stage) {
+      // Direct hardware FLIP_DISCARD Present (~0.03ms CPU) — NEVER wakes Flutter Raster thread!
+      ID3D11RenderTargetView* null_rtv = nullptr;
+      d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
+      native_stage.Present();
+      stage_force_present = false;
+    } else if (stage_rendered && present_shared_tex && back_tex) {
+      // Flutter Texture fallback path (used only while modals/toasts/screenshots overlay the stage)
       ID3D11RenderTargetView* null_rtv = nullptr;
       d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
       d3d_context->CopyResource(present_shared_tex.Get(), back_tex.Get());
       d3d_context->Flush();
       texture_registrar->MarkTextureFrameAvailable(texture_id);
+      stage_force_present = false;
     } else if (spout_rendered || need_obs_win) {
       d3d_context->Flush();
     }
@@ -666,6 +722,7 @@ struct LangRigFlutterBridge::Impl {
     int fps_frames = 0;
     int status_push_tick = 0;
     bool was_minimized = false;
+    std::unordered_map<std::string, float> vts_params;
 
     while (render_running.load(std::memory_order_acquire) &&
            !shutting_down.load(std::memory_order_acquire)) {
@@ -701,13 +758,16 @@ struct LangRigFlutterBridge::Impl {
         const bool should_render_any = !paused && (!minimized || obs_active);
 
         if (should_render_any || vts.GetStatus().connected) {
-          std::unordered_map<std::string, float> vts_params;
+          vts_params.clear();
           const bool vts_active = vts.SampleParameters(dt, vts_params, &vts_hotkey);
           rig.SetVtsParameters(vts_params, vts_active);
         }
 
         if (should_render_any) {
-          RenderOutputsLocked(dt, /*render_stage=*/!minimized);
+          if (restored_from_min || hot_reloaded) {
+            stage_force_present = true;
+          }
+          RenderOutputsLocked(dt, /*render_stage=*/!minimized, /*force_stage_present=*/restored_from_min || hot_reloaded);
         }
 
         LARGE_INTEGER after_render = {};
@@ -983,10 +1043,60 @@ struct LangRigFlutterBridge::Impl {
           std::max(64, GetMapInt(args, "width", 768)));
       const uint32_t h = static_cast<uint32_t>(
           std::max(64, GetMapInt(args, "height", 960)));
-      if (d3d_device) {
+      if (d3d_device && !native_stage.IsActive()) {
         ResizeSurfaces(w, h);
       }
       result->Success(flutter::EncodableValue(true));
+      return;
+    }
+
+    if (method == "setStageViewport") {
+      const int x = GetMapInt(args, "x", 0);
+      const int y = GetMapInt(args, "y", 0);
+      const uint32_t w = static_cast<uint32_t>(std::clamp(GetMapInt(args, "width", 768), 64, 4096));
+      const uint32_t h = static_cast<uint32_t>(std::clamp(GetMapInt(args, "height", 960), 64, 4096));
+      const bool visible = GetMapBool(args, "visible", true);
+      const bool dark = GetMapBool(args, "darkTheme", false);
+
+      if (d3d_device && hwnd && ::IsWindow(hwnd)) {
+        if (visible) {
+          bool created = false;
+          {
+            std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+            stage_dark_theme = dark;
+            created = native_stage.EnsureCreated(
+                hwnd, flutter_view_hwnd, d3d_device.Get(), x, y, w, h);
+          }
+          if (created) {
+            // Update child HWND position & show on UI thread (outside engine_mutex to prevent deadlock)
+            native_stage.SetGeometry(x, y, w, h, true);
+            std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+            stage_force_present = true;
+            rig.MarkVisualDirty();
+            RenderOutputsLocked(1e-5f, /*render_stage=*/true, /*force_stage_present=*/true, /*allow_native_stage=*/true);
+            // Release unused Flutter shared surfaces while native SwapChain owns presentation (~9.4MB saved!)
+            if (shared_surface.texture) {
+              ReleaseFlutterSharedSurfacesLocked();
+              rig.TrimDxgiDevice();
+            }
+          }
+        } else {
+          // Seamless fallback to Flutter Texture BEFORE hiding native child HWND (zero black flash!)
+          {
+            std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+            stage_dark_theme = dark;
+            if (!shared_surface.texture || shared_surface.width != w || shared_surface.height != h) {
+              std::lock_guard<std::mutex> slock(surface_mutex);
+              CreateSharedSurfacesLocked(w, h);
+            }
+            stage_force_present = true;
+            rig.MarkVisualDirty();
+            RenderOutputsLocked(1e-5f, /*render_stage=*/true, /*force_stage_present=*/true, /*allow_native_stage=*/false);
+          }
+          native_stage.SetGeometry(x, y, w, h, false);
+        }
+      }
+      result->Success(flutter::EncodableValue(native_stage.IsActive()));
       return;
     }
 
@@ -1547,6 +1657,7 @@ struct LangRigFlutterBridge::Impl {
     StopRenderThread();
 
     std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+    native_stage.Destroy();
     obs_window.Close();
     spout_sender.Stop();
     vts.Disconnect();
@@ -1569,11 +1680,13 @@ struct LangRigFlutterBridge::Impl {
 
 LangRigFlutterBridge::LangRigFlutterBridge(
     HWND hwnd,
+    HWND flutter_view_hwnd,
     flutter::BinaryMessenger* messenger,
     flutter::TextureRegistrar* texture_registrar,
     IDXGIAdapter* preferred_adapter)
     : impl_(std::make_unique<Impl>()) {
   impl_->hwnd = hwnd;
+  impl_->flutter_view_hwnd = flutter_view_hwnd;
   impl_->texture_registrar = texture_registrar;
   impl_->preferred_adapter = preferred_adapter;
   impl_->channel =

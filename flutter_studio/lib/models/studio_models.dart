@@ -520,15 +520,17 @@ class ViewSettings {
   int targetFps;
   int maxTextureSize;
 
-  Map<String, dynamic> toEngineJson({required String valanceBgHex}) {
-    final bool transparent =
-        backdrop == BackdropMode.transparent || backdrop == BackdropMode.valance;
+  Map<String, dynamic> toEngineJson({
+    required String valanceBgHex,
+    bool pureObsMode = false,
+  }) {
+    final bool transparent = !pureObsMode && backdrop == BackdropMode.transparent;
     final String bgHex = switch (backdrop) {
       BackdropMode.valance => valanceBgHex,
       BackdropMode.studio => '#F4F6FB',
       BackdropMode.dark => '#0E1526',
       BackdropMode.chroma => '#00B140',
-      BackdropMode.transparent => '#000000',
+      BackdropMode.transparent => pureObsMode ? '#00B140' : '#000000',
     };
     return {
       'zoom': zoom,

@@ -22,15 +22,40 @@ class StageViewport extends StatefulWidget {
 }
 
 class _StageViewportState extends State<StageViewport> {
+  final GlobalKey _stageSurfaceKey = GlobalKey();
   int _lastPhysicalW = 0;
   int _lastPhysicalH = 0;
   Timer? _resizeDebounce;
   bool _pureCornerHover = false;
+  bool _stageRectSyncQueued = false;
 
   @override
   void dispose() {
     _resizeDebounce?.cancel();
     super.dispose();
+  }
+
+  void _queueNativeStageRectSync(StudioController ctrl, double dpr, bool darkTheme) {
+    if (!ctrl.engineReady || _stageRectSyncQueued) return;
+    _stageRectSyncQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _stageRectSyncQueued = false;
+      if (!mounted) return;
+      final ro = _stageSurfaceKey.currentContext?.findRenderObject();
+      if (ro is! RenderBox || !ro.hasSize || !ro.attached) return;
+      final origin = ro.localToGlobal(Offset.zero);
+      final px = (origin.dx * dpr).round();
+      final py = (origin.dy * dpr).round();
+      final pw = (ro.size.width * dpr).round().clamp(64, 4096);
+      final ph = (ro.size.height * dpr).round().clamp(64, 4096);
+      unawaited(ctrl.updateStageViewportRect(
+        x: px,
+        y: py,
+        width: pw,
+        height: ph,
+        darkTheme: darkTheme,
+      ));
+    });
   }
 
   void _scheduleTextureResize(StudioController ctrl, int w, int h) {
@@ -88,6 +113,30 @@ class _StageViewportState extends State<StageViewport> {
               actions: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (ctrl.obs.spoutActive) ...[
+                    const VlBadge(
+                      tone: VlTone.success,
+                      dot: true,
+                      child: Text('Spout2 LIVE'),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  if (ctrl.obs.cleanWindowOpen) ...[
+                    VlBadge(
+                      tone: VlTone.primary,
+                      dot: true,
+                      child: Text('OBS ${ctrl.obs.width}×${ctrl.obs.height}'),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  if (ctrl.vtsStatus.receiving) ...[
+                    VlBadge(
+                      tone: VlTone.success,
+                      dot: true,
+                      child: Text('VTS ${ctrl.vtsStatus.pps} pps'),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   VlIconButton(
                     icon: 'folder-open',
                     size: VlIconButtonSize.sm,
@@ -137,11 +186,13 @@ class _StageViewportState extends State<StageViewport> {
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.5);
+              final rawDpr = MediaQuery.devicePixelRatioOf(context);
+              final dpr = rawDpr.clamp(1.0, 2.5);
               final physW = (constraints.maxWidth * dpr).round().clamp(64, 4096);
               final physH = (constraints.maxHeight * dpr).round().clamp(64, 4096);
               if (ctrl.engineReady) {
                 _scheduleTextureResize(ctrl, physW, physH);
+                _queueNativeStageRectSync(ctrl, rawDpr, t.isDark);
               }
 
               return MouseRegion(
@@ -172,6 +223,7 @@ class _StageViewportState extends State<StageViewport> {
                       ctrl.panBy(dx, dy);
                     },
                     child: Stack(
+                      key: _stageSurfaceKey,
                       fit: StackFit.expand,
                       children: [
                         if (ctrl.view.backdrop == BackdropMode.transparent && !pure)
@@ -242,55 +294,6 @@ class _StageViewportState extends State<StageViewport> {
                             ),
                           ),
 
-                        // Compact top-left live badge pill on stage (hidden in pure OBS mode)
-                        if (!pure)
-                          Positioned(
-                            left: 12,
-                            top: 12,
-                            child: RepaintBoundary(
-                              child: Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              children: [
-                                VlBadge(
-                                  tone: ctrl.engineStatus.modelLoaded
-                                      ? VlTone.primary
-                                      : VlTone.warning,
-                                  dot: true,
-                                  child: Text(
-                                    ctrl.engineStatus.modelLoaded
-                                        ? 'D3D11 · ${ctrl.engineStatus.fps.round()} FPS${ctrl.engineStatus.renderMs > 0 ? ' (${ctrl.engineStatus.renderMs.toStringAsFixed(1)}ms)' : ''}'
-                                        : ctrl.tr('未加载模型', 'No model'),
-                                  ),
-                                ),
-                                if (ctrl.obs.spoutActive)
-                                  const VlBadge(
-                                    tone: VlTone.success,
-                                    dot: true,
-                                    child: Text('Spout2 LIVE'),
-                                  ),
-                                if (ctrl.obs.cleanWindowOpen)
-                                  VlBadge(
-                                    tone: VlTone.primary,
-                                    dot: true,
-                                    child: Text('OBS ${ctrl.obs.width}×${ctrl.obs.height}'),
-                                  ),
-                                if (ctrl.vtsStatus.receiving)
-                                  VlBadge(
-                                    tone: VlTone.success,
-                                    dot: true,
-                                    child: Text('VTS ${ctrl.vtsStatus.pps} pps'),
-                                  ),
-                                if (ctrl.controlServer.isRunning)
-                                  VlBadge(
-                                    tone: VlTone.secondary,
-                                    dot: true,
-                                    child: Text('MCP :${ctrl.controlServer.port}'),
-                                  ),
-                              ],
-                            ),
-                            ),
-                          ),
                         // Subtle hover-only top-right escape hatch in pure OBS mode
                         // (completely invisible until cursor hovers the top-right corner)
                         if (pure)
@@ -300,8 +303,14 @@ class _StageViewportState extends State<StageViewport> {
                             width: 180,
                             height: 54,
                             child: MouseRegion(
-                              onEnter: (_) => setState(() => _pureCornerHover = true),
-                              onExit: (_) => setState(() => _pureCornerHover = false),
+                              onEnter: (_) {
+                                setState(() => _pureCornerHover = true);
+                                unawaited(ctrl.suspendNativeStage('pureHover'));
+                              },
+                              onExit: (_) {
+                                setState(() => _pureCornerHover = false);
+                                unawaited(ctrl.resumeNativeStage('pureHover'));
+                              },
                               child: Align(
                                 alignment: Alignment.topRight,
                                 child: Padding(
@@ -317,6 +326,7 @@ class _StageViewportState extends State<StageViewport> {
                                         icon: 'close',
                                         onPressed: () {
                                           setState(() => _pureCornerHover = false);
+                                          unawaited(ctrl.resumeNativeStage('pureHover'));
                                           ctrl.togglePureObsMode(false);
                                         },
                                         child: Text(
