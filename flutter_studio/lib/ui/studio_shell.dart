@@ -6,6 +6,7 @@ import 'package:valance_ui/valance_ui.dart';
 
 import '../services/window_bridge.dart';
 import '../state/studio_controller.dart';
+import 'export_moc3_dialog.dart';
 import 'import_model_dialog.dart';
 import 'panels/expressions_panel.dart';
 import 'panels/kinematics_panel.dart';
@@ -79,6 +80,16 @@ class _StudioShellState extends State<StudioShell> {
         subtitle: 'Ctrl+I',
         icon: 'layers',
         onTrigger: () => unawaited(showImportModelDialog(context)),
+      ),
+      VlCommandItem(
+        id: 'export-moc3',
+        title: ctrl.tr(
+          '导出为 Live2D Cubism (.moc3 / .model3.json)',
+          'Export to Live2D Cubism (.moc3 / .model3.json)',
+        ),
+        subtitle: 'Ctrl+Shift+E',
+        icon: 'download',
+        onTrigger: () => unawaited(showExportMoc3Dialog(context)),
       ),
       VlCommandItem(
         id: 'reload-rig',
@@ -284,6 +295,8 @@ class _StudioShellState extends State<StudioShell> {
             unawaited(ctrl.openModelDialog()),
         const SingleActivator(LogicalKeyboardKey.keyI, control: true): () =>
             unawaited(showImportModelDialog(context)),
+        const SingleActivator(LogicalKeyboardKey.keyE, control: true, shift: true): () =>
+            unawaited(showExportMoc3Dialog(context)),
         const SingleActivator(LogicalKeyboardKey.keyR, control: true): () =>
             unawaited(ctrl.reloadRig()),
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
@@ -392,6 +405,7 @@ class _StudioShellState extends State<StudioShell> {
                 center: StageViewport(
                   onOpenCommandPalette: () => _openCommandPalette(ctrl),
                   onOpenImportDialog: () => unawaited(showImportModelDialog(context)),
+                  onOpenExportDialog: () => unawaited(showExportMoc3Dialog(context)),
                 ),
                 right: const RepaintBoundary(child: RightInspectorPanel()),
                 statusbar: VlStatusBar(

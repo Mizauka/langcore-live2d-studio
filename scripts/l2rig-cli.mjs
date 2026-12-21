@@ -13,6 +13,7 @@ import {
   validateLangRig,
 } from './l2rig-core.mjs';
 import { importMoc3Model } from './moc3-importer.mjs';
+import { exportMoc3Model } from './moc3-exporter.mjs';
 import { importPsdModel } from './psd-importer.mjs';
 import { importSpineModel } from './spine-importer.mjs';
 
@@ -28,6 +29,7 @@ Offline Manifest & Migration Commands:
   node scripts/l2rig-cli.mjs patch       <model.l2rig.json> --set key.path=val [--set ...] [--dry-run]
   node scripts/l2rig-cli.mjs diff        <a.l2rig.json> <b.l2rig.json>
   node scripts/l2rig-cli.mjs import-moc3  <model.model3.json|.moc3> --out <dir> [--id <id>] [--name <name>] [--height 1328] [--backend auto|native|cubism-core] [--cubism-core <dll>] [--native-canvas] [--include-hidden]
+  node scripts/l2rig-cli.mjs export-moc3  <model.l2rig.json> --out <dir> [--id <id>] [--name <name>] [--atlas-size 2048] [--no-physics] [--no-expressions] [--no-cdi]
   node scripts/l2rig-cli.mjs import-spine <skeleton.json> --out <dir> [--atlas <file.atlas>] [--images <dir>] [--id <id>] [--name <name>] [--height 1328] [--native-canvas]
   node scripts/l2rig-cli.mjs import-psd   <character.psd> --out <dir> [--id <id>] [--name <name>]
 
@@ -35,6 +37,7 @@ Live Flutter Studio Remote Control (--url http://127.0.0.1:17355):
   node scripts/l2rig-cli.mjs studio status
   node scripts/l2rig-cli.mjs studio load <model.l2rig.json>
   node scripts/l2rig-cli.mjs studio import <model.moc3|.model3.json|.json|.atlas|.psd> [--out <dir>] [--name <name>] [--height 1328] [--native-canvas] [--include-hidden] [--backend auto|native|cubism-core]
+  node scripts/l2rig-cli.mjs studio export-moc3 --out <dir> [--id <id>] [--name <name>] [--atlas-size 2048] [--no-physics] [--no-expressions] [--no-cdi]
   node scripts/l2rig-cli.mjs studio rig [--section <dot.path|parts>]
   node scripts/l2rig-cli.mjs studio expr <id>
   node scripts/l2rig-cli.mjs studio params --set ParamAngleZ=20 [--set ...] [--reset]
@@ -312,6 +315,29 @@ function cmdImportPsd(args) {
   console.log(JSON.stringify(result, null, 2));
 }
 
+function cmdExportMoc3(args) {
+  const inputPath = args.find((a) => !a.startsWith('--'));
+  const outDir = extractFlag(args, '--out') || extractFlag(args, '-o');
+  if (!inputPath || !outDir) {
+    console.error(
+      'Usage: node scripts/l2rig-cli.mjs export-moc3 <model.l2rig.json> --out <dir> [--id <id>] [--name <name>] [--atlas-size 2048] [--no-physics] [--no-expressions] [--no-cdi]'
+    );
+    process.exit(1);
+  }
+  const atlasRaw = extractFlag(args, '--atlas-size');
+  const result = exportMoc3Model({
+    inputPath,
+    outDir,
+    id: extractFlag(args, '--id') || undefined,
+    name: extractFlag(args, '--name') || undefined,
+    atlasSize: atlasRaw ? Number(atlasRaw) : 2048,
+    includePhysics: !args.includes('--no-physics'),
+    includeExpressions: !args.includes('--no-expressions'),
+    includeCdi: !args.includes('--no-cdi'),
+  });
+  console.log(JSON.stringify(result, null, 2));
+}
+
 async function cmdStudio(args) {
   const [sub, ...rest] = args;
   const baseUrl = resolveStudioBaseUrl(rest);
@@ -347,6 +373,22 @@ async function cmdStudio(args) {
         load: !rest.includes('--no-load'),
       };
       const data = await studioFetch(baseUrl, 'POST', '/api/rig/import', payload);
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'export-moc3': {
+      const outDirRaw = extractFlag(rest, '--out') || extractFlag(rest, '-o');
+      const atlasRaw = extractFlag(rest, '--atlas-size');
+      const payload = {
+        outDir: outDirRaw ? path.resolve(outDirRaw) : undefined,
+        id: extractFlag(rest, '--id') || undefined,
+        name: extractFlag(rest, '--name') || undefined,
+        atlasSize: atlasRaw ? Number(atlasRaw) : 2048,
+        includePhysics: !rest.includes('--no-physics'),
+        includeExpressions: !rest.includes('--no-expressions'),
+        includeCdi: !rest.includes('--no-cdi'),
+      };
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/export-moc3', payload);
       console.log(JSON.stringify(data, null, 2));
       return;
     }
@@ -764,6 +806,9 @@ async function main() {
       break;
     case 'import-moc3':
       cmdImportMoc3(rest);
+      break;
+    case 'export-moc3':
+      cmdExportMoc3(rest);
       break;
     case 'import-spine':
       cmdImportSpine(rest);

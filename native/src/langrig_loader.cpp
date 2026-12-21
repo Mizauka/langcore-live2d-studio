@@ -390,9 +390,22 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
       ep.nameZh = ex.value("nameZh", ep.name);
       if (ex.contains("params") && ex["params"].is_object()) {
         for (auto it = ex["params"].begin(); it != ex["params"].end(); ++it) {
-          if (!it.value().is_number()) continue;
+          ExpressionParamOp op;
+          if (it.value().is_number()) {
+            op.value = it.value().get<float>();
+            op.blend = ExpressionBlendMode::Overwrite;
+          } else if (it.value().is_object() && it.value().contains("value") && it.value()["value"].is_number()) {
+            op.value = it.value()["value"].get<float>();
+            const std::string b = ReadStringOr(it.value(), "blend", "Overwrite");
+            if (b == "Add" || b == "add") op.blend = ExpressionBlendMode::Add;
+            else if (b == "Multiply" || b == "multiply") op.blend = ExpressionBlendMode::Multiply;
+            else op.blend = ExpressionBlendMode::Overwrite;
+          } else {
+            continue;
+          }
+          ep.rawParams[it.key()] = op;
           if (auto pid = ParamIdFromName(it.key())) {
-            ep.params[*pid] = it.value().get<float>();
+            ep.params[*pid] = op.value;
           }
         }
       }
@@ -407,6 +420,31 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
 
   if (j.contains("sourcePsd") && j["sourcePsd"].is_string()) {
     out.sourcePsd = j["sourcePsd"].get<std::string>();
+  }
+
+  // Optional embedded Zero-DLL native .moc3 runtime (exact Cubism deformers, blendshapes & physics3)
+  if (j.contains("moc3Runtime") && j["moc3Runtime"].is_object()) {
+    const auto& mr = j["moc3Runtime"];
+    out.moc3Runtime.moc3 = ReadStringOr(mr, "moc3");
+    out.moc3Runtime.physics3 = ReadStringOr(mr, "physics3");
+    out.moc3Runtime.pose3 = ReadStringOr(mr, "pose3");
+    if (mr.contains("textures") && mr["textures"].is_array()) {
+      for (const auto& t : mr["textures"]) {
+        if (t.is_string()) out.moc3Runtime.textures.push_back(t.get<std::string>());
+      }
+    }
+    if (mr.contains("eyeBlinkParams") && mr["eyeBlinkParams"].is_array()) {
+      for (const auto& p : mr["eyeBlinkParams"]) {
+        if (p.is_string()) out.moc3Runtime.eyeBlinkParams.push_back(p.get<std::string>());
+      }
+    }
+    if (mr.contains("lipSyncParams") && mr["lipSyncParams"].is_array()) {
+      for (const auto& p : mr["lipSyncParams"]) {
+        if (p.is_string()) out.moc3Runtime.lipSyncParams.push_back(p.get<std::string>());
+      }
+    }
+    const bool useNative = mr.value("useNativeRuntime", true);
+    out.moc3Runtime.enabled = useNative && !out.moc3Runtime.moc3.empty() && !out.moc3Runtime.textures.empty();
   }
 
   // Optional Spine-compatible skeleton (bones, IK, transform constraints, slots, skins, clips)
@@ -1083,10 +1121,22 @@ bool LangRigEngine::RenderPoseToRgba(
   if (FAILED(device_->CreateTexture2D(&stDesc, nullptr, &stagingTex))) return false;
 
   ParamValues poseParams;
+  std::unordered_map<std::string, float> extraMoc3Params;
+  if (moc3Active_ && moc3Model_) {
+    for (int i = 0; i < moc3Model_->GetParameterCount(); ++i) {
+      const std::string pidStr = moc3Model_->GetParameterId(i);
+      const float defVal = moc3Model_->GetParameterDefault(i);
+      if (auto pid = ParamIdFromName(pidStr)) poseParams[*pid] = defVal;
+    }
+  }
+  std::string prevExpr = activeExpression_;
+  bool restoreExpr = false;
   if (paramsPatchJson.is_object()) {
     // Allow optional "expression" key inside pose JSON
     if (paramsPatchJson.contains("expression") && paramsPatchJson["expression"].is_string()) {
       const std::string exprId = paramsPatchJson["expression"].get<std::string>();
+      activeExpression_ = exprId;
+      restoreExpr = true;
       for (const auto& ep : manifest_.expressions) {
         if (ep.id == exprId) {
           for (const auto& [pid, val] : ep.params) poseParams[pid] = val;
@@ -1096,8 +1146,10 @@ bool LangRigEngine::RenderPoseToRgba(
     }
     for (auto it = paramsPatchJson.begin(); it != paramsPatchJson.end(); ++it) {
       if (!it.value().is_number()) continue;
+      const float v = it.value().get<float>();
+      extraMoc3Params[it.key()] = v;
       if (auto pid = ParamIdFromName(it.key())) {
-        poseParams[*pid] = it.value().get<float>();
+        poseParams[*pid] = v;
       }
     }
   }
@@ -1105,7 +1157,15 @@ bool LangRigEngine::RenderPoseToRgba(
   ViewConfig v = viewOverride ? *viewOverride : viewCfg_;
   v.renderPaused = false;
   // Transient offscreen export: do NOT pollute persistent auxTargets_ cache with one-shot 4K targets!
-  RenderInternal(poseParams, v, rtv.Get(), width, height, 0.0f, /*cacheAuxTargets=*/false);
+  if (moc3Active_) {
+    UpdateMoc3Deformation(poseParams, 0.0f, 0.0f, false, &extraMoc3Params);
+    RenderMoc3Deformed(v, rtv.Get(), width, height, /*cacheAuxTargets=*/false, false);
+  } else {
+    RenderInternal(poseParams, v, rtv.Get(), width, height, 0.0f, /*cacheAuxTargets=*/false);
+  }
+  if (restoreExpr) {
+    activeExpression_ = prevExpr;
+  }
 
   context_->CopyResource(stagingTex.Get(), rtTex.Get());
   D3D11_MAPPED_SUBRESOURCE mapped = {};

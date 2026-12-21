@@ -431,6 +431,12 @@ export function buildLangRigFromPsdBuffer(psdBuffer, options = {}) {
   const psdFileName = options.psdFileName || `${modelId}.psd`;
 
   const kinematics = cloneJson(DEFAULT_KINEMATICS);
+  // Conservative generic kinematics for raw PSD imports (avoids QiTide-specific skull/mouth warp)
+  kinematics.head.skull3D = false;
+  kinematics.head.chinLockStrength = 0;
+  kinematics.head.noseProfileShadow = false;
+  kinematics.head.faceTurnPlaneShade = false;
+  kinematics.mouth.mode = 'classic';
   const physics = cloneJson(DEFAULT_PHYSICS_SPEC);
 
   const langRig = {

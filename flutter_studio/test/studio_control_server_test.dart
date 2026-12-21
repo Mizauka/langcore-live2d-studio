@@ -66,6 +66,20 @@ class _MockDelegate implements StudioControlDelegate {
   }
 
   @override
+  Future<Map<String, dynamic>> exportToMoc3(Map<String, dynamic> body) async {
+    final outDir = (body['outDir'] ?? '').toString();
+    actions.add('export-moc3:$outDir');
+    return {
+      'ok': true,
+      'mocVersion': 3,
+      'moc3Path': '$outDir/qitide.moc3',
+      'model3Path': '$outDir/qitide.model3.json',
+      'artMeshCount': 83,
+      'selfVerified': true,
+    };
+  }
+
+  @override
   Future<Map<String, dynamic>> saveRig() async {
     actions.add('save');
     return {'ok': true};
@@ -402,6 +416,16 @@ void main() {
     expect(importRes['format'], 'moc3');
     expect(importRes['backend'], 'native');
     expect(importRes['loaded'], isTrue);
+
+    // Export current rig to Live2D .moc3 v3 bundle
+    final (s19, exportRes) = await _httpJson('POST', '$base/api/rig/export-moc3', {
+      'outDir': '/tmp/qitide_moc3',
+      'atlasSize': 2048,
+    });
+    expect(s19, 200);
+    expect(exportRes['ok'], isTrue);
+    expect(exportRes['mocVersion'], 3);
+    expect(exportRes['selfVerified'], isTrue);
 
     final client = HttpClient();
     try {

@@ -19,6 +19,7 @@ import {
   validateLangRig,
 } from './l2rig-core.mjs';
 import { importMoc3Model } from './moc3-importer.mjs';
+import { exportMoc3Model } from './moc3-exporter.mjs';
 import { importPsdModel } from './psd-importer.mjs';
 import { importSpineModel } from './spine-importer.mjs';
 
@@ -477,6 +478,25 @@ export const TOOLS = [
     },
   },
   {
+    name: 'rig_export_moc3',
+    description:
+      'Export a LangRig v1 model (either the active model in running Studio or an offline .l2rig.json file) to a spec-compliant Live2D Cubism .moc3 (v3) bundle (.moc3 + .model3.json + texture atlases + .physics3.json + expressions/*.exp3.json + .cdi3.json) loadable in VTube Studio with zero proprietary Cubism SDK.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        inputPath: { type: 'string', description: 'Optional offline .l2rig.json path (omit to export the currently loaded model in live Studio)' },
+        outDir: { type: 'string', description: 'Destination directory for the exported .moc3 bundle' },
+        id: { type: 'string' },
+        name: { type: 'string' },
+        atlasSize: { type: 'number', description: 'Atlas resolution in pixels (1024, 2048, or 4096; default 2048)' },
+        includePhysics: { type: 'boolean' },
+        includeExpressions: { type: 'boolean' },
+        includeCdi: { type: 'boolean' },
+      },
+      required: ['outDir'],
+    },
+  },
+  {
     name: 'rig_set_skeleton',
     description:
       'Inspect or live-control the active Spine-compatible skeleton in LangRig Studio: switch skins, toggle slot attachments, override bone x/y/rotation/scale, drive 2-bone IK targets/mix/bendDirection, toggle bone/IK debug overlay, or reset overrides. Call with empty args to inspect skeleton state.',
@@ -839,6 +859,23 @@ export async function executeTool(name, args) {
         };
       }
       return { ok: true, status: 200, data: result };
+    }
+
+    case 'rig_export_moc3': {
+      if (typeof safeArgs.inputPath === 'string' && safeArgs.inputPath.trim()) {
+        const result = exportMoc3Model({
+          inputPath: safeArgs.inputPath.trim(),
+          outDir: safeArgs.outDir,
+          id: safeArgs.id,
+          name: safeArgs.name,
+          atlasSize: safeArgs.atlasSize,
+          includePhysics: safeArgs.includePhysics,
+          includeExpressions: safeArgs.includeExpressions,
+          includeCdi: safeArgs.includeCdi,
+        });
+        return { ok: true, status: 200, data: result };
+      }
+      return callBridge('POST', '/api/rig/export-moc3', safeArgs);
     }
 
     case 'rig_set_skeleton': {

@@ -23,8 +23,49 @@
 #include "langrig_postfx.hpp"
 #include "langrig_skeleton.hpp"
 #include "langrig_types.hpp"
+#include "moc3_native_parser.hpp"
+#include "moc3_physics.hpp"
 
 namespace langrig {
+
+struct Moc3ExportOptions {
+  std::string modelId;
+  std::string modelName;
+  uint32_t atlasSize = 2048;
+  uint32_t atlasPadding = 4;
+  bool includePhysics = true;
+  bool includeExpressions = true;
+  bool includeCdi = true;
+};
+
+struct alignas(16) VSConstants {
+  float canvasSize[2];
+  float viewportSize[2];
+  float pan[2];
+  float offsetPx[2];
+  float zoom;
+  float _pad[3];
+};
+
+struct alignas(16) PSConstants {
+  float opacity;
+  float alphaCutoff;
+  float ledGlow;
+  float cheekBlush;
+  float sparkleBoost;
+  float useClip;
+  int mode;
+  int blendMode;
+  float headAngles[2];
+  float faceOrigin[2];
+  float faceAxis[4];  // xyz = faceAxis, w = enableFaceTurnPlaneShade
+  float nose[4];      // xyz = nose, w = enableNoseProfileShadow
+  float noseAxis[4];  // xy = noseAxis
+  float faceRows[4];  // xyz = faceRows
+  float faceEdge[12][4];  // 24 float2 packed into 12 float4
+  float mulColor[4];  // rgb = Cubism multiply tint, w = enable (>0.5)
+  float scrColor[4];  // rgb = Cubism screen tint, w = unused
+};
 
 class LangRigEngine {
  public:
@@ -148,6 +189,13 @@ class LangRigEngine {
   bool RenderSheetToPng(
       const std::filesystem::path& specJsonPath,
       const std::filesystem::path& outPngPath,
+      std::string* outError = nullptr);
+
+  // Pure C++20 Zero-DLL LangRig v1 -> Live2D .moc3 (v3) Binary Exporter
+  bool ExportToMoc3(
+      const std::filesystem::path& outDir,
+      const Moc3ExportOptions& options,
+      nlohmann::json* outReport = nullptr,
       std::string* outError = nullptr);
 
   bool IsModelLoaded() const { return modelLoaded_; }
@@ -639,6 +687,7 @@ class LangRigEngine {
   Microsoft::WRL::ComPtr<ID3D11RasterizerState> rastState_;
   Microsoft::WRL::ComPtr<ID3D11SamplerState> samplerLinear_;
   Microsoft::WRL::ComPtr<ID3D11BlendState> blendPremul_;
+  Microsoft::WRL::ComPtr<ID3D11BlendState> blendAdditive_;
   Microsoft::WRL::ComPtr<ID3D11BlendState> blendMultiply_;
   Microsoft::WRL::ComPtr<ID3D11BlendState> blendScreen_;
   Microsoft::WRL::ComPtr<ID3D11BlendState> blendReplace_;
@@ -858,6 +907,66 @@ class LangRigEngine {
   std::vector<SkeletonOverlaySegment> skeletonOverlaySegs_;
   void DrawSkeletonOverlay();
   void BindSkeletonToParts();
+
+  // Embedded Zero-DLL Native .moc3 Runtime (100% fidelity Cubism v1..v6 + .physics3.json)
+  struct Moc3DrawableBinding {
+    int drawableIndex = 0;
+    int textureIndex = 0;
+    uint8_t constantFlags = 0;
+    int extendedBlendMode = -1;
+    UINT baseVertex = 0;
+    UINT startIndex = 0;
+    UINT indexCount = 0;
+    uint32_t vertexCount = 0;
+    std::vector<int> maskIndices;
+  };
+
+  bool moc3Active_ = false;
+  std::unique_ptr<moc3_native::NativeMoc3Model> moc3Model_;
+  Moc3PhysicsSolver moc3Physics_;
+  std::vector<qitide::LoadedTextureD3D11> moc3Textures_;
+  std::vector<Moc3DrawableBinding> moc3Drawables_;
+  std::vector<int> moc3SortedDrawables_;
+  std::unordered_map<std::string, int> moc3ParamIdToIdx_;
+  std::unordered_map<std::string, float> uiCustomParams_;
+  std::unordered_map<std::string, float> activeExprCustomParams_;
+  float moc3RawOriginX_ = 0.0f;
+  float moc3RawOriginY_ = 0.0f;
+  float moc3RawPpu_ = 1.0f;
+  float moc3CanvasScale_ = 1.0f;
+  std::filesystem::path currentMoc3Path_;
+  std::filesystem::path currentMoc3PhysicsPath_;
+  std::vector<std::filesystem::path> currentMoc3TexturePaths_;
+  float moc3LastEvalDt_ = 0.0f;
+
+  bool LoadMoc3Runtime(
+      const RigManifest& nextManifest,
+      const std::filesystem::path& baseDir,
+      std::string* outError);
+  void ReleaseMoc3Runtime();
+  void UpdateMoc3Deformation(
+      const ParamValues& solvedParams,
+      float dt,
+      float timeSec,
+      bool runPhysics,
+      const std::unordered_map<std::string, float>* poseExtraParams = nullptr);
+  void RenderMoc3Deformed(
+      const ViewConfig& view,
+      ID3D11RenderTargetView* targetRtv,
+      uint32_t width,
+      uint32_t height,
+      bool cacheAuxTargets,
+      bool isObsPass);
+  void DrawMoc3MeshRaw(
+      const Moc3DrawableBinding& db,
+      ID3D11ShaderResourceView* srv,
+      float opacity,
+      int mode,
+      float useClip,
+      int blendMode,
+      const float mulRgb[3],
+      const float scrRgb[3],
+      bool useTint);
 
   // Current render view parameters for DrawPartMesh
   float curCanvasW_ = 996.0f;

@@ -2512,6 +2512,35 @@ struct LangRigFlutterBridge::Impl {
       return;
     }
 
+    if (method == "exportToMoc3") {
+      const std::string out_dir_str = GetMapString(args, "outDir");
+      if (out_dir_str.empty()) {
+        result->Success(flutter::EncodableValue(
+            json{{"ok", false}, {"error", "MISSING_OUT_DIR"}}.dump()));
+        return;
+      }
+      langrig::Moc3ExportOptions opts;
+      opts.modelId = GetMapString(args, "id");
+      opts.modelName = GetMapString(args, "name");
+      opts.atlasSize = static_cast<uint32_t>(
+          std::clamp(GetMapInt(args, "atlasSize", 2048), 512, 4096));
+      opts.includePhysics = GetMapBool(args, "includePhysics", true);
+      opts.includeExpressions = GetMapBool(args, "includeExpressions", true);
+      opts.includeCdi = GetMapBool(args, "includeCdi", true);
+
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+      json report;
+      std::string err;
+      const bool ok = rig.ExportToMoc3(fs::u8path(out_dir_str), opts, &report, &err);
+      if (!ok) {
+        result->Success(flutter::EncodableValue(
+            json{{"ok", false}, {"error", err.empty() ? "EXPORT_MOC3_FAILED" : err}}.dump()));
+        return;
+      }
+      result->Success(flutter::EncodableValue(report.dump()));
+      return;
+    }
+
     result->NotImplemented();
   }
 

@@ -206,5 +206,16 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(find.text('导入模型 / 模型库'), findsNothing);
+
+    // Open Export .moc3 Dialog via the stage toolbar button
+    await tester.tap(find.text('导出 .moc3'));
+    await tester.pumpAndSettle();
+    expect(find.text('导出为 Live2D Cubism (.moc3)'), findsOneWidget);
+    expect(find.text('2048×2048 (推荐)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.text('导出为 Live2D Cubism (.moc3)'), findsNothing);
   });
 }

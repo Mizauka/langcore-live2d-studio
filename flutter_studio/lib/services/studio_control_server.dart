@@ -20,6 +20,7 @@ abstract class StudioControlDelegate {
   Future<Map<String, dynamic>> reloadRig();
   Future<Map<String, dynamic>> loadRigPath(String path);
   Future<Map<String, dynamic>> importExternalModel(Map<String, dynamic> body);
+  Future<Map<String, dynamic>> exportToMoc3(Map<String, dynamic> body);
   Future<Map<String, dynamic>> saveRig();
   Future<void> applyParamsPatch(
     Map<String, double> patch, {
@@ -356,6 +357,10 @@ class StudioControlServer {
         responseBody = await delegate.importExternalModel(body);
         if (responseBody['ok'] != true) statusCode = 400;
         summary = 'import ${body['path'] ?? body['inputPath'] ?? ''}';
+      } else if (method == 'POST' && path == '/api/rig/export-moc3') {
+        responseBody = await delegate.exportToMoc3(body);
+        if (responseBody['ok'] != true) statusCode = 400;
+        summary = 'export moc3 -> ${responseBody['moc3Path'] ?? body['outDir'] ?? ''}';
       } else if (method == 'POST' && path == '/api/rig/save') {
         responseBody = await delegate.saveRig();
         if (responseBody['ok'] != true) statusCode = 500;

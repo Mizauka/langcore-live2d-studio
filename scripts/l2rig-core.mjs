@@ -289,6 +289,21 @@ export function validateLangRig(langRig, options = {}) {
     }
   }
 
+  // Validate optional embedded native .moc3 runtime bundle
+  if (langRig.moc3Runtime && typeof langRig.moc3Runtime === 'object' && checkFiles) {
+    const mr = langRig.moc3Runtime;
+    if (typeof mr.moc3 === 'string' && mr.moc3.length > 0) {
+      const mp = path.resolve(baseDir, mr.moc3);
+      if (!fs.existsSync(mp)) errors.push(`moc3Runtime.moc3 missing: ${mr.moc3}`);
+    }
+    if (Array.isArray(mr.textures)) {
+      for (const relTex of mr.textures) {
+        const tp = path.resolve(baseDir, relTex);
+        if (!fs.existsSync(tp)) errors.push(`moc3Runtime texture missing: ${relTex}`);
+      }
+    }
+  }
+
   // Validate parts
   if (!Array.isArray(langRig.parts) || langRig.parts.length === 0) {
     errors.push('parts must be a non-empty array');

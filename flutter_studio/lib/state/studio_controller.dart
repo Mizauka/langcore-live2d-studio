@@ -73,6 +73,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   int surfaceHeight = 0;
   Map<String, dynamic> vramBreakdown = const {};
   Map<String, dynamic> skeletonStatus = const {};
+  Map<String, dynamic> rigManifest = const {};
   String semanticState = 'idle';
   String activeExpression = 'default';
 
@@ -92,6 +93,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   List<String> vtsRecentIps = const [];
   List<RecentModelEntry> recentModels = const [];
   bool importingModel = false;
+  bool exportingMoc3 = false;
   String importStatusText = '';
   ModelImportResult? lastImportResult;
   Timer? _prefsSaveDebounce;
@@ -351,6 +353,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   Future<void> refreshRigMetadata() async {
     final rig = await bridge.getRigJson();
     if (rig.isEmpty) return;
+    rigManifest = rig;
     kinematics.loadFromRigJson(rig);
     final rawParts = rig['parts'];
     if (rawParts is List) {
@@ -1420,6 +1423,56 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       imagesDir: body['imagesDir']?.toString(),
       loadAfterImport: body['load'] != false,
     );
+  }
+
+  Future<void> openInExplorer(String targetPath) async {
+    await bridge.openInExplorer(targetPath);
+  }
+
+  @override
+  Future<Map<String, dynamic>> exportToMoc3(Map<String, dynamic> body) async {
+    if (exportingMoc3) {
+      return {'ok': false, 'error': 'EXPORT_ALREADY_IN_PROGRESS'};
+    }
+    final meta = rigManifest['meta'];
+    final defaultId = (meta is Map && meta['id'] is String && (meta['id'] as String).isNotEmpty)
+        ? meta['id'] as String
+        : deriveCleanModelId(engineStatus.modelPath);
+    final rawOut = (body['outDir'] ?? body['out'] ?? '').toString().trim();
+    final outDir = rawOut.isNotEmpty
+        ? rawOut
+        : '${Directory(ModelImporterService.resolveDefaultImportRoot()).parent.path}${Platform.pathSeparator}exported_moc3${Platform.pathSeparator}${defaultId}_moc3';
+
+    exportingMoc3 = true;
+    notifyListeners();
+    try {
+      final res = await bridge.exportToMoc3(
+        outDir: outDir,
+        id: body['id']?.toString(),
+        name: body['name']?.toString(),
+        atlasSize: (body['atlasSize'] as num?)?.toInt() ?? 2048,
+        includePhysics: body['includePhysics'] != false,
+        includeExpressions: body['includeExpressions'] != false,
+        includeCdi: body['includeCdi'] != false,
+      );
+      if (res['ok'] == true) {
+        toast.show(
+          tr('已导出 Live2D .moc3：${res['moc3Path'] ?? outDir}',
+              'Exported Live2D .moc3: ${res['moc3Path'] ?? outDir}'),
+          tone: VlToastTone.success,
+        );
+      } else {
+        toast.show(
+          tr('导出 .moc3 失败：${res['error'] ?? ''}',
+              'Export .moc3 failed: ${res['error'] ?? ''}'),
+          tone: VlToastTone.error,
+        );
+      }
+      return res;
+    } finally {
+      exportingMoc3 = false;
+      notifyListeners();
+    }
   }
 
   @override

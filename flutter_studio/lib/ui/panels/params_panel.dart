@@ -24,7 +24,38 @@ class _ParamsPanelState extends State<ParamsPanel> {
     final scale = context.vlScale;
 
     final q = _query.trim().toLowerCase();
-    final filtered = kStudioParamSpecs.where((s) {
+    final List<ParamSpec> allSpecs = [...kStudioParamSpecs];
+    final knownIds = {for (final s in kStudioParamSpecs) s.id};
+    final rawParams = ctrl.rigManifest['parameters'];
+    bool hasCustomParams = false;
+    if (rawParams is List) {
+      for (final item in rawParams) {
+        if (item is! Map) continue;
+        final id = (item['id'] ?? '').toString();
+        if (id.isEmpty || knownIds.contains(id)) continue;
+        knownIds.add(id);
+        hasCustomParams = true;
+        final minV = (item['min'] as num?)?.toDouble() ?? -1.0;
+        final maxV = (item['max'] as num?)?.toDouble() ?? 1.0;
+        final defV = (item['defaultValue'] as num?)?.toDouble() ?? 0.0;
+        final stepV = (item['step'] as num?)?.toDouble() ??
+            ((maxV - minV).abs() >= 20 ? 0.5 : 0.01);
+        final labelEn = (item['label'] ?? id).toString();
+        final labelZh = (item['labelZh'] ?? labelEn).toString();
+        allSpecs.add(ParamSpec(
+          id: id,
+          labelZh: labelZh,
+          labelEn: labelEn,
+          group: 'custom',
+          min: minV,
+          max: maxV > minV ? maxV : minV + 1.0,
+          defaultValue: defV.clamp(minV, maxV > minV ? maxV : minV + 1.0),
+          step: stepV,
+        ));
+      }
+    }
+
+    final filtered = allSpecs.where((s) {
       if (_group != 'all' && s.group != _group) return false;
       if (q.isEmpty) return true;
       return s.id.toLowerCase().contains(q) ||
@@ -77,6 +108,8 @@ class _ParamsPanelState extends State<ParamsPanel> {
                   _groupTag(ctrl, 'mouth', ctrl.tr('嘴舌', 'Mouth')),
                   _groupTag(ctrl, 'ears_tail', ctrl.tr('耳尾', 'Ears/Tail')),
                   _groupTag(ctrl, 'body', ctrl.tr('发衣', 'Secondary')),
+                  if (hasCustomParams)
+                    _groupTag(ctrl, 'custom', ctrl.tr('模型专属', 'Custom')),
                 ],
               ),
             ],

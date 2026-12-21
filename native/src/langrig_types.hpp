@@ -785,12 +785,34 @@ struct PartMeta {
   std::optional<PartCustomMesh> customMesh;
 };
 
+enum class ExpressionBlendMode : uint8_t {
+  Overwrite = 0,
+  Add = 1,
+  Multiply = 2,
+};
+
+struct ExpressionParamOp {
+  float value = 0.0f;
+  ExpressionBlendMode blend = ExpressionBlendMode::Overwrite;
+};
+
 struct ExpressionPreset {
   std::string id;
   std::string name;
   std::string nameZh;
   std::unordered_map<ParamId, float> params;
+  std::unordered_map<std::string, ExpressionParamOp> rawParams;
   std::unordered_map<std::string, bool> partVisibility;
+};
+
+struct Moc3RuntimeSpec {
+  bool enabled = false;
+  std::string moc3;
+  std::vector<std::string> textures;
+  std::string physics3;
+  std::string pose3;
+  std::vector<std::string> eyeBlinkParams;
+  std::vector<std::string> lipSyncParams;
 };
 
 struct PendulumNodeConfig {
@@ -872,6 +894,7 @@ struct RigManifest {
   RigHead9AxisConfig head9Axis;
   std::string head9AxisRef;
   std::string sourcePsd;
+  Moc3RuntimeSpec moc3Runtime;
   RigSkeletonSpec skeleton;
   std::vector<ExpressionPreset> expressions;
   std::vector<PartMeta> parts;

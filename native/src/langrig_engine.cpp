@@ -54,32 +54,7 @@ struct ScopedThreadSkull {
   }
 };
 
-struct alignas(16) VSConstants {
-  float canvasSize[2];
-  float viewportSize[2];
-  float pan[2];
-  float offsetPx[2];
-  float zoom;
-  float _pad[3];
-};
-
-struct alignas(16) PSConstants {
-  float opacity;
-  float alphaCutoff;
-  float ledGlow;
-  float cheekBlush;
-  float sparkleBoost;
-  float useClip;
-  int mode;
-  int blendMode;
-  float headAngles[2];
-  float faceOrigin[2];
-  float faceAxis[4];  // xyz = faceAxis, w = enableFaceTurnPlaneShade
-  float nose[4];      // xyz = nose, w = enableNoseProfileShadow
-  float noseAxis[4];  // xy = noseAxis
-  float faceRows[4];  // xyz = faceRows
-  float faceEdge[12][4];  // 24 float2 packed into 12 float4
-};
+// VSConstants & PSConstants are defined in langrig_engine.hpp (shared with langrig_moc3_runtime.cpp)
 
 static const char* kHlslShaderSource = R"HLSL(
 cbuffer VSCB : register(b0) {
@@ -107,6 +82,8 @@ cbuffer PSCB : register(b1) {
   float4 u_noseAxis;
   float4 u_faceRows;
   float4 u_faceEdge[12];
+  float4 u_mulColor;
+  float4 u_scrColor;
 };
 
 Texture2D u_tex : register(t0);
@@ -199,10 +176,19 @@ float4 EvalMainSample(PSIn input) {
     return float4(1.0, 1.0, 1.0, 1.0);
   }
   if (u_mode == 4) {
-    float m = saturate((c.a - u_alphaCutoff) / max(fwidth(c.a), 1e-4) + 0.5);
+    float m = (u_alphaCutoff <= 0.02)
+      ? c.a
+      : saturate((c.a - u_alphaCutoff) / max(fwidth(c.a), 1e-4) + 0.5);
     return float4(m, m, m, m);
   }
   if (c.a <= 0.002) discard;
+
+  if (u_mulColor.a > 0.5) {
+    float3 srgb = saturate(c.rgb / max(c.a, 1e-5));
+    srgb = saturate(srgb * u_mulColor.rgb);
+    srgb = saturate(srgb + u_scrColor.rgb - srgb * u_scrColor.rgb);
+    c.rgb = srgb * c.a;
+  }
 
   if (u_mode == 3) {
     float sa = c.a * u_opacity;
@@ -293,6 +279,9 @@ float4 EvalMainSample(PSIn input) {
   if (u_useClip > 0.5 && u_mode != 6) {
     float maskA = u_clipMask.Load(int3(int2(input.svPos.xy), 0)).r;
     outColor *= maskA;
+  } else if (u_useClip < -0.5 && u_mode != 6) {
+    float maskA = u_clipMask.Load(int3(int2(input.svPos.xy), 0)).r;
+    outColor *= (1.0 - maskA);
   }
   return outColor;
 }
@@ -416,7 +405,10 @@ float4 PSBlendMain(PSIn input) : SV_Target {
     if (da <= 1e-4) return dst;
     float effSa = sa;
     if (u_useClip > 0.5) {
-      float maskA = u_clipMask.Load(int3(int2(input.svPos.xy), 0)).a;
+      float maskA = u_clipMask.Load(int3(int2(input.svPos.xy), 0)).r;
+      effSa *= saturate(maskA / max(da, 1e-4));
+    } else if (u_useClip < -0.5) {
+      float maskA = 1.0 - u_clipMask.Load(int3(int2(input.svPos.xy), 0)).r;
       effSa *= saturate(maskA / max(da, 1e-4));
     }
     float3 outRgb = (1.0 - effSa) * dst.rgb + effSa * da * B;
@@ -590,6 +582,7 @@ void LangRigEngine::Shutdown() {
   blendReplace_.Reset();
   blendScreen_.Reset();
   blendMultiply_.Reset();
+  blendAdditive_.Reset();
   blendPremul_.Reset();
   samplerLinear_.Reset();
   rastState_.Reset();
@@ -720,6 +713,8 @@ bool LangRigEngine::InitD3DResources() {
   };
   if (!makeBlend(true, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA,
                  D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_COLOR_WRITE_ENABLE_ALL, blendPremul_)) return false;
+  if (!makeBlend(true, D3D11_BLEND_ONE, D3D11_BLEND_ONE,
+                 D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_COLOR_WRITE_ENABLE_ALL, blendAdditive_)) return false;
   if (!makeBlend(true, D3D11_BLEND_DEST_COLOR, D3D11_BLEND_INV_SRC_ALPHA,
                  D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_COLOR_WRITE_ENABLE_ALL, blendMultiply_)) return false;
   // Exact W3C Screen for ALL source & backdrop alphas: Do = Ds + Db*(1 - Ds), ao = as + ab*(1 - as)
@@ -1062,7 +1057,8 @@ void LangRigEngine::ReleaseUnusedAuxTargets(
 }
 
 void LangRigEngine::ReleaseParts() {
-  const bool hadParts = !parts_.empty() || !bakedStacks_.empty();
+  const bool hadParts = !parts_.empty() || !bakedStacks_.empty() || moc3Active_;
+  ReleaseMoc3Runtime();
   if (context_) {
     // Unbind ALL pipeline SRVs/RTVs/VBs BEFORE releasing COM textures so D3D11 doesn't retain deferred refs!
     context_->ClearState();
@@ -1173,6 +1169,29 @@ bool LangRigEngine::LoadModelInternal(
   RigManifest nextManifest;
   if (!ParseRigJsonIntoManifest(parsed, baseDir, nextManifest, outError)) {
     return false;
+  }
+
+  // Native Zero-DLL .moc3 runtime path (100% original Cubism deformers, blendshapes & .physics3.json!)
+  if (nextManifest.moc3Runtime.enabled) {
+    if (!LoadMoc3Runtime(nextManifest, baseDir, outError)) {
+      return false;
+    }
+    rawRigJson_ = std::move(parsed);
+    currentModelPath_ = std::filesystem::weakly_canonical(l2rigPath, ec);
+    lastRigWriteTime_ = std::filesystem::last_write_time(currentModelPath_, ec);
+    currentHead9AxisPath_.clear();
+    currentPartsCacheDir_.clear();
+    lastLoadWasCacheHit_ = false;
+    if (!manifest_.sourcePsd.empty()) {
+      const auto psdPath = baseDir / std::filesystem::u8path(manifest_.sourcePsd);
+      currentSourcePsdPath_ = std::filesystem::weakly_canonical(psdPath, ec);
+      if (ec) currentSourcePsdPath_ = psdPath;
+      lastPsdWriteTime_ = std::filesystem::last_write_time(currentSourcePsdPath_, ec);
+    } else {
+      currentSourcePsdPath_.clear();
+    }
+    lastHotReloadPoll_ = std::chrono::steady_clock::now();
+    return true;
   }
 
   // Sort parts by zIndex
@@ -3121,16 +3140,29 @@ void LangRigEngine::BuildFaceProfileCache() {
 void LangRigEngine::SetParametersPatch(const std::unordered_map<std::string, float>& patch, bool isFullFrame) {
   if (isFullFrame) {
     ParamValues next;
+    uiCustomParams_.clear();
+    if (moc3Active_ && moc3Model_) {
+      for (int i = 0; i < moc3Model_->GetParameterCount(); ++i) {
+        const std::string pidStr = moc3Model_->GetParameterId(i);
+        const float defVal = moc3Model_->GetParameterDefault(i);
+        uiCustomParams_[pidStr] = defVal;
+        if (auto pid = ParamIdFromName(pidStr)) next[*pid] = defVal;
+      }
+    }
     for (const auto& [k, val] : patch) {
+      if (!std::isfinite(val)) continue;
+      uiCustomParams_[k] = val;
       if (auto pid = ParamIdFromName(k)) {
-        if (std::isfinite(val)) next[*pid] = val;
+        next[*pid] = val;
       }
     }
     uiParams_ = next;
   } else {
     for (const auto& [k, val] : patch) {
+      if (!std::isfinite(val)) continue;
+      uiCustomParams_[k] = val;
       if (auto pid = ParamIdFromName(k)) {
-        if (std::isfinite(val)) uiParams_[*pid] = val;
+        uiParams_[*pid] = val;
       }
     }
   }
@@ -3162,6 +3194,19 @@ void LangRigEngine::SetVtsParametersFast(
 
 void LangRigEngine::SetExpression(const std::string& expressionId) {
   activeExpression_ = expressionId;
+  if (moc3Active_) {
+    // In native .moc3 mode, UpdateMoc3Deformation applies expression Add/Multiply/Overwrite cleanly
+    for (const auto& ep : manifest_.expressions) {
+      if (ep.id == expressionId && !ep.partVisibility.empty()) {
+        for (const auto& [partId, vis] : ep.partVisibility) {
+          auto it = partIndexById_.find(partId);
+          if (it != partIndexById_.end()) parts_[it->second].meta.visible = vis;
+        }
+        break;
+      }
+    }
+    return;
+  }
   for (const auto& ep : manifest_.expressions) {
     if (ep.id == expressionId) {
       for (const auto& [pid, val] : ep.params) {
@@ -3244,6 +3289,7 @@ void LangRigEngine::SetPhysicsConfig(const PhysicsConfig& cfg) {
 
 void LangRigEngine::ResetPhysics() {
   physics_.Reset();
+  moc3Physics_.Reset();
 }
 
 void LangRigEngine::SetViewConfig(const ViewConfig& viewCfg) {
@@ -3506,8 +3552,11 @@ nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
   const double savedBakeMB = std::round((static_cast<double>(savedVramBakeBytes_) / (1024.0 * 1024.0)) * 10.0) / 10.0;
   const double staticCacheMB = std::round((static_cast<double>(staticCacheVramBytes_) / (1024.0 * 1024.0)) * 10.0) / 10.0;
   return {
-      {"renderer", "LangRig Native (C++20 / Direct3D 11)"},
-      {"engine", "LangRig v1"},
+      {"renderer", moc3Active_ ? "LangRig Native + Zero-DLL .moc3 D3D11" : "LangRig Native (C++20 / Direct3D 11)"},
+      {"engine", moc3Active_ ? "LangRig v1 (Native .moc3 Runtime)" : "LangRig v1"},
+      {"moc3RuntimeActive", moc3Active_},
+      {"moc3Version", (moc3Active_ && moc3Model_) ? static_cast<int>(moc3Model_->GetMocVersion()) : 0},
+      {"moc3PhysicsGroups", static_cast<int>(moc3Physics_.GetGroupCount())},
       {"format", manifest_.format},
       {"rigVersion", manifest_.rigVersion},
       {"hotReloadCount", hotReloadCount_},
@@ -3516,17 +3565,17 @@ nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
       {"coreStaticLinked", true},
       {"coreVersion", 10000},
       {"coreDllPath", "Native C++20 LangRig D3D11 (Zero Cubism SDK)"},
-      {"message", modelLoaded_ ? "LangRig v1 Native D3D11 Active" : "No .l2rig.json model loaded"},
+      {"message", modelLoaded_ ? (moc3Active_ ? "LangRig v1 Native Zero-DLL .moc3 D3D11 Active" : "LangRig v1 Native D3D11 Active") : "No .l2rig.json model loaded"},
       {"modelLoaded", modelLoaded_},
       {"modelPath", pathStr},
       {"sourcePsd", psdStr},
       {"partsCacheDir", cacheStr},
       {"partsCacheHit", lastLoadWasCacheHit_},
       {"modelName", manifest_.modelName},
-      {"parameterCount", static_cast<int>(kParamCount)},
+      {"parameterCount", (moc3Active_ && moc3Model_) ? moc3Model_->GetParameterCount() : static_cast<int>(kParamCount)},
       {"partCount", static_cast<int>(parts_.size())},
       {"drawableCount", static_cast<int>(parts_.size())},
-      {"textureCount", static_cast<int>(parts_.size())},
+      {"textureCount", moc3Active_ ? static_cast<int>(moc3Textures_.size()) : static_cast<int>(parts_.size())},
       {"maxTextureSize", viewCfg_.maxTextureSize},
       {"vramEstimateMB", vramEstMB},
       {"croppedPartCount", croppedPartCount_},
@@ -7307,6 +7356,10 @@ void LangRigEngine::RenderDeformed(
     uint32_t height,
     bool cacheAuxTargets,
     bool isObsPass) {
+  if (moc3Active_) {
+    RenderMoc3Deformed(view, targetRtv, width, height, cacheAuxTargets, isObsPass);
+    return;
+  }
   if (!device_ || !context_ || !targetRtv || width == 0 || height == 0) return;
 
   AuxRenderTargets transientAux;
@@ -8189,6 +8242,11 @@ void LangRigEngine::RenderInternal(
     uint32_t height,
     float timeSec,
     bool cacheAuxTargets) {
+  if (moc3Active_) {
+    UpdateMoc3Deformation(params, 0.0f, timeSec, false);
+    RenderMoc3Deformed(view, targetRtv, width, height, cacheAuxTargets, false);
+    return;
+  }
   const bool active9Axis = view.head9AxisEnabled && manifest_.head9Axis.present;
   const bool forceExact = !cacheAuxTargets;
   ParamValues evalParams = params;
@@ -8209,8 +8267,12 @@ void LangRigEngine::RenderCleanFeed(
     uint32_t height) {
   if (!modelLoaded_ || !targetRtv || width == 0 || height == 0) return;
   if (!hasDeformedFrame_) {
-    const bool active9Axis = viewOverride.head9AxisEnabled && manifest_.head9Axis.present;
-    UpdateFrameDeformation(uiParams_, static_cast<float>(elapsedSec_), active9Axis);
+    if (moc3Active_) {
+      UpdateMoc3Deformation(uiParams_, 0.0f, static_cast<float>(elapsedSec_), false);
+    } else {
+      const bool active9Axis = viewOverride.head9AxisEnabled && manifest_.head9Axis.present;
+      UpdateFrameDeformation(uiParams_, static_cast<float>(elapsedSec_), active9Axis);
+    }
   }
   ViewConfig clean = viewOverride;
   clean.showMeshWireframe = false;
@@ -8252,6 +8314,12 @@ bool LangRigEngine::StepAndDeform(float dt) {
   ParamValues solved;
   // Disable autoBlink when live VTS face tracking is driving the eyes
   physics_.Update(safeDt, input, physicsCfg_, !vtsActive_, solved);
+  if (moc3Active_) {
+    UpdateMoc3Deformation(solved, safeDt, static_cast<float>(elapsedSec_), true);
+    ::QueryPerformanceCounter(&tP1);
+    lastPhysMs_ = static_cast<float>((tP1.QuadPart - tP0.QuadPart) * kQpcToMs);
+    return true;
+  }
   if (skeleton_.HasSkeleton()) {
     if (skeleton_.Solve(safeDt, solved)) skeletonChangedThisFrame_ = true;
   }
@@ -8428,8 +8496,12 @@ void LangRigEngine::RenderStage(
   if (!modelLoaded_ || !targetRtv || width == 0 || height == 0) return;
   lastFrameSharedDualOutput_ = false;
   if (!hasDeformedFrame_) {
-    const bool active9Axis = stageView.head9AxisEnabled && manifest_.head9Axis.present;
-    UpdateFrameDeformation(uiParams_, static_cast<float>(elapsedSec_), active9Axis);
+    if (moc3Active_) {
+      UpdateMoc3Deformation(uiParams_, 0.0f, static_cast<float>(elapsedSec_), false);
+    } else {
+      const bool active9Axis = stageView.head9AxisEnabled && manifest_.head9Axis.present;
+      UpdateFrameDeformation(uiParams_, static_cast<float>(elapsedSec_), active9Axis);
+    }
   }
   RenderDeformed(stageView, targetRtv, width, height, true, false);
 }

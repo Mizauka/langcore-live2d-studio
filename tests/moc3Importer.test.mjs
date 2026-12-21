@@ -416,6 +416,10 @@ test('MCP server exposes rig_import_moc3 (with Zero-DLL backend option) and Phas
   assert.ok(spineTool, 'rig_import_spine missing from MCP TOOLS');
   assert.deepEqual(spineTool.inputSchema.required, ['inputPath', 'outDir']);
 
+  const exportTool = TOOLS.find((t) => t.name === 'rig_export_moc3');
+  assert.ok(exportTool, 'rig_export_moc3 missing from MCP TOOLS');
+  assert.deepEqual(exportTool.inputSchema.required, ['outDir']);
+
   assert.ok(TOOLS.find((t) => t.name === 'rig_set_skeleton'), 'rig_set_skeleton missing from MCP TOOLS');
   assert.ok(TOOLS.find((t) => t.name === 'rig_play_clip'), 'rig_play_clip missing from MCP TOOLS');
 });

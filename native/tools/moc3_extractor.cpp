@@ -40,7 +40,7 @@
 #include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
-#include "moc3_native_parser.hpp"
+#include "../src/moc3_native_parser.hpp"
 #include <optional>
 #include <set>
 #include <sstream>

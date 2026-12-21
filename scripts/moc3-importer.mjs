@@ -1453,6 +1453,48 @@ export function classifyExtractedDrawables(extractData, drawablesInput) {
 // Convert Cubism .exp3.json Expressions into LangRig Expressions
 // ---------------------------------------------------------------------------
 
+function buildMoc3Parameters(extractData) {
+  const stdById = new Map(STANDARD_LANGRIG_PARAMS.map((p) => [p.id, p]));
+  const rawParams = Array.isArray(extractData.parameters) ? extractData.parameters : [];
+  if (rawParams.length === 0) return cloneJson(STANDARD_LANGRIG_PARAMS);
+
+  const out = [];
+  const seen = new Set();
+  for (const rp of rawParams) {
+    if (!rp || typeof rp.id !== 'string' || !rp.id || seen.has(rp.id)) continue;
+    seen.add(rp.id);
+    const std = stdById.get(rp.id);
+    const min = Number.isFinite(rp.min) ? round2(rp.min) : (std?.min ?? -1);
+    const max = Number.isFinite(rp.max) ? round2(rp.max) : (std?.max ?? 1);
+    const def = Number.isFinite(rp.defaultValue) ? round2(rp.defaultValue) : (std?.defaultValue ?? 0);
+    const span = Math.abs(max - min);
+    const step = std?.step ?? (span >= 20 ? 0.5 : span >= 5 ? 0.1 : 0.01);
+    const lower = rp.id.toLowerCase();
+    let group = std?.group || 'custom';
+    if (!std) {
+      if (/angle|head/i.test(lower)) group = 'head';
+      else if (/eye/i.test(lower)) group = 'eyes';
+      else if (/brow/i.test(lower)) group = 'brows';
+      else if (/mouth|lip|tongue/i.test(lower)) group = 'mouth';
+      else if (/cheek|blush|face/i.test(lower)) group = 'face';
+      else if (/body|breath|arm|leg|bust/i.test(lower)) group = 'body';
+      else if (/hair|ear|tail|skirt|ribbon|sway|phys/i.test(lower)) group = 'physics';
+    }
+    out.push({
+      id: rp.id,
+      label: rp.displayName || std?.label || rp.id,
+      labelZh: std?.labelZh || rp.displayName || rp.id,
+      group,
+      min,
+      max,
+      defaultValue: def,
+      step,
+      ...(std?.unit ? { unit: std.unit } : {}),
+    });
+  }
+  return out.length > 0 ? out : cloneJson(STANDARD_LANGRIG_PARAMS);
+}
+
 function buildExpressions(extractData) {
   const expressions = cloneJson(DEFAULT_EXPRESSIONS);
   const existingIds = new Set(expressions.map((e) => e.id));
@@ -1460,17 +1502,13 @@ function buildExpressions(extractData) {
   for (const exp of extractData.expressions || []) {
     const params = {};
     for (const p of exp.parameters || []) {
-      if (!p || !KNOWN_LANGRIG_PARAM_IDS.has(p.Id)) continue;
+      if (!p || typeof p.Id !== 'string' || !p.Id) continue;
       if (typeof p.Value !== 'number' || !Number.isFinite(p.Value)) continue;
       const blend = p.Blend || 'Add';
       if (blend === 'Overwrite') {
         params[p.Id] = round2(p.Value);
-      } else if (blend === 'Add') {
-        const baseDef = STANDARD_LANGRIG_PARAMS.find((sp) => sp.id === p.Id)?.defaultValue ?? 0;
-        params[p.Id] = round2(baseDef + p.Value);
-      } else if (blend === 'Multiply') {
-        const baseDef = STANDARD_LANGRIG_PARAMS.find((sp) => sp.id === p.Id)?.defaultValue ?? 1;
-        params[p.Id] = round2(baseDef * p.Value);
+      } else if (blend === 'Add' || blend === 'Multiply') {
+        params[p.Id] = { value: round2(p.Value), blend };
       }
     }
     if (Object.keys(params).length === 0) continue;
@@ -1516,10 +1554,16 @@ export function buildLangRigFromExtract(extractData, options = {}) {
   const { drawables: cleanDrawables, skipped: skippedDuplicates } = filterOverBangsDuplicates(afterSkin);
   const classified = classifyExtractedDrawables(extractData, cleanDrawables);
 
-  // Check if model has teeth layers so mouth.noTeeth matches reality
+  // Check if model has teeth layers so mouth.noTeeth matches reality.
+  // Keep procedural fallback kinematics conservative (no QiTide-specific skull3D/chinLock distortion).
   const hasTeeth = classified.parts.some((p) => p.id.startsWith('mouth_teeth'));
   const kinematics = cloneJson(DEFAULT_KINEMATICS);
   kinematics.mouth.noTeeth = !hasTeeth;
+  kinematics.mouth.mode = 'classic';
+  kinematics.head.skull3D = false;
+  kinematics.head.chinLockStrength = 0;
+  kinematics.head.noseProfileShadow = false;
+  kinematics.head.faceTurnPlaneShade = false;
 
   const langRig = {
     format: 'langcore-rig',
@@ -1546,7 +1590,7 @@ export function buildLangRigFromExtract(extractData, options = {}) {
     render: classified.render,
     kinematics,
     physics: cloneJson(DEFAULT_PHYSICS_SPEC),
-    parameters: cloneJson(STANDARD_LANGRIG_PARAMS),
+    parameters: buildMoc3Parameters(extractData),
     expressions: buildExpressions(extractData),
     parts: classified.parts,
   };
@@ -1719,6 +1763,114 @@ export function buildLangRigFromExtract(extractData, options = {}) {
 // End-to-End File Pipeline: .model3.json/.moc3 -> .psd + .l2rig.json + report
 // ---------------------------------------------------------------------------
 
+function bundleNativeMoc3Assets(inputPath, outDir, modelId) {
+  const srcDir = path.dirname(inputPath);
+  const lower = inputPath.toLowerCase();
+  let mocSrc = null;
+  let texSrcs = [];
+  let physSrc = null;
+  let poseSrc = null;
+  let eyeBlinkParams = [];
+  let lipSyncParams = [];
+
+  if (lower.endsWith('.model3.json') || lower.endsWith('.json')) {
+    try {
+      const m3 = JSON.parse(fs.readFileSync(inputPath, 'utf8'));
+      const refs = m3.FileReferences || {};
+      if (typeof refs.Moc === 'string' && refs.Moc) {
+        const cand = path.resolve(srcDir, refs.Moc);
+        if (fs.existsSync(cand)) mocSrc = cand;
+      }
+      if (Array.isArray(refs.Textures)) {
+        for (const t of refs.Textures) {
+          if (typeof t !== 'string' || !t) continue;
+          const cand = path.resolve(srcDir, t);
+          if (fs.existsSync(cand)) texSrcs.push(cand);
+        }
+      }
+      if (typeof refs.Physics === 'string' && refs.Physics) {
+        const cand = path.resolve(srcDir, refs.Physics);
+        if (fs.existsSync(cand)) physSrc = cand;
+      }
+      if (typeof refs.Pose === 'string' && refs.Pose) {
+        const cand = path.resolve(srcDir, refs.Pose);
+        if (fs.existsSync(cand)) poseSrc = cand;
+      }
+      if (Array.isArray(m3.Groups)) {
+        for (const g of m3.Groups) {
+          if (!g || g.Target !== 'Parameter' || !Array.isArray(g.Ids)) continue;
+          if (g.Name === 'EyeBlink') eyeBlinkParams = g.Ids.filter((s) => typeof s === 'string');
+          if (g.Name === 'LipSync') lipSyncParams = g.Ids.filter((s) => typeof s === 'string');
+        }
+      }
+    } catch {
+      // ignore malformed model3.json
+    }
+  } else if (lower.endsWith('.moc3')) {
+    mocSrc = inputPath;
+    const stem = path.basename(inputPath, path.extname(inputPath));
+    // Auto-discover sibling textures & physics3.json
+    for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      if (ent.isDirectory() && (ent.name.startsWith(stem) || /^textures?$/i.test(ent.name))) {
+        const sub = path.join(srcDir, ent.name);
+        const pngs = fs
+          .readdirSync(sub)
+          .filter((f) => f.toLowerCase().endsWith('.png'))
+          .sort()
+          .map((f) => path.join(sub, f));
+        if (pngs.length > 0) {
+          texSrcs = pngs;
+          break;
+        }
+      }
+    }
+    const physCand = path.join(srcDir, `${stem}.physics3.json`);
+    if (fs.existsSync(physCand)) physSrc = physCand;
+    const poseCand = path.join(srcDir, `${stem}.pose3.json`);
+    if (fs.existsSync(poseCand)) poseSrc = poseCand;
+  }
+
+  if (!mocSrc || texSrcs.length === 0) return null;
+
+  const assetsDir = path.join(outDir, 'moc3_assets');
+  fs.mkdirSync(assetsDir, { recursive: true });
+
+  const mocFileName = `${modelId}.moc3`;
+  fs.copyFileSync(mocSrc, path.join(assetsDir, mocFileName));
+
+  const relTextures = [];
+  for (let i = 0; i < texSrcs.length; i++) {
+    const ext = path.extname(texSrcs[i]) || '.png';
+    const texFileName = `texture_${String(i).padStart(2, '0')}${ext}`;
+    fs.copyFileSync(texSrcs[i], path.join(assetsDir, texFileName));
+    relTextures.push(`moc3_assets/${texFileName}`);
+  }
+
+  let relPhysics = '';
+  if (physSrc && fs.existsSync(physSrc)) {
+    const physFileName = `${modelId}.physics3.json`;
+    fs.copyFileSync(physSrc, path.join(assetsDir, physFileName));
+    relPhysics = `moc3_assets/${physFileName}`;
+  }
+
+  let relPose = '';
+  if (poseSrc && fs.existsSync(poseSrc)) {
+    const poseFileName = `${modelId}.pose3.json`;
+    fs.copyFileSync(poseSrc, path.join(assetsDir, poseFileName));
+    relPose = `moc3_assets/${poseFileName}`;
+  }
+
+  return {
+    useNativeRuntime: true,
+    moc3: `moc3_assets/${mocFileName}`,
+    textures: relTextures,
+    ...(relPhysics ? { physics3: relPhysics } : {}),
+    ...(relPose ? { pose3: relPose } : {}),
+    ...(eyeBlinkParams.length > 0 ? { eyeBlinkParams } : {}),
+    ...(lipSyncParams.length > 0 ? { lipSyncParams } : {}),
+  };
+}
+
 export function importMoc3Model(options) {
   const inputPath = path.resolve(options.inputPath);
   if (!fs.existsSync(inputPath)) {
@@ -1795,6 +1947,15 @@ export function importMoc3Model(options) {
     const psdPath = path.join(outDir, psdFileName);
     const rigPath = path.join(outDir, `${modelId}.l2rig.json`);
     const reportPath = path.join(outDir, `${modelId}.migration-report.json`);
+
+    // Bundle exact .moc3 + texture atlases + .physics3.json so LangRigEngine evaluates original
+    // Cubism deformers, blendshapes, clipping masks & pendulum physics natively (Zero-DLL!)
+    const moc3Runtime = bundleNativeMoc3Assets(inputPath, outDir, modelId);
+    if (moc3Runtime) {
+      langRig.moc3Runtime = moc3Runtime;
+      migrationReport.summary.nativeMoc3Runtime = true;
+      migrationReport.summary.hasPhysics3 = Boolean(moc3Runtime.physics3);
+    }
 
     const psdBuf = writePsdFromLayers({
       width: langRig.canvas.width,

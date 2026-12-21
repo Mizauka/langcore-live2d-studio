@@ -27,6 +27,11 @@ add_library(langrig_core STATIC
   "${LANGRIG_NATIVE_SRC}/langrig_physics.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_loader.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_engine.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_moc3_runtime.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_moc3_exporter.cpp"
+  "${LANGRIG_NATIVE_SRC}/moc3_native_parser.cpp"
+  "${LANGRIG_NATIVE_SRC}/moc3_physics.cpp"
+  "${LANGRIG_NATIVE_SRC}/moc3_writer.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_postfx.cpp"
   "${LANGRIG_NATIVE_SRC}/d3d11_texture_loader.cpp"
   "${LANGRIG_NATIVE_SRC}/psd_reader.cpp"
@@ -129,7 +134,7 @@ add_dependencies(${BINARY_NAME} flutter_assemble)
 # ---------------------------------------------------------------------------
 add_executable(moc3_extractor
   "${LANGRIG_REPO_ROOT}/native/tools/moc3_extractor.cpp"
-  "${LANGRIG_REPO_ROOT}/native/tools/moc3_native_parser.cpp"
+  "${LANGRIG_NATIVE_SRC}/moc3_native_parser.cpp"
 )
 target_compile_features(moc3_extractor PRIVATE cxx_std_20)
 if(MSVC)
@@ -138,7 +143,7 @@ if(MSVC)
     $<$<NOT:$<CONFIG:Debug>>:/O2 /Oi /Ot>
   )
 endif()
-target_include_directories(moc3_extractor PRIVATE "${LANGRIG_JSON_INCLUDE}")
+target_include_directories(moc3_extractor PRIVATE "${LANGRIG_JSON_INCLUDE}" "${LANGRIG_NATIVE_SRC}")
 target_compile_definitions(moc3_extractor PRIVATE
   UNICODE
   _UNICODE
@@ -151,3 +156,52 @@ target_link_libraries(moc3_extractor PRIVATE
   ole32
 )
 add_dependencies(${BINARY_NAME} moc3_extractor)
+
+# ---------------------------------------------------------------------------
+# Standalone LangRig v1 -> Live2D .moc3 (v3) Zero-DLL Binary Exporter CLI
+# ---------------------------------------------------------------------------
+add_executable(moc3_exporter
+  "${LANGRIG_REPO_ROOT}/native/tools/moc3_exporter.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_math.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_simd.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_simd_avx2.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_skeleton.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_physics.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_loader.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_engine.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_moc3_runtime.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_moc3_exporter.cpp"
+  "${LANGRIG_NATIVE_SRC}/moc3_native_parser.cpp"
+  "${LANGRIG_NATIVE_SRC}/moc3_physics.cpp"
+  "${LANGRIG_NATIVE_SRC}/moc3_writer.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_postfx.cpp"
+  "${LANGRIG_NATIVE_SRC}/d3d11_texture_loader.cpp"
+  "${LANGRIG_NATIVE_SRC}/psd_reader.cpp"
+)
+target_compile_features(moc3_exporter PRIVATE cxx_std_20)
+if(MSVC)
+  target_compile_options(moc3_exporter PRIVATE
+    /utf-8 /W3 /EHsc
+    $<$<NOT:$<CONFIG:Debug>>:/O2 /Oi /Ot /fp:fast>
+  )
+endif()
+target_include_directories(moc3_exporter PRIVATE "${LANGRIG_JSON_INCLUDE}" "${LANGRIG_NATIVE_SRC}")
+target_compile_definitions(moc3_exporter PRIVATE
+  UNICODE
+  _UNICODE
+  NOMINMAX
+  WIN32_LEAN_AND_MEAN
+  _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING
+)
+target_link_libraries(moc3_exporter PRIVATE
+  d3d11
+  dxgi
+  d3dcompiler
+  windowscodecs
+  ole32
+  uuid
+  shell32
+  shlwapi
+  winmm
+)
+add_dependencies(${BINARY_NAME} moc3_exporter)

@@ -12,11 +12,13 @@ class StageViewport extends StatefulWidget {
     super.key,
     required this.onOpenCommandPalette,
     this.onOpenImportDialog,
+    this.onOpenExportDialog,
     this.pureObsMode = false,
   });
 
   final VoidCallback onOpenCommandPalette;
   final VoidCallback? onOpenImportDialog;
+  final VoidCallback? onOpenExportDialog;
   final bool pureObsMode;
 
   @override
@@ -127,6 +129,14 @@ class _StageViewportState extends State<StageViewport> {
                     ),
                     const SizedBox(width: 6),
                   ],
+                  if (ctrl.exportingMoc3) ...[
+                    VlBadge(
+                      tone: VlTone.primary,
+                      dot: true,
+                      child: Text(ctrl.tr('正在导出 .moc3…', 'Exporting .moc3…')),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   if (ctrl.obs.spoutActive) ...[
                     const VlBadge(
                       tone: VlTone.success,
@@ -169,6 +179,18 @@ class _StageViewportState extends State<StageViewport> {
                       icon: 'layers',
                       onPressed: ctrl.importingModel ? null : widget.onOpenImportDialog,
                       child: Text(ctrl.tr('导入', 'Import')),
+                    ),
+                  ],
+                  if (widget.onOpenExportDialog != null) ...[
+                    const SizedBox(width: 4),
+                    VlButton(
+                      size: VlButtonSize.sm,
+                      variant: VlButtonVariant.secondary,
+                      icon: 'download',
+                      onPressed: ctrl.exportingMoc3 || ctrl.importingModel
+                          ? null
+                          : widget.onOpenExportDialog,
+                      child: Text(ctrl.tr('导出 .moc3', 'Export .moc3')),
                     ),
                   ],
                   const SizedBox(width: 4),
