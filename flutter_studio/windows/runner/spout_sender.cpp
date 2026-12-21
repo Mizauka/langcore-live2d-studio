@@ -142,43 +142,60 @@ bool Spout2Sender::CreateSharedTexture(ID3D11Device* device,
   width = std::clamp(width, 64u, 4096u);
   height = std::clamp(height, 64u, 4096u);
 
-  D3D11_TEXTURE2D_DESC desc = {};
-  desc.Width = width;
-  desc.Height = height;
-  desc.MipLevels = 1;
-  desc.ArraySize = 1;
-  desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-  desc.SampleDesc.Count = 1;
-  desc.Usage = D3D11_USAGE_DEFAULT;
-  desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-  desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+  // 1. Shared GPU texture visible to OBS / Spout2 receivers (NEVER cleared or bound as RTV during frame!)
+  D3D11_TEXTURE2D_DESC shared_desc = {};
+  shared_desc.Width = width;
+  shared_desc.Height = height;
+  shared_desc.MipLevels = 1;
+  shared_desc.ArraySize = 1;
+  shared_desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  shared_desc.SampleDesc.Count = 1;
+  shared_desc.Usage = D3D11_USAGE_DEFAULT;
+  shared_desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+  shared_desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
 
-  Microsoft::WRL::ComPtr<ID3D11Texture2D> next_tex;
-  if (FAILED(device->CreateTexture2D(&desc, nullptr, &next_tex)) || !next_tex) {
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> next_shared;
+  if (FAILED(device->CreateTexture2D(&shared_desc, nullptr, &next_shared)) || !next_shared) {
     return false;
   }
 
-  Microsoft::WRL::ComPtr<ID3D11RenderTargetView> next_rtv;
-  if (FAILED(device->CreateRenderTargetView(next_tex.Get(), nullptr, &next_rtv)) ||
-      !next_rtv) {
+  // 2. Private offscreen backbuffer where scene + PostFX/shaders render completely isolated from OBS
+  D3D11_TEXTURE2D_DESC back_desc = shared_desc;
+  back_desc.MiscFlags = 0;
+
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> next_back;
+  if (FAILED(device->CreateTexture2D(&back_desc, nullptr, &next_back)) || !next_back) {
     return false;
   }
 
-  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> next_srv;
-  if (FAILED(device->CreateShaderResourceView(next_tex.Get(), nullptr, &next_srv)) ||
-      !next_srv) {
+  Microsoft::WRL::ComPtr<ID3D11RenderTargetView> next_back_rtv;
+  if (FAILED(device->CreateRenderTargetView(next_back.Get(), nullptr, &next_back_rtv)) ||
+      !next_back_rtv) {
     return false;
   }
+
+  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> next_back_srv;
+  if (FAILED(device->CreateShaderResourceView(next_back.Get(), nullptr, &next_back_srv)) ||
+      !next_back_srv) {
+    return false;
+  }
+
+  Microsoft::WRL::ComPtr<ID3D11Query> next_fence;
+  D3D11_QUERY_DESC qd = {};
+  qd.Query = D3D11_QUERY_EVENT;
+  device->CreateQuery(&qd, &next_fence);
 
   Microsoft::WRL::ComPtr<IDXGIResource> dxgi_res;
-  if (FAILED(next_tex.As(&dxgi_res)) || !dxgi_res) return false;
+  if (FAILED(next_shared.As(&dxgi_res)) || !dxgi_res) return false;
 
   HANDLE h_shared = nullptr;
   if (FAILED(dxgi_res->GetSharedHandle(&h_shared)) || !h_shared) return false;
 
-  texture_ = std::move(next_tex);
-  rtv_ = std::move(next_rtv);
-  srv_ = std::move(next_srv);
+  texture_ = std::move(next_shared);
+  back_texture_ = std::move(next_back);
+  back_rtv_ = std::move(next_back_rtv);
+  back_srv_ = std::move(next_back_srv);
+  publish_fence_ = std::move(next_fence);
   shared_handle_ = h_shared;
   width_ = width;
   height_ = height;
@@ -303,7 +320,7 @@ bool Spout2Sender::EnsureSize(ID3D11Device* device,
   if (!active_) return false;
   width = std::clamp(width, 64u, 4096u);
   height = std::clamp(height, 64u, 4096u);
-  if (width == width_ && height == height_ && texture_ && rtv_) {
+  if (width == width_ && height == height_ && texture_ && back_texture_ && back_rtv_) {
     return true;
   }
   const bool locked = LockAccess(50);
@@ -319,6 +336,42 @@ bool Spout2Sender::LockAccess(DWORD timeout_ms) {
   if (!access_mutex_) return true;
   const DWORD res = ::WaitForSingleObject(access_mutex_, timeout_ms);
   return (res == WAIT_OBJECT_0 || res == WAIT_ABANDONED);
+}
+
+bool Spout2Sender::PublishBackBuffer(ID3D11DeviceContext* context,
+                                     DWORD lock_timeout_ms) {
+  if (!active_ || !context || !texture_ || !back_texture_) return false;
+  if (!LockAccess(lock_timeout_ms)) return false;
+
+  context->CopyResource(texture_.Get(), back_texture_.Get());
+  if (publish_fence_) {
+    context->End(publish_fence_.Get());
+  }
+  context->Flush();
+
+  // Wait for GPU to commit the CopyResource into shared VRAM before releasing SpoutAccessMutex
+  // so OBS (running on a separate D3D11 device) NEVER observes a half-drawn or cleared frame!
+  if (publish_fence_) {
+    BOOL done = FALSE;
+    const ULONGLONG t0 = ::GetTickCount64();
+    int polls = 0;
+    while (context->GetData(publish_fence_.Get(), &done, sizeof(done), 0) == S_FALSE) {
+      if (::GetTickCount64() - t0 >= 12) break;
+      if (++polls < 8) {
+        ::SwitchToThread();
+      } else {
+        ::Sleep(1);
+      }
+    }
+  }
+
+  if (access_mutex_) {
+    ::ReleaseMutex(access_mutex_);
+  }
+  if (count_semaphore_) {
+    ::ReleaseSemaphore(count_semaphore_, 1, nullptr);
+  }
+  return true;
 }
 
 void Spout2Sender::UnlockAndSignal(ID3D11DeviceContext* context) {
@@ -349,8 +402,10 @@ void Spout2Sender::Stop() {
   sender_info_mem_.Close();
   active_sender_mem_.Close();
   sender_names_mem_.Close();
-  srv_.Reset();
-  rtv_.Reset();
+  publish_fence_.Reset();
+  back_srv_.Reset();
+  back_rtv_.Reset();
+  back_texture_.Reset();
   texture_.Reset();
   shared_handle_ = nullptr;
   sender_name_.clear();

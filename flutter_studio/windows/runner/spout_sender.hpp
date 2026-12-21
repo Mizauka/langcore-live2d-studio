@@ -37,8 +37,16 @@ class Spout2Sender {
   HANDLE SharedHandle() const { return shared_handle_; }
 
   ID3D11Texture2D* Texture() const { return texture_.Get(); }
-  ID3D11RenderTargetView* Rtv() const { return rtv_.Get(); }
-  ID3D11ShaderResourceView* Srv() const { return srv_.Get(); }
+  ID3D11Texture2D* BackTexture() const { return back_texture_.Get(); }
+  ID3D11RenderTargetView* BackRtv() const { return back_rtv_.Get(); }
+  ID3D11ShaderResourceView* BackSrv() const { return back_srv_.Get(); }
+  ID3D11RenderTargetView* Rtv() const { return back_rtv_.Get(); }
+  ID3D11ShaderResourceView* Srv() const { return back_srv_.Get(); }
+
+  // Atomically publish the completed private backbuffer into the shared Spout2 texture:
+  // acquires SpoutAccessMutex ONLY for the CopyResource + GPU event fence so OBS NEVER reads
+  // a cleared/partial frame (eliminates black-frame flicker when PostFX / custom shaders are active!).
+  bool PublishBackBuffer(ID3D11DeviceContext* context, DWORD lock_timeout_ms = 16);
 
   // Acquire the Spout2 per-sender texture access mutex before rendering/copying.
   bool LockAccess(DWORD timeout_ms = 16);
@@ -69,8 +77,10 @@ class Spout2Sender {
   uint32_t height_ = 0;
 
   Microsoft::WRL::ComPtr<ID3D11Texture2D> texture_;
-  Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv_;
-  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv_;
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> back_texture_;
+  Microsoft::WRL::ComPtr<ID3D11RenderTargetView> back_rtv_;
+  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> back_srv_;
+  Microsoft::WRL::ComPtr<ID3D11Query> publish_fence_;
   HANDLE shared_handle_ = nullptr;
 
   SharedMem sender_names_mem_;

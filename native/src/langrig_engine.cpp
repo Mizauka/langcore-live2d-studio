@@ -6161,7 +6161,9 @@ void LangRigEngine::RenderDeformed(
     static const float kTransparentClear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     if (useCheckerBg) {
       DrawCheckerboardBackdrop(targetRtv, width, height, view.checkerboardDark);
-    } else {
+    } else if (!view.transparentBg) {
+      // Transparent PostFX uses blendReplace_ in EndAndComposite (overwrites 100% of targetRtv),
+      // so clearing targetRtv here is redundant and wastes a full-frame VRAM write!
       context_->ClearRenderTargetView(targetRtv, clearColor);
     }
     context_->OMSetRenderTargets(1, &sceneRtv, activeSceneDsv);

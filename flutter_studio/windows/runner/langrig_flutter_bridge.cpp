@@ -825,7 +825,7 @@ struct LangRigFlutterBridge::Impl {
     const uint64_t stageBytes = flutterStageBytes + nativeStageBytes;
     const uint64_t spoutBytes =
         spout_sender.IsActive()
-            ? (static_cast<uint64_t>(spout_sender.Width()) * spout_sender.Height() * 4ull)
+            ? (2ull * static_cast<uint64_t>(spout_sender.Width()) * spout_sender.Height() * 4ull)
             : 0ull;
     const uint64_t obsWinBytes =
         obs_window.IsOpen()
@@ -1075,30 +1075,30 @@ struct LangRigFlutterBridge::Impl {
       obs_view = BuildObsViewConfigLocked();
     }
 
-    // Tier 3 Single-Render Dual-Output: render ONCE onto Spout2 RT and downsample-blit (~0.06ms)
-    // directly into the native D3D11 SwapChain (or Flutter fallback RT)!
+    // Tier 3 Single-Render Dual-Output: render ONCE onto Spout2's PRIVATE offscreen backbuffer
+    // (OBS never sees mid-frame PostFX clears!), blit into Stage & OBS Window, then atomically
+    // CopyResource + GPU-fence publish into the shared Spout2 texture (ZERO black-frame flicker!).
     if (need_spout) {
       spout_sender.EnsureSize(d3d_device.Get(), obs_cfg.width, obs_cfg.height);
       const bool can_share_stage =
           !render_stage ||
-          (spout_sender.Srv() &&
+          (spout_sender.BackSrv() &&
            rig.CanBlitObsToStage(obs_view, spout_sender.Width(), spout_sender.Height(),
                                  stage_view, stage_w, stage_h));
-      if (can_share_stage && spout_sender.LockAccess(8)) {
-        if (auto* sp_rtv = spout_sender.Rtv()) {
+      if (can_share_stage) {
+        if (auto* sp_rtv = spout_sender.BackRtv()) {
           rig.RenderCleanFeed(obs_view, sp_rtv, spout_sender.Width(),
                               spout_sender.Height());
           spout_rendered = true;
         }
         ID3D11RenderTargetView* null_rtv = nullptr;
         d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
-        if (render_stage && spout_rendered && spout_sender.Srv()) {
-          rig.BlitResampledView(spout_sender.Srv(), spout_sender.Width(),
+        if (render_stage && spout_rendered && spout_sender.BackSrv()) {
+          rig.BlitResampledView(spout_sender.BackSrv(), spout_sender.Width(),
                                 spout_sender.Height(), stage_rtv,
                                 stage_w, stage_h, obs_view, stage_view);
           stage_rendered = true;
         }
-        spout_sender.UnlockAndSignal(d3d_context.Get());
       }
     }
 
@@ -1107,16 +1107,13 @@ struct LangRigFlutterBridge::Impl {
       stage_rendered = true;
 
       if (need_spout && !spout_rendered) {
-        if (spout_sender.LockAccess(8)) {
-          if (auto* sp_rtv = spout_sender.Rtv()) {
-            rig.RenderCleanFeed(obs_view, sp_rtv, spout_sender.Width(),
-                                spout_sender.Height());
-            spout_rendered = true;
-          }
-          ID3D11RenderTargetView* null_rtv = nullptr;
-          d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
-          spout_sender.UnlockAndSignal(d3d_context.Get());
+        if (auto* sp_rtv = spout_sender.BackRtv()) {
+          rig.RenderCleanFeed(obs_view, sp_rtv, spout_sender.Width(),
+                              spout_sender.Height());
+          spout_rendered = true;
         }
+        ID3D11RenderTargetView* null_rtv = nullptr;
+        d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
       }
     }
 
@@ -1126,14 +1123,14 @@ struct LangRigFlutterBridge::Impl {
               ID3D11Texture2D* win_backbuf,
               uint32_t win_w,
               uint32_t win_h) {
-            if (spout_rendered && spout_sender.Texture() &&
+            if (spout_rendered && spout_sender.BackTexture() &&
                 spout_sender.Width() == win_w &&
                 spout_sender.Height() == win_h) {
-              d3d_context->CopyResource(win_backbuf, spout_sender.Texture());
-            } else if (spout_rendered && spout_sender.Srv() &&
+              d3d_context->CopyResource(win_backbuf, spout_sender.BackTexture());
+            } else if (spout_rendered && spout_sender.BackSrv() &&
                        rig.CanBlitObsToStage(obs_view, spout_sender.Width(), spout_sender.Height(),
                                              obs_view, win_w, win_h)) {
-              rig.BlitResampledView(spout_sender.Srv(), spout_sender.Width(), spout_sender.Height(),
+              rig.BlitResampledView(spout_sender.BackSrv(), spout_sender.Width(), spout_sender.Height(),
                                     win_rtv, win_w, win_h, obs_view, obs_view);
             } else {
               rig.RenderCleanFeed(obs_view, win_rtv, win_w, win_h);
@@ -1151,6 +1148,9 @@ struct LangRigFlutterBridge::Impl {
       gpu_timer_write_idx_++;
     }
     ::QueryPerformanceCounter(&t2);
+    if (spout_rendered) {
+      spout_sender.PublishBackBuffer(d3d_context.Get(), 16);
+    }
     if (stage_rendered && use_native_stage) {
       // DirectComposition triple-buffered FLIP_DISCARD Present (~0.03ms CPU) — NEVER wakes Flutter Raster!
       ID3D11RenderTargetView* null_rtv = nullptr;
@@ -1165,7 +1165,7 @@ struct LangRigFlutterBridge::Impl {
       d3d_context->Flush();
       texture_registrar->MarkTextureFrameAvailable(texture_id);
       stage_force_present = false;
-    } else if (spout_rendered || need_obs_win) {
+    } else if (need_obs_win && !spout_rendered) {
       d3d_context->Flush();
     }
     ::QueryPerformanceCounter(&t3);
