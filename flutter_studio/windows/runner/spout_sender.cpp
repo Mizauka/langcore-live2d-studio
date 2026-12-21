@@ -159,31 +159,32 @@ bool Spout2Sender::CreateSharedTexture(ID3D11Device* device,
     return false;
   }
 
-  // 2. Private offscreen backbuffer where scene + PostFX/shaders render completely isolated from OBS
+  // 2. Two private ping-pong offscreen backbuffers so scene + PostFX/shaders render completely
+  // isolated from OBS with ZERO blocking GPU waits (even when a 3D game saturates GPU at 99%!).
   D3D11_TEXTURE2D_DESC back_desc = shared_desc;
   back_desc.MiscFlags = 0;
-
-  Microsoft::WRL::ComPtr<ID3D11Texture2D> next_back;
-  if (FAILED(device->CreateTexture2D(&back_desc, nullptr, &next_back)) || !next_back) {
-    return false;
-  }
-
-  Microsoft::WRL::ComPtr<ID3D11RenderTargetView> next_back_rtv;
-  if (FAILED(device->CreateRenderTargetView(next_back.Get(), nullptr, &next_back_rtv)) ||
-      !next_back_rtv) {
-    return false;
-  }
-
-  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> next_back_srv;
-  if (FAILED(device->CreateShaderResourceView(next_back.Get(), nullptr, &next_back_srv)) ||
-      !next_back_srv) {
-    return false;
-  }
-
-  Microsoft::WRL::ComPtr<ID3D11Query> next_fence;
   D3D11_QUERY_DESC qd = {};
   qd.Query = D3D11_QUERY_EVENT;
-  device->CreateQuery(&qd, &next_fence);
+
+  BackSlot next_back[kBackSlots];
+  for (int i = 0; i < kBackSlots; ++i) {
+    if (FAILED(device->CreateTexture2D(&back_desc, nullptr, &next_back[i].texture)) ||
+        !next_back[i].texture) {
+      return false;
+    }
+    if (FAILED(device->CreateRenderTargetView(next_back[i].texture.Get(), nullptr, &next_back[i].rtv)) ||
+        !next_back[i].rtv) {
+      return false;
+    }
+    if (FAILED(device->CreateShaderResourceView(next_back[i].texture.Get(), nullptr, &next_back[i].srv)) ||
+        !next_back[i].srv) {
+      return false;
+    }
+    device->CreateQuery(&qd, &next_back[i].fence);
+    next_back[i].in_flight = false;
+    next_back[i].published = true;
+    next_back[i].seq = 0;
+  }
 
   Microsoft::WRL::ComPtr<IDXGIResource> dxgi_res;
   if (FAILED(next_shared.As(&dxgi_res)) || !dxgi_res) return false;
@@ -192,10 +193,12 @@ bool Spout2Sender::CreateSharedTexture(ID3D11Device* device,
   if (FAILED(dxgi_res->GetSharedHandle(&h_shared)) || !h_shared) return false;
 
   texture_ = std::move(next_shared);
-  back_texture_ = std::move(next_back);
-  back_rtv_ = std::move(next_back_rtv);
-  back_srv_ = std::move(next_back_srv);
-  publish_fence_ = std::move(next_fence);
+  for (int i = 0; i < kBackSlots; ++i) {
+    back_[i] = std::move(next_back[i]);
+  }
+  next_write_slot_ = 0;
+  active_write_slot_ = -1;
+  frame_seq_ = 0;
   shared_handle_ = h_shared;
   width_ = width;
   height_ = height;
@@ -320,7 +323,7 @@ bool Spout2Sender::EnsureSize(ID3D11Device* device,
   if (!active_) return false;
   width = std::clamp(width, 64u, 4096u);
   height = std::clamp(height, 64u, 4096u);
-  if (width == width_ && height == height_ && texture_ && back_texture_ && back_rtv_) {
+  if (width == width_ && height == height_ && texture_ && back_[0].texture && back_[0].rtv) {
     return true;
   }
   const bool locked = LockAccess(50);
@@ -338,40 +341,100 @@ bool Spout2Sender::LockAccess(DWORD timeout_ms) {
   return (res == WAIT_OBJECT_0 || res == WAIT_ABANDONED);
 }
 
-bool Spout2Sender::PublishBackBuffer(ID3D11DeviceContext* context,
-                                     DWORD lock_timeout_ms) {
-  if (!active_ || !context || !texture_ || !back_texture_) return false;
-  if (!LockAccess(lock_timeout_ms)) return false;
+bool Spout2Sender::TryPublishReadySlot(ID3D11DeviceContext* context,
+                                       DWORD lock_timeout_ms) {
+  if (!active_ || !context || !texture_) return false;
 
-  context->CopyResource(texture_.Get(), back_texture_.Get());
-  if (publish_fence_) {
-    context->End(publish_fence_.Get());
+  // Poll all in-flight backbuffer fences NON-BLOCKINGLY and pick the newest completed slot!
+  int newest_ready = -1;
+  uint64_t newest_seq = 0;
+  for (int i = 0; i < kBackSlots; ++i) {
+    auto& slot = back_[i];
+    if (!slot.in_flight) continue;
+    BOOL done = TRUE;
+    if (slot.fence) {
+      const HRESULT hr =
+          context->GetData(slot.fence.Get(), &done, sizeof(done), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+      if (hr != S_OK || !done) continue;
+    }
+    slot.in_flight = false;
+    if (!slot.published && slot.seq >= newest_seq) {
+      newest_ready = i;
+      newest_seq = slot.seq;
+    }
   }
-  context->Flush();
-
-  // Wait for GPU to commit the CopyResource into shared VRAM before releasing SpoutAccessMutex
-  // so OBS (running on a separate D3D11 device) NEVER observes a half-drawn or cleared frame!
-  if (publish_fence_) {
-    BOOL done = FALSE;
-    const ULONGLONG t0 = ::GetTickCount64();
-    int polls = 0;
-    while (context->GetData(publish_fence_.Get(), &done, sizeof(done), 0) == S_FALSE) {
-      if (::GetTickCount64() - t0 >= 12) break;
-      if (++polls < 8) {
-        ::SwitchToThread();
-      } else {
-        ::Sleep(1);
+  // Also check any previously completed-but-unpublished slot (e.g. if LockAccess timed out earlier)
+  if (newest_ready < 0) {
+    for (int i = 0; i < kBackSlots; ++i) {
+      auto& slot = back_[i];
+      if (!slot.in_flight && !slot.published && slot.seq >= newest_seq) {
+        newest_ready = i;
+        newest_seq = slot.seq;
       }
     }
   }
+  if (newest_ready < 0) return false;
 
+  // Mark any older completed unpublished slots as superseded so we always publish the freshest frame
+  for (int i = 0; i < kBackSlots; ++i) {
+    if (i != newest_ready && !back_[i].in_flight && back_[i].seq < newest_seq) {
+      back_[i].published = true;
+    }
+  }
+
+  // Acquire SpoutAccessMutex ONLY for one atomic CopyResource + Flush (<0.03ms hold time!):
+  // because back_[newest_ready] ALREADY finished rendering on the GPU, OBS NEVER sees a cleared
+  // or partial PostFX frame AND RenderLoop NEVER stalls behind a 99%-GPU 3D game!
+  if (!LockAccess(lock_timeout_ms)) return false;
+  context->CopyResource(texture_.Get(), back_[newest_ready].texture.Get());
+  context->Flush();
   if (access_mutex_) {
     ::ReleaseMutex(access_mutex_);
   }
   if (count_semaphore_) {
     ::ReleaseSemaphore(count_semaphore_, 1, nullptr);
   }
+  back_[newest_ready].published = true;
   return true;
+}
+
+bool Spout2Sender::BeginFrame(ID3D11DeviceContext* context) {
+  active_write_slot_ = -1;
+  if (!active_ || !context || !texture_) return false;
+
+  // First publish any prior slot that already completed on the GPU (non-blocking)
+  TryPublishReadySlot(context, 2);
+
+  // Pick a free backbuffer slot (prefer next_write_slot_, fallback to the other if free)
+  for (int k = 0; k < kBackSlots; ++k) {
+    const int idx = (next_write_slot_ + k) % kBackSlots;
+    if (!back_[idx].in_flight && back_[idx].texture && back_[idx].rtv) {
+      active_write_slot_ = idx;
+      next_write_slot_ = (idx + 1) % kBackSlots;
+      return true;
+    }
+  }
+  // Both slots are still in-flight on a 100%-saturated GPU: skip queuing a 3rd redundant frame
+  // so we never pile up latency or stutter RenderLoop!
+  return false;
+}
+
+void Spout2Sender::EndFrame(ID3D11DeviceContext* context) {
+  if (active_write_slot_ < 0 || active_write_slot_ >= kBackSlots || !context) return;
+  auto& slot = back_[active_write_slot_];
+  slot.seq = ++frame_seq_;
+  slot.published = false;
+  if (slot.fence) {
+    context->End(slot.fence.Get());
+    slot.in_flight = true;
+  } else {
+    slot.in_flight = false;
+  }
+  context->Flush();
+  active_write_slot_ = -1;
+
+  // Non-blocking immediate check (publishes same-frame if GPU already finished, else next tick)
+  TryPublishReadySlot(context, 2);
 }
 
 void Spout2Sender::UnlockAndSignal(ID3D11DeviceContext* context) {
@@ -402,10 +465,17 @@ void Spout2Sender::Stop() {
   sender_info_mem_.Close();
   active_sender_mem_.Close();
   sender_names_mem_.Close();
-  publish_fence_.Reset();
-  back_srv_.Reset();
-  back_rtv_.Reset();
-  back_texture_.Reset();
+  for (int i = 0; i < kBackSlots; ++i) {
+    back_[i].fence.Reset();
+    back_[i].srv.Reset();
+    back_[i].rtv.Reset();
+    back_[i].texture.Reset();
+    back_[i].in_flight = false;
+    back_[i].published = true;
+    back_[i].seq = 0;
+  }
+  active_write_slot_ = -1;
+  next_write_slot_ = 0;
   texture_.Reset();
   shared_handle_ = nullptr;
   sender_name_.clear();

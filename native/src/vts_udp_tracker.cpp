@@ -537,6 +537,8 @@ bool VtsUdpTracker::ConsumeLatestRawPacketJson(nlohmann::json& outPacket) {
 }
 
 void VtsUdpTracker::WorkerLoop() {
+  // Keep VTS UDP socket reception responsive even when a 3D game + OBS encoder saturate CPU cores
+  ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
   uint64_t lastKeepaliveMs = 0;
   uint64_t lastParsedTickMs = 0;
   uint64_t adaptiveParseIntervalMs = 33;  // ~30 Hz nominal (22ms ~45 Hz burst, 40ms ~25 Hz still)

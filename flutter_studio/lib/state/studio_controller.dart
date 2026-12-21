@@ -650,9 +650,9 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     _applyStatusMap(status);
     await _savePrefsNow();
     final msg = switch (profile) {
-      'low' => tr('已切换「低占用 · 游戏优先」：EcoQoS + GPU 让路游戏', 'Switched to Low / Game-Safe: EcoQoS + GPU yield'),
-      'high' => tr('已切换「高响应 · 零跳过」：全量 1:1 面捕与变形', 'Switched to High / Zero-Skip: Full 1:1 tracking & deform'),
-      _ => tr('已切换「均衡推荐」：智能局部刷新 + 平滑 GPU 调度', 'Switched to Balanced: Smart partial deform & smooth GPU'),
+      'low' => tr('已切换「低 · 游戏优先」：75% 缩放 + 温和 GPU(0) 兼顾游戏与流畅', 'Switched to Low / Game-Safe: 75% scale + gentle GPU(0)'),
+      'high' => tr('已切换「高 · 直播防卡」：MMCSS + GPU(+3) + 全量 1:1 零跳过', 'Switched to High / Anti-Stutter: MMCSS + GPU(+3) + 1:1 zero-skip'),
+      _ => tr('已切换「均衡推荐」：GPU(+1) 防游戏饿死 + 自适应局部刷新', 'Switched to Balanced: GPU(+1) anti-starve & adaptive partial deform'),
     };
     toast.show(msg, tone: VlToastTone.info);
     notifyListeners();

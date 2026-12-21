@@ -273,7 +273,9 @@ bool StageSwapChainWindow::PrepareTarget(ID3D11Device* device,
 
 void StageSwapChainWindow::Present() {
   if (!swap_chain_) return;
-  swap_chain_->Present(0, 0);
+  // Non-blocking DO_NOT_WAIT prevents DWM occlusion behind a fullscreen/borderless 3D game
+  // from stalling RenderLoop and choking OBS Spout2 output!
+  swap_chain_->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
 }
 
 void StageSwapChainWindow::Destroy() {

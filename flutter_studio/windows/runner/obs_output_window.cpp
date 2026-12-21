@@ -298,8 +298,8 @@ bool ObsOutputWindow::RenderAndPresent(
   if (!hwnd_ || !swap_chain_ || !rtv_ || !back_buffer_) return false;
 
   render_fn(rtv_.Get(), back_buffer_.Get(), width_, height_);
-  const HRESULT hr = swap_chain_->Present(0, 0);
-  return SUCCEEDED(hr);
+  const HRESULT hr = swap_chain_->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
+  return SUCCEEDED(hr) || hr == DXGI_ERROR_WAS_STILL_DRAWING;
 }
 
 }  // namespace qitide

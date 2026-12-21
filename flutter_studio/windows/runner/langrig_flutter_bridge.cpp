@@ -332,25 +332,21 @@ struct LangRigFlutterBridge::Impl {
   double smooth_pres_fps_ = 0.0;
   std::atomic<float> stage_render_scale{1.0f};
 
-  // OS-native resource allocation & optimization controls (avoid fighting with games/OBS!)
+  // OS-native resource allocation & anti-stutter controls (tuned for 99%-GPU 3D games + OBS streaming!)
   std::string resource_profile = "balanced";  // low | balanced | high | custom
-  std::atomic<int> cpu_priority_tier{1};      // 0 = eco (BELOW_NORMAL + EcoQoS), 1 = normal, 2 = high
-  std::atomic<int> gpu_priority_tier{1};      // 0 = low (DXGI -4, yield to games), 1 = normal (0), 2 = high (+2)
+  std::atomic<int> cpu_priority_tier{1};      // 0 = low (BELOW_NORMAL, no EcoQoS), 1 = normal, 2 = high (ABOVE_NORMAL + MMCSS)
+  std::atomic<int> gpu_priority_tier{1};      // 0 = low (DXGI 0), 1 = balanced (+1 anti-starve), 2 = high (+3 stream priority)
   std::atomic<int> tracking_opt_tier{1};      // 0 = off (1:1 full), 1 = balanced, 2 = eco
   std::atomic<bool> zero_submit_skip{true};   // Skip D3D11 draw/present on zero-visual-change frames
   int applied_render_cpu_tier_ = -1;
+  HANDLE render_mmcss_handle_ = nullptr;
 
-  static void ApplyThreadQoS(HANDLE hThread, int tier) {
+  static void ApplyThreadQoS(HANDLE hThread, int tier, HANDLE* ioMmcssHandle = nullptr) {
     if (!hThread) return;
     const int clamped = std::clamp(tier, 0, 2);
-    const int winPrio =
-        (clamped == 0) ? THREAD_PRIORITY_BELOW_NORMAL
-        : (clamped == 2) ? THREAD_PRIORITY_ABOVE_NORMAL
-                         : THREAD_PRIORITY_NORMAL;
-    ::SetThreadPriority(hThread, winPrio);
 
-    // Windows 10/11 EcoQoS: keeps avatar render thread on efficiency cores / secondary CCD
-    // so foreground 3D games keep full boost clocks and L3 cache when cpuPriority == eco!
+    // Explicitly disable thread-level Win11 EcoQoS (EXECUTION_SPEED throttling causes timer
+    // coalescing and 15-32ms micro-stutters when a 3D game is focused in the foreground!).
     struct LocalPowerThrottlingState {
       ULONG Version;
       ULONG ControlMask;
@@ -364,18 +360,50 @@ struct LangRigFlutterBridge::Impl {
     }();
     if (pSetThreadInfo) {
       LocalPowerThrottlingState pts = {};
-      pts.Version = 1;      // THREAD_POWER_THROTTLING_CURRENT_VERSION
+      pts.Version = 1;
       pts.ControlMask = 1;  // THREAD_POWER_THROTTLING_EXECUTION_SPEED
-      pts.StateMask = (clamped == 0) ? 1u : 0u;
+      pts.StateMask = 0u;   // Never throttle render thread during gaming/streaming
       pSetThreadInfo(hThread, 3 /* ThreadPowerThrottling */, &pts, sizeof(pts));
     }
+
+    // Optional Windows MMCSS ("Games" real-time multimedia class) for High tier so Live2D + OBS
+    // stay silky-smooth even when a 3D game + software/NVENC encoding saturate CPU cores!
+    if (ioMmcssHandle) {
+      using AvSetFn = HANDLE(WINAPI*)(LPCWSTR, LPDWORD);
+      using AvRevFn = BOOL(WINAPI*)(HANDLE);
+      static HMODULE hAvrt = ::LoadLibraryW(L"avrt.dll");
+      static const AvSetFn pAvSet = hAvrt
+          ? reinterpret_cast<AvSetFn>(::GetProcAddress(hAvrt, "AvSetMmThreadCharacteristicsW"))
+          : nullptr;
+      static const AvRevFn pAvRev = hAvrt
+          ? reinterpret_cast<AvRevFn>(::GetProcAddress(hAvrt, "AvRevertMmThreadCharacteristics"))
+          : nullptr;
+      if (clamped == 2) {
+        if (!*ioMmcssHandle && pAvSet) {
+          DWORD taskIdx = 0;
+          *ioMmcssHandle = pAvSet(L"Games", &taskIdx);
+        }
+      } else if (*ioMmcssHandle && pAvRev) {
+        pAvRev(*ioMmcssHandle);
+        *ioMmcssHandle = nullptr;
+      }
+    }
+
+    const int winPrio =
+        (clamped == 0) ? THREAD_PRIORITY_BELOW_NORMAL
+        : (clamped == 2) ? THREAD_PRIORITY_ABOVE_NORMAL
+                         : THREAD_PRIORITY_NORMAL;
+    ::SetThreadPriority(hThread, winPrio);
   }
 
   void ApplyGpuPriorityLocked() {
     if (!d3d_device) return;
     const int tier = std::clamp(gpu_priority_tier.load(std::memory_order_relaxed), 0, 2);
-    const INT dxgiPrio = (tier == 0) ? -4 : (tier == 2 ? 2 : 0);
-    const UINT maxLatency = (tier == 2) ? 2u : 1u;  // MaxLatency=1 prevents multi-frame GPU burst spikes!
+    // Avoid negative DXGI priorities (-4 gets completely starved for 50-200ms behind a 99%-GPU 3D game!).
+    // Our Live2D render only takes ~0.20ms (~1% GPU at P0), so 0 / +1 / +3 prevents game starvation
+    // while costing the game <1% FPS (and Low profile still cuts GPU fillrate 44% via 75% renderScale).
+    const INT dxgiPrio = (tier == 0) ? 0 : (tier == 2 ? 3 : 1);
+    const UINT maxLatency = 3u;  // Matches triple-buffered FLIP_DISCARD so Present never stalls behind games!
     ComPtr<IDXGIDevice1> dxgiDev1;
     if (SUCCEEDED(d3d_device.As(&dxgiDev1)) && dxgiDev1) {
       dxgiDev1->SetGPUThreadPriority(dxgiPrio);
@@ -825,7 +853,7 @@ struct LangRigFlutterBridge::Impl {
     const uint64_t stageBytes = flutterStageBytes + nativeStageBytes;
     const uint64_t spoutBytes =
         spout_sender.IsActive()
-            ? (2ull * static_cast<uint64_t>(spout_sender.Width()) * spout_sender.Height() * 4ull)
+            ? (3ull * static_cast<uint64_t>(spout_sender.Width()) * spout_sender.Height() * 4ull)
             : 0ull;
     const uint64_t obsWinBytes =
         obs_window.IsOpen()
@@ -1037,8 +1065,11 @@ struct LangRigFlutterBridge::Impl {
     ::QueryPerformanceCounter(&t1);
     const float deform_ms = static_cast<float>((t1.QuadPart - t0.QuadPart) * kQpcToMs);
 
-    // Harvest any previously completed async GPU timestamp queries (non-blocking!)
+    // Harvest any previously completed async GPU timestamp queries & publish any finished Spout2 slot!
     HarvestGpuTimersLocked();
+    if (need_spout) {
+      spout_sender.TryPublishReadySlot(d3d_context.Get(), 2);
+    }
 
     // Dirty-Frame Zero-Submit Skip (user-toggleable!): when enabled and avatar & view are 100%
     // unchanged with no OBS outputs active, skip D3D11 drawing & Present completely (~0.03% CPU)!
@@ -1075,26 +1106,27 @@ struct LangRigFlutterBridge::Impl {
       obs_view = BuildObsViewConfigLocked();
     }
 
-    // Tier 3 Single-Render Dual-Output: render ONCE onto Spout2's PRIVATE offscreen backbuffer
-    // (OBS never sees mid-frame PostFX clears!), blit into Stage & OBS Window, then atomically
-    // CopyResource + GPU-fence publish into the shared Spout2 texture (ZERO black-frame flicker!).
+    // Tier 3 Single-Render Dual-Output + Non-Blocking Ping-Pong Double-Buffered Spout2:
+    // Render into a free private backbuffer (zero mutex hold, zero blocking GPU fence waits!),
+    // blit into Stage & OBS Window, then EndFrame() records GPU fence & publishes atomically!
+    bool spout_slot_open = false;
     if (need_spout) {
       spout_sender.EnsureSize(d3d_device.Get(), obs_cfg.width, obs_cfg.height);
       const bool can_share_stage =
           !render_stage ||
-          (spout_sender.BackSrv() &&
-           rig.CanBlitObsToStage(obs_view, spout_sender.Width(), spout_sender.Height(),
-                                 stage_view, stage_w, stage_h));
-      if (can_share_stage) {
-        if (auto* sp_rtv = spout_sender.BackRtv()) {
+          rig.CanBlitObsToStage(obs_view, spout_sender.Width(), spout_sender.Height(),
+                                stage_view, stage_w, stage_h);
+      if (can_share_stage && spout_sender.BeginFrame(d3d_context.Get())) {
+        spout_slot_open = true;
+        if (auto* sp_rtv = spout_sender.ActiveBackRtv()) {
           rig.RenderCleanFeed(obs_view, sp_rtv, spout_sender.Width(),
                               spout_sender.Height());
           spout_rendered = true;
         }
         ID3D11RenderTargetView* null_rtv = nullptr;
         d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
-        if (render_stage && spout_rendered && spout_sender.BackSrv()) {
-          rig.BlitResampledView(spout_sender.BackSrv(), spout_sender.Width(),
+        if (render_stage && spout_rendered && spout_sender.ActiveBackSrv()) {
+          rig.BlitResampledView(spout_sender.ActiveBackSrv(), spout_sender.Width(),
                                 spout_sender.Height(), stage_rtv,
                                 stage_w, stage_h, obs_view, stage_view);
           stage_rendered = true;
@@ -1106,8 +1138,9 @@ struct LangRigFlutterBridge::Impl {
       rig.RenderStage(stage_view, stage_rtv, stage_w, stage_h);
       stage_rendered = true;
 
-      if (need_spout && !spout_rendered) {
-        if (auto* sp_rtv = spout_sender.BackRtv()) {
+      if (need_spout && !spout_rendered && spout_sender.BeginFrame(d3d_context.Get())) {
+        spout_slot_open = true;
+        if (auto* sp_rtv = spout_sender.ActiveBackRtv()) {
           rig.RenderCleanFeed(obs_view, sp_rtv, spout_sender.Width(),
                               spout_sender.Height());
           spout_rendered = true;
@@ -1123,14 +1156,14 @@ struct LangRigFlutterBridge::Impl {
               ID3D11Texture2D* win_backbuf,
               uint32_t win_w,
               uint32_t win_h) {
-            if (spout_rendered && spout_sender.BackTexture() &&
+            if (spout_rendered && spout_sender.ActiveBackTexture() &&
                 spout_sender.Width() == win_w &&
                 spout_sender.Height() == win_h) {
-              d3d_context->CopyResource(win_backbuf, spout_sender.BackTexture());
-            } else if (spout_rendered && spout_sender.BackSrv() &&
+              d3d_context->CopyResource(win_backbuf, spout_sender.ActiveBackTexture());
+            } else if (spout_rendered && spout_sender.ActiveBackSrv() &&
                        rig.CanBlitObsToStage(obs_view, spout_sender.Width(), spout_sender.Height(),
                                              obs_view, win_w, win_h)) {
-              rig.BlitResampledView(spout_sender.BackSrv(), spout_sender.Width(), spout_sender.Height(),
+              rig.BlitResampledView(spout_sender.ActiveBackSrv(), spout_sender.Width(), spout_sender.Height(),
                                     win_rtv, win_w, win_h, obs_view, obs_view);
             } else {
               rig.RenderCleanFeed(obs_view, win_rtv, win_w, win_h);
@@ -1148,8 +1181,8 @@ struct LangRigFlutterBridge::Impl {
       gpu_timer_write_idx_++;
     }
     ::QueryPerformanceCounter(&t2);
-    if (spout_rendered) {
-      spout_sender.PublishBackBuffer(d3d_context.Get(), 16);
+    if (spout_slot_open) {
+      spout_sender.EndFrame(d3d_context.Get());
     }
     if (stage_rendered && use_native_stage) {
       // DirectComposition triple-buffered FLIP_DISCARD Present (~0.03ms CPU) — NEVER wakes Flutter Raster!
@@ -1218,7 +1251,7 @@ struct LangRigFlutterBridge::Impl {
            !shutting_down.load(std::memory_order_acquire)) {
       const int want_cpu_tier = cpu_priority_tier.load(std::memory_order_relaxed);
       if (want_cpu_tier != applied_render_cpu_tier_) {
-        ApplyThreadQoS(::GetCurrentThread(), want_cpu_tier);
+        ApplyThreadQoS(::GetCurrentThread(), want_cpu_tier, &render_mmcss_handle_);
         applied_render_cpu_tier_ = want_cpu_tier;
       }
       LARGE_INTEGER frame_start = {};
@@ -1395,8 +1428,9 @@ struct LangRigFlutterBridge::Impl {
       LARGE_INTEGER now_qpc = {};
       ::QueryPerformanceCounter(&now_qpc);
 
-      // If we drifted more than 2 frames behind (e.g., dialog or sleep), reset phase cleanly.
-      if (next_deadline_qpc < now_qpc.QuadPart - period_qpc * 2) {
+      // If we drifted more than 1 frame behind (e.g., 99%-GPU game spike or dialog), reset phase
+      // cleanly instead of bursting back-to-back catch-up frames!
+      if (next_deadline_qpc < now_qpc.QuadPart - period_qpc) {
         next_deadline_qpc = now_qpc.QuadPart + period_qpc;
       }
 
@@ -1432,6 +1466,9 @@ struct LangRigFlutterBridge::Impl {
       }
     }
 
+    if (render_mmcss_handle_) {
+      ApplyThreadQoS(::GetCurrentThread(), 1, &render_mmcss_handle_);
+    }
     if (wait_timer) {
       ::CloseHandle(wait_timer);
     }

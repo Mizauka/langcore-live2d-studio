@@ -527,20 +527,20 @@ class _TuningView extends StatelessWidget {
 
     final profileHint = switch (v.resourceProfile) {
       'low' => ctrl.tr(
-          '游戏直播优先：启用 Win11 EcoQoS + 低于正常线程优先级 + DXGI GPU 让路(-4) + 单线程变形 + 省电采样，避免与 3D 游戏或 OBS 抢占核心与显存队列。',
-          'Game-Safe Eco: Win11 EcoQoS + Below-Normal thread + DXGI GPU yield (-4) + single-thread deform so games & OBS keep full FPS.',
+          '游戏省资源档：75% 硬件缩放 + 单线程变形 + 省电采样 + 正常 GPU(0) 防饿死，兼顾游戏帧率与模型流畅。',
+          'Low / Game-Safe: 75% DComp scale + 1T deform + eco tracking + Normal GPU(0) to avoid game starvation.',
         ),
       'high' => ctrl.tr(
-          '高响应零跳过：高优先级 CPU/GPU 队列，完全关闭面捕采样跳过、关闭局部域跳过、关闭零提交跳过，每包 1:1 全量解析与渲染。',
-          'High / Zero-Skip: Above-Normal CPU + High DXGI GPU priority, 100% 1:1 VTS/mouse parsing and full 83-part every-frame deform.',
+          '高响应直播防卡档：高优先级 CPU (MMCSS) + 高优先级 GPU (+3)，99% 显卡占用游戏下依然丝滑且全量 1:1 零跳过。',
+          'High / Anti-Stutter: Above-Normal CPU (MMCSS) + DXGI GPU (+3) stays smooth under 99%-GPU games with 1:1 zero-skip.',
         ),
       'custom' => ctrl.tr(
           '自定义组合：已按下方独立开关与分档生效，所有设置自动持久化记住。',
           'Custom mix: active per-optimization switches & QoS settings below are persisted automatically.',
         ),
       _ => ctrl.tr(
-          '均衡推荐：正常 CPU/GPU 调度 (MaxLatency=1 消除 GPU 突发波动)，自适应面捕采样 + 14 域局部刷新 + 抗抖动静态缓存。',
-          'Balanced: Normal CPU/GPU with MaxLatency=1 smoothing, adaptive VTS/gaze, 14-domain partial deform & anti-thrash static cache.',
+          '均衡防卡推荐：正常 CPU + 防饿死 GPU (+1) + 禁用 Win11 后台降频，自适应采样与 14 域局部刷新兼顾流畅与低占用。',
+          'Balanced: Normal CPU + anti-starve GPU (+1) + Win11 background anti-throttle, adaptive sampling & 14-domain deform.',
         ),
     };
 
@@ -631,15 +631,15 @@ class _TuningView extends StatelessWidget {
                       _OptionGroup(
                         title: ctrl.tr('CPU 线程优先级', 'CPU Thread Priority'),
                         hint: ctrl.tr(
-                          '低档启用 Win11 EcoQoS，优先让路给前台游戏',
-                          'Eco uses Win11 EcoQoS to yield boost cores to games',
+                          '已自动禁用 Win11 后台降频；高档启用 MMCSS 防止游戏+录屏抢占导致卡顿',
+                          'Win11 background throttle disabled; High uses MMCSS against game/OBS stutters',
                         ),
                         t: t,
                         scale: scale,
                         tags: [
-                          (0, ctrl.tr('低 (EcoQoS)', 'Low (EcoQoS)'), VlTone.success),
+                          (0, ctrl.tr('低 (节能)', 'Low'), VlTone.success),
                           (1, ctrl.tr('正常', 'Normal'), VlTone.primary),
-                          (2, ctrl.tr('高响应', 'High'), VlTone.secondary),
+                          (2, ctrl.tr('高 (MMCSS防卡)', 'High (MMCSS)'), VlTone.secondary),
                         ],
                         selected: v.cpuPriority,
                         onSelect: (val) => unawaited(ctrl.setCpuPriority(val)),
@@ -648,15 +648,15 @@ class _TuningView extends StatelessWidget {
                       _OptionGroup(
                         title: ctrl.tr('GPU 渲染队列优先级', 'GPU Queue Priority'),
                         hint: ctrl.tr(
-                          'DXGI 队列权重与帧排队上限 (MaxLatency=1 稳帧防突发)',
-                          'DXGI GPU priority & max frame latency (prevents bursts)',
+                          '模型满频仅占 ~1% GPU，设为 +1/+3 可防止 99% 显卡占用的 3D 游戏饿死 Live2D',
+                          '+1/+3 prevents 99%-GPU 3D games from starving our ~1% GPU Live2D frames',
                         ),
                         t: t,
                         scale: scale,
                         tags: [
-                          (0, ctrl.tr('低 · 让路游戏', 'Low (-4)'), VlTone.success),
-                          (1, ctrl.tr('正常 (0)', 'Normal (0)'), VlTone.primary),
-                          (2, ctrl.tr('高 (+2)', 'High (+2)'), VlTone.secondary),
+                          (0, ctrl.tr('温和 (0)', 'Gentle (0)'), VlTone.success),
+                          (1, ctrl.tr('均衡 (+1防卡)', 'Balanced (+1)'), VlTone.primary),
+                          (2, ctrl.tr('高 (+3直播优先)', 'High (+3)'), VlTone.secondary),
                         ],
                         selected: v.gpuPriority,
                         onSelect: (val) => unawaited(ctrl.setGpuPriority(val)),
@@ -832,15 +832,15 @@ class _TuningView extends StatelessWidget {
 }
 
 String _cpuPrioShort(StudioController ctrl, int tier) => switch (tier) {
-      0 => ctrl.tr('CPU 低(EcoQoS)', 'CPU EcoQoS'),
-      2 => ctrl.tr('CPU 高', 'CPU High'),
+      0 => ctrl.tr('CPU 低', 'CPU Low'),
+      2 => ctrl.tr('CPU 高(MMCSS)', 'CPU MMCSS'),
       _ => ctrl.tr('CPU 正常', 'CPU Normal'),
     };
 
 String _gpuPrioShort(StudioController ctrl, int tier) => switch (tier) {
-      0 => ctrl.tr('GPU 让路游戏', 'GPU Yield'),
-      2 => ctrl.tr('GPU 高', 'GPU High'),
-      _ => ctrl.tr('GPU 正常', 'GPU Normal'),
+      0 => ctrl.tr('GPU 温和(0)', 'GPU 0'),
+      2 => ctrl.tr('GPU 直播优先(+3)', 'GPU +3'),
+      _ => ctrl.tr('GPU 防卡(+1)', 'GPU +1'),
     };
 
 class _SubTabPill extends StatelessWidget {

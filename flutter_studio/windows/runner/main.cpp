@@ -11,6 +11,31 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     CreateAndAttachConsole();
   }
 
+  // Opt out of Windows 11 automatic background Power Throttling & Timer Resolution Degradation!
+  // Without this, the instant QiTide Studio moves behind a fullscreen/borderless 3D game, Win11
+  // silently degrades WaitableTimer from 0.5ms to 15.6-64ms and throttles background threads,
+  // causing severe Live2D / Spout2 stuttering during game recording & streaming.
+  {
+    struct LocalProcPowerThrottling {
+      ULONG Version;
+      ULONG ControlMask;
+      ULONG StateMask;
+    };
+    using SetProcInfoFn = BOOL(WINAPI*)(HANDLE, INT, LPVOID, DWORD);
+    HMODULE hK32 = ::GetModuleHandleW(L"kernel32.dll");
+    auto pSetProcInfo = hK32
+        ? reinterpret_cast<SetProcInfoFn>(::GetProcAddress(hK32, "SetProcessInformation"))
+        : nullptr;
+    if (pSetProcInfo) {
+      LocalProcPowerThrottling ppt = {};
+      ppt.Version = 1;  // PROCESS_POWER_THROTTLING_CURRENT_VERSION
+      // Disable BOTH EXECUTION_SPEED (0x1) and IGNORE_TIMER_RESOLUTION (0x4)
+      ppt.ControlMask = 0x1u | 0x4u;
+      ppt.StateMask = 0u;
+      pSetProcInfo(::GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &ppt, sizeof(ppt));
+    }
+  }
+
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
   flutter::DartProject project(L"data");
