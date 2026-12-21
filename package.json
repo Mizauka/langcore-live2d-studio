@@ -13,6 +13,7 @@
     "rig:cli": "node scripts/l2rig-cli.mjs",
     "rig:studio": "node scripts/l2rig-cli.mjs studio",
     "mcp:studio": "node scripts/agent-mcp-server.mjs",
+    "bench:presets": "node benchmarks/stream-motion-presets.mjs",
     "test": "node --test tests/*.test.mjs"
   }
 }
