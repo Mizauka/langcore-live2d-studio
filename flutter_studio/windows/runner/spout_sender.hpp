@@ -53,15 +53,18 @@ class Spout2Sender {
                : nullptr;
   }
 
-  // Non-blocking ping-pong double-buffered Spout2 pipeline (ZERO GPU-wait stalls under 99% game load!):
-  // 1. TryPublishReadySlot(): non-blocking check if a previously rendered private backbuffer finished on GPU;
+  // Non-blocking ping-pong double-buffered Spout2 pipeline (ZERO GPU-wait stalls, SINGLE Flush/frame!):
+  // 1. HasUnpublishedSlot(): true if any backbuffer still awaits atomic publish to the shared OBS texture.
+  // 2. TryPublishReadySlot(): non-blocking check if a previously rendered private backbuffer finished on GPU;
   //    if ready, holds SpoutAccessMutex for <0.03ms to execute one atomic CopyResource + Flush!
-  // 2. BeginFrame(): publishes any completed prior slot and acquires a free private backbuffer slot.
-  //    Returns false only if BOTH backbuffers are still queued behind a 100%-saturated GPU (avoids queue pileup).
-  // 3. EndFrame(): records GPU completion fence, flushes asynchronously, and immediately publishes if already done.
+  // 3. BeginFrame(): polls fences non-blockingly (ZERO CopyResource, ZERO Flush!) and acquires a free slot.
+  // 4. EndFrame(caller_will_flush): records GPU completion fence, publishes any completed prior slot in ONE
+  //    batched Flush (combining current frame's render + prior slot's publish), and omits redundant Flush
+  //    when caller_will_flush (e.g. DirectComposition Present) is about to submit the queue anyway!
+  bool HasUnpublishedSlot() const;
   bool TryPublishReadySlot(ID3D11DeviceContext* context, DWORD lock_timeout_ms = 2);
   bool BeginFrame(ID3D11DeviceContext* context);
-  void EndFrame(ID3D11DeviceContext* context);
+  void EndFrame(ID3D11DeviceContext* context, bool caller_will_flush = false);
 
   // Acquire the Spout2 per-sender texture access mutex before rendering/copying.
   bool LockAccess(DWORD timeout_ms = 16);

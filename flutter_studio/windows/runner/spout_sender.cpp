@@ -341,6 +341,14 @@ bool Spout2Sender::LockAccess(DWORD timeout_ms) {
   return (res == WAIT_OBJECT_0 || res == WAIT_ABANDONED);
 }
 
+bool Spout2Sender::HasUnpublishedSlot() const {
+  if (!active_) return false;
+  for (int i = 0; i < kBackSlots; ++i) {
+    if (!back_[i].published) return true;
+  }
+  return false;
+}
+
 bool Spout2Sender::TryPublishReadySlot(ID3D11DeviceContext* context,
                                        DWORD lock_timeout_ms) {
   if (!active_ || !context || !texture_) return false;
@@ -402,10 +410,30 @@ bool Spout2Sender::BeginFrame(ID3D11DeviceContext* context) {
   active_write_slot_ = -1;
   if (!active_ || !context || !texture_) return false;
 
-  // First publish any prior slot that already completed on the GPU (non-blocking)
-  TryPublishReadySlot(context, 2);
+  // Poll fences NON-BLOCKINGLY without calling CopyResource/Flush mid-frame!
+  for (int i = 0; i < kBackSlots; ++i) {
+    auto& slot = back_[i];
+    if (!slot.in_flight) continue;
+    BOOL done = TRUE;
+    if (slot.fence) {
+      const HRESULT hr =
+          context->GetData(slot.fence.Get(), &done, sizeof(done), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+      if (hr != S_OK || !done) continue;
+    }
+    slot.in_flight = false;
+  }
 
-  // Pick a free backbuffer slot (prefer next_write_slot_, fallback to the other if free)
+  // First pass: prefer a free slot that is ALREADY published (preserves any completed unpublished prior frame
+  // so EndFrame publishes it in the same single batched Flush!)
+  for (int k = 0; k < kBackSlots; ++k) {
+    const int idx = (next_write_slot_ + k) % kBackSlots;
+    if (!back_[idx].in_flight && back_[idx].published && back_[idx].texture && back_[idx].rtv) {
+      active_write_slot_ = idx;
+      next_write_slot_ = (idx + 1) % kBackSlots;
+      return true;
+    }
+  }
+  // Second pass: if no already-published slot is free, take any non-in-flight slot (latest frame supersedes older)
   for (int k = 0; k < kBackSlots; ++k) {
     const int idx = (next_write_slot_ + k) % kBackSlots;
     if (!back_[idx].in_flight && back_[idx].texture && back_[idx].rtv) {
@@ -415,11 +443,10 @@ bool Spout2Sender::BeginFrame(ID3D11DeviceContext* context) {
     }
   }
   // Both slots are still in-flight on a 100%-saturated GPU: skip queuing a 3rd redundant frame
-  // so we never pile up latency or stutter RenderLoop!
   return false;
 }
 
-void Spout2Sender::EndFrame(ID3D11DeviceContext* context) {
+void Spout2Sender::EndFrame(ID3D11DeviceContext* context, bool caller_will_flush) {
   if (active_write_slot_ < 0 || active_write_slot_ >= kBackSlots || !context) return;
   auto& slot = back_[active_write_slot_];
   slot.seq = ++frame_seq_;
@@ -430,11 +457,15 @@ void Spout2Sender::EndFrame(ID3D11DeviceContext* context) {
   } else {
     slot.in_flight = false;
   }
-  context->Flush();
   active_write_slot_ = -1;
 
-  // Non-blocking immediate check (publishes same-frame if GPU already finished, else next tick)
-  TryPublishReadySlot(context, 2);
+  // Batched publish: if the prior slot already completed on GPU, CopyResource + Flush ONCE here
+  // (submitting BOTH this frame's render+blit AND the prior slot's publish in ONE kernel call!).
+  // Only issue a standalone Flush if nothing was published AND caller isn't about to Present/Flush.
+  const bool flushed = TryPublishReadySlot(context, 2);
+  if (!flushed && !caller_will_flush) {
+    context->Flush();
+  }
 }
 
 void Spout2Sender::UnlockAndSignal(ID3D11DeviceContext* context) {

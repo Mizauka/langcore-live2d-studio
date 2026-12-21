@@ -449,7 +449,7 @@ BlitPSIn BlitVSMain(uint id : SV_VertexID) {
 }
 
 float4 BlitPSMain(BlitPSIn input) : SV_Target {
-  if (u_blitFlags.z > 0.5) {
+  if (u_blitFlags.z > 0.5 && u_blitFlags.z < 1.5) {
     uint2 cell = uint2(input.svPos.xy) / max(1u, uint(u_blitFlags.w));
     return ((cell.x ^ cell.y) & 1u) != 0u ? u_checkerDark : u_checkerLight;
   }
@@ -459,10 +459,21 @@ float4 BlitPSMain(BlitPSIn input) : SV_Target {
     return u_tex.Load(int3(coord, 0));
   }
   float2 suv = input.uv * u_uvScaleOffset.xy + u_uvScaleOffset.zw;
-  if (u_blitFlags.x > 0.5 && (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0)) {
-    return float4(0.0, 0.0, 0.0, 0.0);
+  float4 src = float4(0.0, 0.0, 0.0, 0.0);
+  if (u_blitFlags.x < 0.5 || (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0)) {
+    src = u_tex.Sample(u_samp, saturate(suv));
   }
-  return u_tex.Sample(u_samp, saturate(suv));
+  if (u_blitFlags.z >= 1.5 && u_blitFlags.z < 2.5) {
+    // Fused single-pass checkerboard backdrop + premultiplied alpha-over (zero extra Clear/Draw!)
+    uint2 cell = uint2(input.svPos.xy) / max(1u, uint(u_blitFlags.w));
+    float3 bg = (((cell.x ^ cell.y) & 1u) != 0u ? u_checkerDark.rgb : u_checkerLight.rgb);
+    return float4(saturate(src.rgb + bg * (1.0 - src.a)), 1.0);
+  }
+  if (u_blitFlags.z >= 2.5) {
+    // Fused single-pass solid backdrop + premultiplied alpha-over (zero extra ClearRTV!)
+    return float4(saturate(src.rgb + u_checkerLight.rgb * (1.0 - src.a)), 1.0);
+  }
+  return src;
 }
 )HLSL";
 
@@ -7900,11 +7911,7 @@ bool LangRigEngine::CanBlitObsToStage(
   if (obsW == 0 || obsH == 0 || stageW == 0 || stageH == 0) return false;
   if (stageView.showMeshWireframe) return false;
   if (obsView.head9AxisEnabled != stageView.head9AxisEnabled) return false;
-  if (std::fabs(obsView.zoom - stageView.zoom) > 1e-4f ||
-      std::fabs(obsView.panX - stageView.panX) > 1e-4f ||
-      std::fabs(obsView.panY - stageView.panY) > 1e-4f) {
-    return false;
-  }
+
   // Post-FX parity: if Post-FX is active on Stage, OBS must also have it applied
   if (postFx_.IsActive(false) && !postFx_.GetConfig().applyToObs) return false;
 
@@ -7919,7 +7926,10 @@ bool LangRigEngine::CanBlitObsToStage(
     }
   }
 
-  // FOV superset & crisp resolution check (OBS FOV must cover Stage FOV with >= 85% pixel density)
+  // Exact canvas-space FOV & pixel-density check:
+  // Supports arbitrary aspect ratios (e.g., 1080x1080 transparent Spout2 -> wider 16:9/4:3 Stage!)
+  // as long as OBS either covers Stage's full viewport OR is transparent and contains the entire model
+  // canvas + sway/bloom margin (so pixels outside OBS [0..1] UV are guaranteed empty alpha=0).
   const float modelAspect = manifest_.canvasWidth / std::max(1.0f, manifest_.canvasHeight);
   const float obsAspect = static_cast<float>(obsW) / static_cast<float>(obsH);
   const float stAspect = static_cast<float>(stageW) / static_cast<float>(stageH);
@@ -7928,9 +7938,30 @@ bool LangRigEngine::CanBlitObsToStage(
   const float stSX = (stAspect > modelAspect) ? (modelAspect / stAspect) : 1.0f;
   const float stSY = (stAspect > modelAspect) ? 1.0f : (stAspect / modelAspect);
 
-  if (obsSX > stSX + 1e-3f || obsSY > stSY + 1e-3f) return false;
-  if (static_cast<float>(obsW) * obsSX < static_cast<float>(stageW) * stSX * 0.85f) return false;
-  if (static_cast<float>(obsH) * obsSY < static_cast<float>(stageH) * stSY * 0.85f) return false;
+  const float obsEffX = obsSX * std::max(1e-4f, obsView.zoom);
+  const float obsEffY = obsSY * std::max(1e-4f, obsView.zoom);
+  const float stEffX = stSX * std::max(1e-4f, stageView.zoom);
+  const float stEffY = stSY * std::max(1e-4f, stageView.zoom);
+
+  const float obsMinX = (-1.0f - obsView.panX) / obsEffX;
+  const float obsMaxX = (1.0f - obsView.panX) / obsEffX;
+  const float stMinX = (-1.0f - stageView.panX) / stEffX;
+  const float stMaxX = (1.0f - stageView.panX) / stEffX;
+  const bool coversX =
+      (obsMinX <= stMinX + 1e-3f && obsMaxX >= stMaxX - 1e-3f) ||
+      (obsView.transparentBg && obsMinX <= -1.12f && obsMaxX >= 1.12f);
+
+  const float obsMinY = (-1.0f - obsView.panY) / obsEffY;
+  const float obsMaxY = (1.0f - obsView.panY) / obsEffY;
+  const float stMinY = (-1.0f - stageView.panY) / stEffY;
+  const float stMaxY = (1.0f - stageView.panY) / stEffY;
+  const bool coversY =
+      (obsMinY <= stMinY + 1e-3f && obsMaxY >= stMaxY - 1e-3f) ||
+      (obsView.transparentBg && obsMinY <= -1.06f && obsMaxY >= 1.06f);
+
+  if (!coversX || !coversY) return false;
+  if (static_cast<float>(obsW) * obsEffX < static_cast<float>(stageW) * stEffX * 0.80f) return false;
+  if (static_cast<float>(obsH) * obsEffY < static_cast<float>(stageH) * stEffY * 0.80f) return false;
   return true;
 }
 
@@ -7954,27 +7985,24 @@ void LangRigEngine::BlitResampledView(
   const float dstSX = (dstAspect > modelAspect) ? (modelAspect / dstAspect) : 1.0f;
   const float dstSY = (dstAspect > modelAspect) ? 1.0f : (dstAspect / modelAspect);
 
-  const float scaleX = srcSX / std::max(1e-5f, dstSX);
-  const float scaleY = srcSY / std::max(1e-5f, dstSY);
-  const float offsetX = (1.0f - scaleX) * (0.5f + dstView.panX * 0.5f);
-  const float offsetY = (1.0f - scaleY) * (0.5f - dstView.panY * 0.5f);
+  const float srcEffX = srcSX * std::max(1e-4f, srcView.zoom);
+  const float srcEffY = srcSY * std::max(1e-4f, srcView.zoom);
+  const float dstEffX = dstSX * std::max(1e-4f, dstView.zoom);
+  const float dstEffY = dstSY * std::max(1e-4f, dstView.zoom);
+
+  const float scaleX = srcEffX / std::max(1e-5f, dstEffX);
+  const float scaleY = srcEffY / std::max(1e-5f, dstEffY);
+  const float offsetX = 0.5f * (1.0f - scaleX - dstView.panX * scaleX + srcView.panX);
+  const float offsetY = 0.5f * (1.0f - scaleY + dstView.panY * scaleY - srcView.panY);
 
   ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
   context_->PSSetShaderResources(0, 3, nullSrvs);
   context_->OMSetRenderTargets(1, &dstRtv, nullptr);
 
   const float bf[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-  if (dstView.checkerboardBg && srcView.transparentBg) {
-    DrawCheckerboardBackdrop(dstRtv, dstW, dstH, dstView.checkerboardDark);
-    context_->OMSetRenderTargets(1, &dstRtv, nullptr);
-    context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
-  } else if (!dstView.transparentBg && srcView.transparentBg) {
-    const float bgClear[4] = {dstView.bgR, dstView.bgG, dstView.bgB, 1.0f};
-    context_->ClearRenderTargetView(dstRtv, bgClear);
-    context_->OMSetBlendState(blendPremul_.Get(), bf, 0xFFFFFFFF);
-  } else {
-    context_->OMSetBlendState(blendReplace_.Get(), bf, 0xFFFFFFFF);
-  }
+  // Fused single-pass blit with blendReplace_: composites checkerboard or solid bg directly in shader
+  // (ZERO extra ClearRenderTargetView, ZERO extra DrawCheckerboardBackdrop pass, ZERO RT read-modify-write!)
+  context_->OMSetBlendState(blendReplace_.Get(), bf, 0xFFFFFFFF);
 
   D3D11_VIEWPORT vp = {0.0f, 0.0f, static_cast<float>(dstW), static_cast<float>(dstH), 0.0f, 1.0f};
   context_->RSSetViewports(1, &vp);
@@ -7993,6 +8021,23 @@ void LangRigEngine::BlitResampledView(
     cb.uvScaleOffset[2] = offsetX;
     cb.uvScaleOffset[3] = offsetY;
     cb.blitFlags[0] = srcView.transparentBg ? 1.0f : 0.0f;
+    if (dstView.checkerboardBg && srcView.transparentBg) {
+      cb.blitFlags[2] = 2.0f;  // fused checkerboard + premul alpha-over
+      cb.blitFlags[3] = 16.0f;
+      if (dstView.checkerboardDark) {
+        cb.checkerLight[0] = 0.141f; cb.checkerLight[1] = 0.149f; cb.checkerLight[2] = 0.165f; cb.checkerLight[3] = 1.0f;
+        cb.checkerDark[0] = 0.106f;  cb.checkerDark[1] = 0.114f;  cb.checkerDark[2] = 0.129f;  cb.checkerDark[3] = 1.0f;
+      } else {
+        cb.checkerLight[0] = 0.945f; cb.checkerLight[1] = 0.953f; cb.checkerLight[2] = 0.969f; cb.checkerLight[3] = 1.0f;
+        cb.checkerDark[0] = 0.878f;  cb.checkerDark[1] = 0.894f;  cb.checkerDark[2] = 0.918f;  cb.checkerDark[3] = 1.0f;
+      }
+    } else if (!dstView.transparentBg && srcView.transparentBg) {
+      cb.blitFlags[2] = 3.0f;  // fused solid bg + premul alpha-over
+      cb.checkerLight[0] = dstView.bgR;
+      cb.checkerLight[1] = dstView.bgG;
+      cb.checkerLight[2] = dstView.bgB;
+      cb.checkerLight[3] = 1.0f;
+    }
     std::memcpy(mapped.pData, &cb, sizeof(cb));
     context_->Unmap(blitCb_.Get(), 0);
   }
@@ -8019,6 +8064,7 @@ void LangRigEngine::RenderStage(
     uint32_t width,
     uint32_t height) {
   if (!modelLoaded_ || !targetRtv || width == 0 || height == 0) return;
+  lastFrameSharedDualOutput_ = false;
   if (!hasDeformedFrame_) {
     const bool active9Axis = stageView.head9AxisEnabled && manifest_.head9Axis.present;
     UpdateFrameDeformation(uiParams_, static_cast<float>(elapsedSec_), active9Axis);

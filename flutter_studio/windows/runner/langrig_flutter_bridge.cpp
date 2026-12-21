@@ -1065,18 +1065,22 @@ struct LangRigFlutterBridge::Impl {
     ::QueryPerformanceCounter(&t1);
     const float deform_ms = static_cast<float>((t1.QuadPart - t0.QuadPart) * kQpcToMs);
 
-    // Harvest any previously completed async GPU timestamp queries & publish any finished Spout2 slot!
+    // Harvest any previously completed async GPU timestamp queries!
     HarvestGpuTimersLocked();
-    if (need_spout) {
-      spout_sender.TryPublishReadySlot(d3d_context.Get(), 2);
-    }
 
-    // Dirty-Frame Zero-Submit Skip (user-toggleable!): when enabled and avatar & view are 100%
-    // unchanged with no OBS outputs active, skip D3D11 drawing & Present completely (~0.03% CPU)!
+    // Dirty-Frame Zero-Submit Skip (user-toggleable!):
+    // Also works seamlessly with Spout2! Once the latest rendered Spout2 slot finishes publishing into
+    // OBS's persistent shared GPU texture (HasUnpublishedSlot() == false), identical frames skip all
+    // D3D11 draw calls, copies, and Flushes while OBS continues sampling the crisp final frame at 60 FPS!
     if (zero_submit_skip.load(std::memory_order_relaxed) &&
         !force_stage_present && !stage_force_present && !rig.LastFrameVisualChanged() &&
-        !need_spout && !need_obs_win) {
-      return false;
+        !need_obs_win) {
+      if (need_spout && spout_sender.HasUnpublishedSlot()) {
+        spout_sender.TryPublishReadySlot(d3d_context.Get(), 2);
+      }
+      if (!need_spout || !spout_sender.HasUnpublishedSlot()) {
+        return false;
+      }
     }
     avg_deform_ms.store(avg_deform_ms.load(std::memory_order_relaxed) * 0.85f + deform_ms * 0.15f,
                         std::memory_order_relaxed);
@@ -1181,8 +1185,10 @@ struct LangRigFlutterBridge::Impl {
       gpu_timer_write_idx_++;
     }
     ::QueryPerformanceCounter(&t2);
+    const bool stage_will_submit =
+        stage_rendered && (use_native_stage || (present_shared_tex && back_tex));
     if (spout_slot_open) {
-      spout_sender.EndFrame(d3d_context.Get());
+      spout_sender.EndFrame(d3d_context.Get(), stage_will_submit);
     }
     if (stage_rendered && use_native_stage) {
       // DirectComposition triple-buffered FLIP_DISCARD Present (~0.03ms CPU) — NEVER wakes Flutter Raster!
@@ -1197,6 +1203,8 @@ struct LangRigFlutterBridge::Impl {
       d3d_context->CopyResource(present_shared_tex.Get(), back_tex.Get());
       d3d_context->Flush();
       texture_registrar->MarkTextureFrameAvailable(texture_id);
+      stage_force_present = false;
+    } else if (spout_rendered) {
       stage_force_present = false;
     } else if (need_obs_win && !spout_rendered) {
       d3d_context->Flush();
@@ -1621,6 +1629,7 @@ struct LangRigFlutterBridge::Impl {
     const uint32_t obsW = (spout_sender.IsActive() || obs_window.IsOpen()) ? obs_cfg.width : 0u;
     const uint32_t obsH = (spout_sender.IsActive() || obs_window.IsOpen()) ? obs_cfg.height : 0u;
     rig.ReleaseUnusedAuxTargets(target_width, target_height, obsW, obsH);
+    stage_force_present = true;
   }
 
   void HandleMethodCall(
