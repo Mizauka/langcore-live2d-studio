@@ -19,6 +19,7 @@ abstract class StudioControlDelegate {
   });
   Future<Map<String, dynamic>> reloadRig();
   Future<Map<String, dynamic>> loadRigPath(String path);
+  Future<Map<String, dynamic>> importExternalModel(Map<String, dynamic> body);
   Future<Map<String, dynamic>> saveRig();
   Future<void> applyParamsPatch(
     Map<String, double> patch, {
@@ -351,6 +352,10 @@ class StudioControlServer {
         responseBody = await delegate.loadRigPath(p);
         if (responseBody['ok'] != true) statusCode = 400;
         summary = 'load $p';
+      } else if (method == 'POST' && path == '/api/rig/import') {
+        responseBody = await delegate.importExternalModel(body);
+        if (responseBody['ok'] != true) statusCode = 400;
+        summary = 'import ${body['path'] ?? body['inputPath'] ?? ''}';
       } else if (method == 'POST' && path == '/api/rig/save') {
         responseBody = await delegate.saveRig();
         if (responseBody['ok'] != true) statusCode = 500;

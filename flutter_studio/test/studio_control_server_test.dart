@@ -53,6 +53,19 @@ class _MockDelegate implements StudioControlDelegate {
   }
 
   @override
+  Future<Map<String, dynamic>> importExternalModel(Map<String, dynamic> body) async {
+    final p = (body['path'] ?? body['inputPath'] ?? '').toString();
+    actions.add('import:$p');
+    return {
+      'ok': p.isNotEmpty,
+      'format': p.toLowerCase().endsWith('.psd') ? 'psd' : 'moc3',
+      'backend': 'native',
+      'rigPath': '/tmp/imported.l2rig.json',
+      'loaded': body['load'] != false,
+    };
+  }
+
+  @override
   Future<Map<String, dynamic>> saveRig() async {
     actions.add('save');
     return {'ok': true};
@@ -377,6 +390,18 @@ void main() {
     expect(partBlendRes['ok'], isTrue);
     expect(delegate.partsState['neck_shadow']?['blendMode'], 'linear_burn');
     expect(delegate.partsState['eye_L_highlight_main']?['blendMode'], 'glow');
+
+    // Multi-format external model import endpoint (.moc3 / .model3.json / Spine / .psd)
+    final (s18, importRes) = await _httpJson('POST', '$base/api/rig/import', {
+      'path': 'Hiyori.model3.json',
+      'backend': 'auto',
+      'height': 1328,
+    });
+    expect(s18, 200);
+    expect(importRes['ok'], isTrue);
+    expect(importRes['format'], 'moc3');
+    expect(importRes['backend'], 'native');
+    expect(importRes['loaded'], isTrue);
 
     final client = HttpClient();
     try {

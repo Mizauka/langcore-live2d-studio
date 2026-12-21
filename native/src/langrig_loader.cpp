@@ -33,6 +33,13 @@ bool ReadVec2(const json& obj, const char* key, float& outX, float& outY) {
   return true;
 }
 
+std::string ReadStringOr(const json& obj, const char* key, const std::string& fallback = "") {
+  if (!obj.is_object()) return fallback;
+  auto it = obj.find(key);
+  if (it == obj.end() || !it->is_string()) return fallback;
+  return it->get<std::string>();
+}
+
 bool ParseGridPose(const json& obj, const char* key, Head9AxisGridPose& out) {
   out = {};
   if (!obj.contains(key) || !obj[key].is_object()) return false;
@@ -182,6 +189,7 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
     const std::filesystem::path& baseDir,
     RigManifest& out,
     std::string* outError) {
+  try {
   out = {};
   if (!j.is_object()) {
     if (outError) *outError = "ROOT_NOT_OBJECT";
@@ -453,8 +461,8 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
       for (const auto& bj : sk["bones"]) {
         if (!bj.is_object() || !bj.contains("id")) continue;
         BoneDef bd;
-        bd.id = bj.value("id", "");
-        bd.parent = bj.value("parent", "");
+        bd.id = ReadStringOr(bj, "id");
+        bd.parent = ReadStringOr(bj, "parent");
         bd.x = bj.value("x", 0.0f);
         bd.y = bj.value("y", 0.0f);
         bd.rotation = bj.value("rotation", 0.0f);
@@ -588,7 +596,7 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
         }
       }
     }
-    out.skeleton.defaultSkin = sk.value("defaultSkin", "");
+    out.skeleton.defaultSkin = ReadStringOr(sk, "defaultSkin");
 
     if (sk.contains("clips") && sk["clips"].is_array()) {
       for (const auto& cj : sk["clips"]) {
@@ -671,13 +679,13 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
   for (const auto& pj : j["parts"]) {
     if (!pj.is_object()) continue;
     PartMeta pm;
-    pm.id = pj.value("id", "");
-    pm.name = pj.value("name", pm.id);
-    pm.nameZh = pj.value("nameZh", pm.name);
-    pm.group = pj.value("group", "body");
-    pm.src = pj.value("src", "");
-    pm.layer = pj.value("layer", pm.id);
-    pm.attach = pj.value("attach", "");
+    pm.id = ReadStringOr(pj, "id");
+    pm.name = ReadStringOr(pj, "name", pm.id);
+    pm.nameZh = ReadStringOr(pj, "nameZh", pm.name);
+    pm.group = ReadStringOr(pj, "group", "body");
+    pm.src = ReadStringOr(pj, "src");
+    pm.layer = ReadStringOr(pj, "layer", pm.id);
+    pm.attach = ReadStringOr(pj, "attach");
     pm.zIndex = pj.value("zIndex", 0.0f);
     ReadVec2(pj, "pivot", pm.pivotX, pm.pivotY);
     if (pj.contains("bounds") && pj["bounds"].is_object()) {
@@ -697,7 +705,7 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
         }
       }
     }
-    pm.clipBy = pj.value("clipBy", "");
+    pm.clipBy = ReadStringOr(pj, "clipBy");
     if (pj.contains("grip") && pj["grip"].is_object()) {
       PartGrip g;
       g.part = pj["grip"].value("part", "");
@@ -722,9 +730,9 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
     pm.glowPhase = pj.value("glowPhase", 0.0f);
 
     // Optional Spine-compatible bone attachment, slot/attachment membership, skinning & custom mesh
-    pm.bone = pj.value("bone", "");
-    pm.slot = pj.value("slot", "");
-    pm.attachment = pj.value("attachment", "");
+    pm.bone = ReadStringOr(pj, "bone");
+    pm.slot = ReadStringOr(pj, "slot");
+    pm.attachment = ReadStringOr(pj, "attachment");
     if (pj.contains("skinning") && pj["skinning"].is_object()) {
       const auto& sj = pj["skinning"];
       PartSkinningSpec ss;
@@ -787,6 +795,10 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
   }
 
   return !out.parts.empty();
+  } catch (const std::exception& ex) {
+    if (outError) *outError = std::string("MANIFEST_PARSE_ERROR: ") + ex.what();
+    return false;
+  }
 }
 
 bool LangRigEngine::AutoDiscoverAndLoadModel(const std::filesystem::path& explicitPath) {

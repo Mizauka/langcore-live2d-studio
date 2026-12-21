@@ -6,6 +6,7 @@ import 'package:valance_ui/valance_ui.dart';
 
 import '../services/window_bridge.dart';
 import '../state/studio_controller.dart';
+import 'import_model_dialog.dart';
 import 'panels/expressions_panel.dart';
 import 'panels/kinematics_panel.dart';
 import 'panels/mcp_console_panel.dart';
@@ -61,10 +62,23 @@ class _StudioShellState extends State<StudioShell> {
     final items = <VlCommandItem>[
       VlCommandItem(
         id: 'open-model',
-        title: ctrl.tr('打开 LangRig 模型 (.l2rig.json)', 'Open LangRig Model (.l2rig.json)'),
+        title: ctrl.tr(
+          '打开或导入模型 (.l2rig.json / .moc3 / Spine / .psd)',
+          'Open / Import Model (.l2rig.json / .moc3 / Spine / .psd)',
+        ),
         subtitle: 'Ctrl+O',
         icon: 'folder-open',
         onTrigger: () => unawaited(ctrl.openModelDialog()),
+      ),
+      VlCommandItem(
+        id: 'import-model-dialog',
+        title: ctrl.tr(
+          '导入外部模型向导与模型库 (.moc3 / .model3.json / Spine / .psd)',
+          'Import External Model & Library (.moc3 / Spine / .psd)',
+        ),
+        subtitle: 'Ctrl+I',
+        icon: 'layers',
+        onTrigger: () => unawaited(showImportModelDialog(context)),
       ),
       VlCommandItem(
         id: 'reload-rig',
@@ -268,6 +282,8 @@ class _StudioShellState extends State<StudioShell> {
             _openCommandPalette(ctrl),
         const SingleActivator(LogicalKeyboardKey.keyO, control: true): () =>
             unawaited(ctrl.openModelDialog()),
+        const SingleActivator(LogicalKeyboardKey.keyI, control: true): () =>
+            unawaited(showImportModelDialog(context)),
         const SingleActivator(LogicalKeyboardKey.keyR, control: true): () =>
             unawaited(ctrl.reloadRig()),
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
@@ -375,6 +391,7 @@ class _StudioShellState extends State<StudioShell> {
                 left: RepaintBoundary(child: _buildLeftPanel(ctrl)),
                 center: StageViewport(
                   onOpenCommandPalette: () => _openCommandPalette(ctrl),
+                  onOpenImportDialog: () => unawaited(showImportModelDialog(context)),
                 ),
                 right: const RepaintBoundary(child: RightInspectorPanel()),
                 statusbar: VlStatusBar(

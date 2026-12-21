@@ -9,6 +9,7 @@
 #include <mmsystem.h>
 #include <objbase.h>
 #include <psapi.h>
+#include <shellapi.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
 
@@ -1746,8 +1747,71 @@ struct LangRigFlutterBridge::Impl {
       return;
     }
 
-    if (method == "openModelDialog") {
-      // Never hold engine_mutex while modal OS file dialog is displayed!
+    auto ShowMultiModelPicker = [&](const wchar_t* title) -> std::optional<fs::path> {
+      ComPtr<IFileOpenDialog> dlg;
+      if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr,
+                                  CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))) ||
+          !dlg) {
+        return std::nullopt;
+      }
+      COMDLG_FILTERSPEC filters[] = {
+          {L"All Supported Models (*.l2rig.json;*.model3.json;*.moc3;*.json;*.atlas;*.psd)",
+           L"*.l2rig.json;*.model3.json;*.moc3;*.json;*.atlas;*.psd"},
+          {L"LangRig Character Model (*.l2rig.json)", L"*.l2rig.json"},
+          {L"Live2D Cubism (*.model3.json;*.moc3)", L"*.model3.json;*.moc3"},
+          {L"Spine Skeleton (*.json;*.atlas)", L"*.json;*.atlas"},
+          {L"Photoshop Character PSD (*.psd)", L"*.psd"},
+          {L"All Files (*.*)", L"*.*"},
+      };
+      dlg->SetFileTypes(ARRAYSIZE(filters), filters);
+      dlg->SetTitle(title);
+      if (SUCCEEDED(dlg->Show(hwnd))) {
+        ComPtr<IShellItem> item;
+        if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+          PWSTR file_path = nullptr;
+          if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &file_path)) &&
+              file_path) {
+            fs::path p(file_path);
+            CoTaskMemFree(file_path);
+            return p;
+          }
+        }
+      }
+      return std::nullopt;
+    };
+
+    if (method == "pickModelFile") {
+      const std::string title_u8 = GetMapString(
+          args, "title",
+          "打开或导入模型 (.l2rig.json / .moc3 / .model3.json / Spine / .psd)");
+      std::wstring title_w;
+      {
+        int n = MultiByteToWideChar(CP_UTF8, 0, title_u8.data(),
+                                    static_cast<int>(title_u8.size()), nullptr, 0);
+        if (n > 0) {
+          title_w.resize(static_cast<size_t>(n));
+          MultiByteToWideChar(CP_UTF8, 0, title_u8.data(),
+                              static_cast<int>(title_u8.size()), title_w.data(), n);
+        }
+      }
+      auto picked = ShowMultiModelPicker(
+          title_w.empty() ? L"打开或导入模型" : title_w.c_str());
+      if (picked.has_value()) {
+        const auto u8 = picked->u8string();
+        json res = {
+            {"ok", true},
+            {"cancelled", false},
+            {"path", std::string(u8.begin(), u8.end())},
+        };
+        result->Success(flutter::EncodableValue(res.dump()));
+        return;
+      }
+      result->Success(flutter::EncodableValue(
+          json{{"ok", false}, {"cancelled", true}}.dump()));
+      return;
+    }
+
+    if (method == "pickDirectory") {
       ComPtr<IFileOpenDialog> dlg;
       if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr,
                                   CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))) ||
@@ -1757,35 +1821,101 @@ struct LangRigFlutterBridge::Impl {
                 .dump()));
         return;
       }
-      COMDLG_FILTERSPEC filters[] = {
-          {L"LangRig Character Model (*.l2rig.json)", L"*.l2rig.json"},
-          {L"All Files (*.*)", L"*.*"},
-      };
-      dlg->SetFileTypes(ARRAYSIZE(filters), filters);
-      dlg->SetTitle(L"打开 LangRig 模型 (.l2rig.json)");
+      DWORD opts = 0;
+      if (SUCCEEDED(dlg->GetOptions(&opts))) {
+        dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_PATHMUSTEXIST);
+      }
+      const std::string title_u8 = GetMapString(args, "title", "选择模型输出目录");
+      std::wstring title_w;
+      {
+        int n = MultiByteToWideChar(CP_UTF8, 0, title_u8.data(),
+                                    static_cast<int>(title_u8.size()), nullptr, 0);
+        if (n > 0) {
+          title_w.resize(static_cast<size_t>(n));
+          MultiByteToWideChar(CP_UTF8, 0, title_u8.data(),
+                              static_cast<int>(title_u8.size()), title_w.data(), n);
+        }
+      }
+      dlg->SetTitle(title_w.empty() ? L"选择输出目录" : title_w.c_str());
       if (SUCCEEDED(dlg->Show(hwnd))) {
         ComPtr<IShellItem> item;
         if (SUCCEEDED(dlg->GetResult(&item)) && item) {
-          PWSTR file_path = nullptr;
-          if (SUCCEEDED(
-                  item->GetDisplayName(SIGDN_FILESYSPATH, &file_path)) &&
-              file_path) {
-            fs::path p(file_path);
-            CoTaskMemFree(file_path);
-            std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
-            std::string err;
-            const bool ok = rig.LoadModelFromFile(p, &err);
-            if (ok) RenderOutputsLocked(1.0f / 60.0f);
+          PWSTR dir_path = nullptr;
+          if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &dir_path)) &&
+              dir_path) {
+            fs::path p(dir_path);
+            CoTaskMemFree(dir_path);
+            const auto u8 = p.u8string();
             json res = {
-                {"ok", ok},
+                {"ok", true},
                 {"cancelled", false},
-                {"error", err},
-                {"status", BuildFullStatusJsonLocked()},
+                {"path", std::string(u8.begin(), u8.end())},
             };
             result->Success(flutter::EncodableValue(res.dump()));
             return;
           }
         }
+      }
+      result->Success(flutter::EncodableValue(
+          json{{"ok", false}, {"cancelled", true}}.dump()));
+      return;
+    }
+
+    if (method == "openInExplorer") {
+      const std::string path_u8 = GetMapString(args, "path");
+      if (path_u8.empty()) {
+        result->Success(flutter::EncodableValue(false));
+        return;
+      }
+      fs::path target = fs::u8path(path_u8);
+      std::error_code ec;
+      if (fs::is_directory(target, ec)) {
+        ::ShellExecuteW(hwnd, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+      } else {
+        std::wstring param = L"/select,\"" + target.wstring() + L"\"";
+        ::ShellExecuteW(hwnd, L"open", L"explorer.exe", param.c_str(), nullptr, SW_SHOWNORMAL);
+      }
+      result->Success(flutter::EncodableValue(true));
+      return;
+    }
+
+    if (method == "openModelDialog") {
+      // Never hold engine_mutex while modal OS file dialog is displayed!
+      auto picked = ShowMultiModelPicker(
+          L"打开或导入模型 (.l2rig.json / .moc3 / .model3.json / Spine / .psd)");
+      if (picked.has_value()) {
+        const auto u8 = picked->u8string();
+        std::string path_str(u8.begin(), u8.end());
+        std::string lower = path_str;
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const bool is_langrig =
+            lower.size() >= 11 &&
+            lower.compare(lower.size() - 11, 11, ".l2rig.json") == 0;
+        if (!is_langrig) {
+          json res = {
+              {"ok", true},
+              {"cancelled", false},
+              {"needsImport", true},
+              {"path", path_str},
+          };
+          result->Success(flutter::EncodableValue(res.dump()));
+          return;
+        }
+        std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+        std::string err;
+        const bool ok = rig.LoadModelFromFile(*picked, &err);
+        if (ok) RenderOutputsLocked(1.0f / 60.0f);
+        json res = {
+            {"ok", ok},
+            {"cancelled", false},
+            {"needsImport", false},
+            {"path", path_str},
+            {"error", err},
+            {"status", BuildFullStatusJsonLocked()},
+        };
+        result->Success(flutter::EncodableValue(res.dump()));
+        return;
       }
       result->Success(flutter::EncodableValue(
           json{{"ok", false}, {"cancelled", true}}.dump()));

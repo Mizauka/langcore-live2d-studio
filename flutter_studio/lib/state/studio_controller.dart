@@ -9,6 +9,7 @@ import 'package:valance_ui/valance_ui.dart';
 
 import '../models/studio_models.dart';
 import '../services/langrig_bridge.dart';
+import '../services/model_importer_service.dart';
 import '../services/studio_control_server.dart';
 import '../services/studio_prefs_store.dart';
 import '../services/window_bridge.dart';
@@ -17,10 +18,12 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   StudioController({
     LangRigBridge? bridge,
     StudioPrefsStore? prefsStore,
+    ModelImporterService? importer,
     this.controlPort = 17355,
     this.autoStartControlServer = true,
   })  : bridge = bridge ?? LangRigBridge(),
         prefsStore = prefsStore ?? StudioPrefsStore(),
+        importer = importer ?? ModelImporterService(),
         theme = VlThemeController(
           defaultTheme: VlThemePreference.light,
           defaultPalette: 'monet',
@@ -40,6 +43,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
   final LangRigBridge bridge;
   final StudioPrefsStore prefsStore;
+  final ModelImporterService importer;
   final int controlPort;
   final bool autoStartControlServer;
   final VlThemeController theme;
@@ -86,6 +90,10 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   String vtsIpDraft = '';
   int vtsPortDraft = 21412;
   List<String> vtsRecentIps = const [];
+  List<RecentModelEntry> recentModels = const [];
+  bool importingModel = false;
+  String importStatusText = '';
+  ModelImportResult? lastImportResult;
   Timer? _prefsSaveDebounce;
   final Stopwatch _gazeStopwatch = Stopwatch()..start();
   int _lastGazeDispatchMs = -100;
@@ -219,6 +227,13 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
     await _loadPrefs();
 
+    if (WindowBridge.isSupported) {
+      WindowBridge.ensureInitialized();
+      WindowBridge.onFilesDropped = (paths) {
+        unawaited(handleDroppedFiles(paths));
+      };
+    }
+
     if (autoStartControlServer) {
       await controlServer.start();
     }
@@ -243,6 +258,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     vtsIpDraft = p.vtsIp;
     vtsPortDraft = p.vtsPort;
     vtsRecentIps = List<String>.from(p.vtsRecentIps);
+    recentModels = List<RecentModelEntry>.from(p.recentModels);
     vtsConfig
       ..mirror = p.vtsMirror
       ..smoothing = p.vtsSmoothing
@@ -268,6 +284,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
         vtsIp: vtsIpDraft.trim(),
         vtsPort: vtsPortDraft.clamp(1, 65535),
         vtsRecentIps: List<String>.unmodifiable(vtsRecentIps),
+        recentModels: List<RecentModelEntry>.unmodifiable(recentModels),
         vtsMirror: vtsConfig.mirror,
         vtsSmoothing: vtsConfig.smoothing,
         vtsHeadSensitivity: vtsConfig.headSensitivity,
@@ -824,26 +841,247 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     });
   }
 
-  // --- Model / Rig Operations ---
-  Future<void> openModelDialog() async {
-    final res = await bridge.openModelDialog();
-    if (res['cancelled'] == true) return;
+  // --- Model / Rig Operations & Multi-Format Importer ---
+  Future<void> _recordRecentModel({
+    required String name,
+    required String rigPath,
+    String sourceFormat = 'langrig',
+    String sourcePath = '',
+    String psdPath = '',
+  }) async {
+    final cleanPath = rigPath.trim();
+    if (cleanPath.isEmpty) return;
+    final cleanName = name.trim().isNotEmpty ? name.trim() : deriveDisplayName(cleanPath);
+    final updated = <RecentModelEntry>[
+      RecentModelEntry(
+        name: cleanName,
+        rigPath: cleanPath,
+        sourceFormat: sourceFormat,
+        sourcePath: sourcePath,
+        psdPath: psdPath,
+      ),
+      ...recentModels.where(
+        (e) => e.rigPath.toLowerCase() != cleanPath.toLowerCase(),
+      ),
+    ];
+    if (updated.length > 12) updated.removeRange(12, updated.length);
+    recentModels = updated;
+    await _savePrefsNow();
+  }
+
+  Future<void> removeRecentModel(String rigPath) async {
+    recentModels = recentModels
+        .where((e) => e.rigPath.toLowerCase() != rigPath.toLowerCase())
+        .toList();
+    notifyListeners();
+    await _savePrefsNow();
+  }
+
+  Future<String?> pickModelFile({String? title}) async {
+    final res = await bridge.pickModelFile(title: title);
+    if (res['ok'] == true && res['path'] is String) {
+      final p = (res['path'] as String).trim();
+      if (p.isNotEmpty) return p;
+    }
+    return null;
+  }
+
+  Future<String?> pickDirectory({String? title}) async {
+    final res = await bridge.pickDirectory(title: title);
+    if (res['ok'] == true && res['path'] is String) {
+      final p = (res['path'] as String).trim();
+      if (p.isNotEmpty) return p;
+    }
+    return null;
+  }
+
+  Future<void> openPathInExplorer(String targetPath) async {
+    if (targetPath.trim().isEmpty) return;
+    await bridge.openInExplorer(targetPath);
+  }
+
+  Future<void> handleDroppedFiles(List<String> paths) async {
+    if (paths.isEmpty) return;
+    // Prefer .l2rig.json, .model3.json, .moc3, Spine .json, .atlas, or .psd
+    String? chosen;
+    for (final p in paths) {
+      final fmt = detectModelFormat(p);
+      if (fmt != ModelSourceFormat.unknown) {
+        chosen = p;
+        break;
+      }
+    }
+    if (chosen == null) {
+      toast.show(
+        tr(
+          '不支持拖入的文件格式（支持 .l2rig.json / .moc3 / .model3.json / Spine .json / .atlas / .psd）',
+          'Unsupported dropped file (supports .l2rig.json / .moc3 / .model3.json / Spine / .psd)',
+        ),
+        tone: VlToastTone.warning,
+      );
+      return;
+    }
+    await openOrImportFile(chosen);
+  }
+
+  Future<Map<String, dynamic>> openOrImportFile(
+    String filePath, {
+    String? outDir,
+    String? id,
+    String? name,
+    int height = 1328,
+    bool nativeCanvas = false,
+    bool includeHidden = false,
+    String backend = 'auto',
+    String? cubismCorePath,
+    String? atlasPath,
+    String? imagesDir,
+    bool loadAfterImport = true,
+  }) async {
+    final fmt = detectModelFormat(filePath);
+    if (fmt == ModelSourceFormat.langRig) {
+      final res = await _loadLangRigFileDirect(filePath);
+      if (res['ok'] == true) {
+        await _recordRecentModel(
+          name: engineStatus.modelName,
+          rigPath: filePath,
+          sourceFormat: 'langrig',
+          psdPath: engineStatus.sourcePsd,
+        );
+        toast.show(
+          tr('已加载模型：${engineStatus.modelName}', 'Loaded: ${engineStatus.modelName}'),
+          tone: VlToastTone.success,
+        );
+      } else {
+        toast.show(
+          tr('模型加载失败：${res['error']}', 'Load failed: ${res['error']}'),
+          tone: VlToastTone.error,
+        );
+      }
+      notifyListeners();
+      return res;
+    }
+
+    if (fmt == ModelSourceFormat.unknown) {
+      final err = tr(
+        '不支持的文件格式：$filePath（支持 .l2rig.json / .moc3 / .model3.json / Spine .json / .atlas / .psd）',
+        'Unsupported format: $filePath',
+      );
+      toast.show(err, tone: VlToastTone.error);
+      return {'ok': false, 'error': err};
+    }
+
+    if (importingModel) {
+      return {'ok': false, 'error': 'IMPORT_IN_PROGRESS'};
+    }
+
+    importingModel = true;
+    final fmtLabel = fmt.label(zh: isZh);
+    importStatusText = tr('正在导入 $fmtLabel…', 'Importing $fmtLabel…');
+    notifyListeners();
+    toast.show(
+      importStatusText,
+      tone: VlToastTone.info,
+      duration: const Duration(milliseconds: 2800),
+    );
+
+    try {
+      final result = await importer.importModel(
+        ModelImportRequest(
+          inputPath: filePath,
+          outDir: outDir,
+          id: id,
+          name: name,
+          height: height,
+          nativeCanvas: nativeCanvas,
+          includeHidden: includeHidden,
+          backend: backend,
+          cubismCorePath: cubismCorePath,
+          atlasPath: atlasPath,
+          imagesDir: imagesDir,
+        ),
+      );
+      lastImportResult = result;
+      if (!result.ok) {
+        toast.show(
+          tr('导入失败：${result.error}', 'Import failed: ${result.error}'),
+          tone: VlToastTone.error,
+          duration: const Duration(milliseconds: 4500),
+        );
+        return result.toJson();
+      }
+
+      Map<String, dynamic>? loadRes;
+      if (loadAfterImport) {
+        loadRes = await _loadLangRigFileDirect(result.rigPath);
+        if (loadRes['ok'] != true) {
+          toast.show(
+            tr('导入成功但加载失败：${loadRes['error']}', 'Imported but load failed: ${loadRes['error']}'),
+            tone: VlToastTone.error,
+          );
+          return {
+            ...result.toJson(),
+            'loaded': false,
+            'loadError': loadRes['error'],
+          };
+        }
+      }
+
+      await _recordRecentModel(
+        name: result.modelName.isNotEmpty ? result.modelName : engineStatus.modelName,
+        rigPath: result.rigPath,
+        sourceFormat: result.format.id,
+        sourcePath: filePath,
+        psdPath: result.psdPath,
+      );
+
+      final partCnt = result.summary['finalLangRigParts'] ?? engineStatus.partCount;
+      final folderCnt = result.summary['psdFolderGroups'];
+      final extra = folderCnt is num && folderCnt > 0
+          ? tr(' · $folderCnt 个 PSD 图层组', ' · $folderCnt PSD folders')
+          : '';
+      toast.show(
+        tr(
+          '已导入并加载 ${result.modelName}（$partCnt 部件$extra）',
+          'Imported & loaded ${result.modelName} ($partCnt parts$extra)',
+        ),
+        tone: VlToastTone.success,
+        duration: const Duration(milliseconds: 3800),
+      );
+
+      return {
+        ...result.toJson(),
+        'loaded': loadAfterImport,
+        if (loadRes != null && loadRes['status'] != null) 'status': loadRes['status'],
+      };
+    } finally {
+      importingModel = false;
+      importStatusText = '';
+      notifyListeners();
+    }
+  }
+
+  Future<Map<String, dynamic>> _loadLangRigFileDirect(String path) async {
+    final res = await bridge.loadModel(path);
     if (res['ok'] == true) {
       if (res['status'] is Map<String, dynamic>) {
         _applyStatusMap(res['status'] as Map<String, dynamic>);
       }
       await refreshRigMetadata();
-      toast.show(
-        tr('已加载模型：${engineStatus.modelName}', 'Loaded: ${engineStatus.modelName}'),
-        tone: VlToastTone.success,
-      );
-    } else {
-      toast.show(
-        tr('模型加载失败：${res['error']}', 'Load failed: ${res['error']}'),
-        tone: VlToastTone.error,
-      );
     }
     notifyListeners();
+    return res;
+  }
+
+  Future<void> openModelDialog() async {
+    final pickedPath = await pickModelFile(
+      title: tr(
+        '打开或导入模型 (.l2rig.json / .moc3 / .model3.json / Spine / .psd)',
+        'Open or Import Model (.l2rig.json / .moc3 / .model3.json / Spine / .psd)',
+      ),
+    );
+    if (pickedPath == null) return;
+    await openOrImportFile(pickedPath);
   }
 
   Future<void> captureSnapshotToTemp() async {
@@ -1146,15 +1384,42 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
   @override
   Future<Map<String, dynamic>> loadRigPath(String path) async {
-    final res = await bridge.loadModel(path);
-    if (res['ok'] == true) {
-      if (res['status'] is Map<String, dynamic>) {
-        _applyStatusMap(res['status'] as Map<String, dynamic>);
-      }
-      await refreshRigMetadata();
+    final fmt = detectModelFormat(path);
+    if (fmt != ModelSourceFormat.langRig && fmt != ModelSourceFormat.unknown) {
+      return openOrImportFile(path, loadAfterImport: true);
     }
-    notifyListeners();
+    final res = await _loadLangRigFileDirect(path);
+    if (res['ok'] == true) {
+      await _recordRecentModel(
+        name: engineStatus.modelName,
+        rigPath: path,
+        sourceFormat: 'langrig',
+        psdPath: engineStatus.sourcePsd,
+      );
+    }
     return res;
+  }
+
+  @override
+  Future<Map<String, dynamic>> importExternalModel(Map<String, dynamic> body) async {
+    final rawPath = (body['path'] ?? body['inputPath'] ?? '').toString().trim();
+    if (rawPath.isEmpty) {
+      return {'ok': false, 'error': 'MISSING_PATH'};
+    }
+    return openOrImportFile(
+      rawPath,
+      outDir: body['outDir']?.toString(),
+      id: body['id']?.toString(),
+      name: body['name']?.toString(),
+      height: (body['height'] as num?)?.toInt() ?? 1328,
+      nativeCanvas: body['nativeCanvas'] == true,
+      includeHidden: body['includeHidden'] == true,
+      backend: (body['backend'] ?? 'auto').toString(),
+      cubismCorePath: body['cubismCorePath']?.toString(),
+      atlasPath: body['atlasPath']?.toString(),
+      imagesDir: body['imagesDir']?.toString(),
+      loadAfterImport: body['load'] != false,
+    );
   }
 
   @override

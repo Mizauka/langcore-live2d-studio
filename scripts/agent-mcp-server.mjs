@@ -19,6 +19,7 @@ import {
   validateLangRig,
 } from './l2rig-core.mjs';
 import { importMoc3Model } from './moc3-importer.mjs';
+import { importPsdModel } from './psd-importer.mjs';
 import { importSpineModel } from './spine-importer.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -460,6 +461,22 @@ export const TOOLS = [
     },
   },
   {
+    name: 'rig_import_psd',
+    description:
+      'Convert a multi-layer Adobe Photoshop / CLIP STUDIO PAINT (.psd) character file directly into a validated LangRig v1 model (.psd + .l2rig.json + .migration-report.json) with auto-inferred part roles, anchors, blend modes, and clipping masks. Optionally loads the model immediately into the running Studio.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        inputPath: { type: 'string', description: 'Path to multi-layer .psd file' },
+        outDir: { type: 'string', description: 'Destination directory for generated .psd, .l2rig.json, and report' },
+        id: { type: 'string' },
+        name: { type: 'string' },
+        loadInStudio: { type: 'boolean' },
+      },
+      required: ['inputPath', 'outDir'],
+    },
+  },
+  {
     name: 'rig_set_skeleton',
     description:
       'Inspect or live-control the active Spine-compatible skeleton in LangRig Studio: switch skins, toggle slot attachments, override bone x/y/rotation/scale, drive 2-bone IK targets/mix/bendDirection, toggle bone/IK debug overlay, or reset overrides. Call with empty args to inspect skeleton state.',
@@ -794,6 +811,24 @@ export async function executeTool(name, args) {
         name: safeArgs.name,
         height: safeArgs.height,
         nativeCanvas: Boolean(safeArgs.nativeCanvas),
+      });
+      if (safeArgs.loadInStudio) {
+        const loaded = await callBridge('POST', '/api/rig/load', { path: result.rigPath });
+        return {
+          ok: loaded.ok,
+          status: loaded.status,
+          data: { ...result, studioLoad: loaded.data },
+        };
+      }
+      return { ok: true, status: 200, data: result };
+    }
+
+    case 'rig_import_psd': {
+      const result = importPsdModel({
+        inputPath: safeArgs.inputPath,
+        outDir: safeArgs.outDir,
+        id: safeArgs.id,
+        name: safeArgs.name,
       });
       if (safeArgs.loadInStudio) {
         const loaded = await callBridge('POST', '/api/rig/load', { path: result.rigPath });

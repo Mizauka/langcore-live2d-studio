@@ -3,11 +3,13 @@
 #include <dwmapi.h>
 #include <flutter/plugin_registrar_windows.h>
 #include <flutter/standard_method_codec.h>
+#include <shellapi.h>
 
 #include <cstdio>
 #include <optional>
 #include <string>
 #include <variant>
+#include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -37,6 +39,17 @@ std::optional<std::string> ReadWindowsAccentHex() {
     return std::string(buf);
   }
   return std::nullopt;
+}
+
+std::string WidePathToUtf8(const std::wstring& w) {
+  if (w.empty()) return {};
+  const int needed = WideCharToMultiByte(
+      CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+  if (needed <= 0) return {};
+  std::string out(static_cast<size_t>(needed), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
+                      out.data(), needed, nullptr, nullptr);
+  return out;
 }
 
 }  // namespace
@@ -185,6 +198,12 @@ bool FlutterWindow::OnCreate() {
     this->Show();
   });
   flutter_controller_->ForceRedraw();
+
+  // Enable native Win32 drag-and-drop (.l2rig.json / .moc3 / .model3.json / Spine / .psd)
+  ::DragAcceptFiles(GetHandle(), TRUE);
+  ::ChangeWindowMessageFilterEx(GetHandle(), WM_DROPFILES, MSGFLT_ALLOW, nullptr);
+  ::ChangeWindowMessageFilterEx(GetHandle(), 0x0049 /* WM_COPYGLOBALDATA */,
+                                MSGFLT_ALLOW, nullptr);
   return true;
 }
 
@@ -231,6 +250,31 @@ LRESULT FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         }
       }
       break;
+    }
+    case WM_DROPFILES: {
+      HDROP hdrop = reinterpret_cast<HDROP>(wparam);
+      const UINT count = ::DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
+      flutter::EncodableList paths;
+      for (UINT i = 0; i < count; ++i) {
+        const UINT len = ::DragQueryFileW(hdrop, i, nullptr, 0);
+        if (len > 0) {
+          std::wstring buf(static_cast<size_t>(len) + 1, L'\0');
+          if (::DragQueryFileW(hdrop, i, buf.data(), len + 1) > 0) {
+            buf.resize(len);
+            std::string u8 = WidePathToUtf8(buf);
+            if (!u8.empty()) {
+              paths.emplace_back(std::move(u8));
+            }
+          }
+        }
+      }
+      ::DragFinish(hdrop);
+      if (window_channel_ && !paths.empty()) {
+        window_channel_->InvokeMethod(
+            "onFilesDropped",
+            std::make_unique<flutter::EncodableValue>(std::move(paths)));
+      }
+      return 0;
     }
     case WM_FONTCHANGE:
       if (flutter_controller_) {

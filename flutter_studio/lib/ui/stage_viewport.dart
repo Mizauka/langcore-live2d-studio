@@ -11,10 +11,12 @@ class StageViewport extends StatefulWidget {
   const StageViewport({
     super.key,
     required this.onOpenCommandPalette,
+    this.onOpenImportDialog,
     this.pureObsMode = false,
   });
 
   final VoidCallback onOpenCommandPalette;
+  final VoidCallback? onOpenImportDialog;
   final bool pureObsMode;
 
   @override
@@ -113,6 +115,18 @@ class _StageViewportState extends State<StageViewport> {
               actions: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (ctrl.importingModel) ...[
+                    VlBadge(
+                      tone: VlTone.warning,
+                      dot: true,
+                      child: Text(
+                        ctrl.importStatusText.isNotEmpty
+                            ? ctrl.importStatusText
+                            : ctrl.tr('正在导入模型…', 'Importing…'),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   if (ctrl.obs.spoutActive) ...[
                     const VlBadge(
                       tone: VlTone.success,
@@ -141,9 +155,22 @@ class _StageViewportState extends State<StageViewport> {
                     icon: 'folder-open',
                     size: VlIconButtonSize.sm,
                     tone: VlIconButtonTone.neutral,
-                    tooltip: ctrl.tr('打开 .l2rig.json 模型 (Ctrl+O)', 'Open model (Ctrl+O)'),
-                    onPressed: ctrl.openModelDialog,
+                    tooltip: ctrl.tr(
+                      '打开或导入模型 (.l2rig.json / .moc3 / .model3.json / Spine / .psd) (Ctrl+O)',
+                      'Open or Import Model (.l2rig.json / .moc3 / Spine / .psd) (Ctrl+O)',
+                    ),
+                    onPressed: ctrl.importingModel ? null : ctrl.openModelDialog,
                   ),
+                  if (widget.onOpenImportDialog != null) ...[
+                    const SizedBox(width: 4),
+                    VlButton(
+                      size: VlButtonSize.sm,
+                      variant: VlButtonVariant.secondary,
+                      icon: 'layers',
+                      onPressed: ctrl.importingModel ? null : widget.onOpenImportDialog,
+                      child: Text(ctrl.tr('导入', 'Import')),
+                    ),
+                  ],
                   const SizedBox(width: 4),
                   VlIconButton(
                     icon: 'refresh',
@@ -282,11 +309,24 @@ class _StageViewportState extends State<StageViewport> {
                                       ),
                                     ),
                                     const SizedBox(height: 12),
-                                    VlButton(
-                                      variant: VlButtonVariant.primary,
-                                      icon: 'folder-open',
-                                      onPressed: ctrl.openModelDialog,
-                                      child: Text(ctrl.tr('选择 .l2rig.json 模型', 'Open .l2rig.json')),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        VlButton(
+                                          variant: VlButtonVariant.primary,
+                                          icon: 'folder-open',
+                                          onPressed: ctrl.openModelDialog,
+                                          child: Text(ctrl.tr('打开 / 导入模型', 'Open / Import Model')),
+                                        ),
+                                        if (widget.onOpenImportDialog != null)
+                                          VlButton(
+                                            variant: VlButtonVariant.secondary,
+                                            icon: 'layers',
+                                            onPressed: widget.onOpenImportDialog,
+                                            child: Text(ctrl.tr('导入 .moc3 / Spine / .psd', 'Import .moc3 / Spine / .psd')),
+                                          ),
+                                      ],
                                     ),
                                   ],
                                 ),

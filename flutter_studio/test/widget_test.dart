@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qitide_studio/main.dart';
+import 'package:qitide_studio/services/model_importer_service.dart';
 import 'package:qitide_studio/services/studio_prefs_store.dart';
 import 'package:qitide_studio/state/studio_controller.dart';
 
@@ -158,5 +159,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('192.168.31.188'), findsWidgets);
     expect(find.text('已自动记忆'), findsOneWidget);
+  });
+
+  testWidgets('Import Model Dialog opens cleanly and detectModelFormat recognizes .moc3 / Spine / .psd',
+      (WidgetTester tester) async {
+    expect(detectModelFormat('foo/bar.l2rig.json'), ModelSourceFormat.langRig);
+    expect(detectModelFormat('foo/Hiyori.model3.json'), ModelSourceFormat.cubismMoc3);
+    expect(detectModelFormat('foo/Hiyori.moc3'), ModelSourceFormat.cubismMoc3);
+    expect(detectModelFormat('foo/hero.atlas'), ModelSourceFormat.spine);
+    expect(detectModelFormat('foo/avatar.psd'), ModelSourceFormat.psd);
+
+    final tmpDir = Directory.systemTemp.createTempSync('qitide_fmt_test_');
+    addTearDown(() {
+      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+    });
+    final spineJson = File('${tmpDir.path}${Platform.pathSeparator}hero.json');
+    spineJson.writeAsStringSync('{"skeleton":{"spine":"4.2"},"bones":[{"name":"root"}],"slots":[]}');
+    expect(detectModelFormat(spineJson.path), ModelSourceFormat.spine);
+
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final ctrl = StudioController(
+      autoStartControlServer: false,
+      prefsStore: StudioPrefsStore.memoryOnly(),
+    );
+    addTearDown(ctrl.dispose);
+
+    await tester.pumpWidget(QiTideStudioApp(controller: ctrl));
+    await tester.pumpAndSettle();
+
+    // Open Import Dialog via the stage toolbar button
+    await tester.tap(find.text('导入'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入模型 / 模型库'), findsOneWidget);
+    expect(find.text('Live2D .moc3 / .model3.json (零DLL)'), findsOneWidget);
+    expect(find.text('Spine .json / .atlas'), findsOneWidget);
+    expect(find.text('Photoshop .psd'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Close dialog cleanly
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入模型 / 模型库'), findsNothing);
   });
 }

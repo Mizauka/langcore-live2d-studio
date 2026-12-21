@@ -13,6 +13,7 @@ import {
   validateLangRig,
 } from './l2rig-core.mjs';
 import { importMoc3Model } from './moc3-importer.mjs';
+import { importPsdModel } from './psd-importer.mjs';
 import { importSpineModel } from './spine-importer.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -28,10 +29,12 @@ Offline Manifest & Migration Commands:
   node scripts/l2rig-cli.mjs diff        <a.l2rig.json> <b.l2rig.json>
   node scripts/l2rig-cli.mjs import-moc3  <model.model3.json|.moc3> --out <dir> [--id <id>] [--name <name>] [--height 1328] [--backend auto|native|cubism-core] [--cubism-core <dll>] [--native-canvas] [--include-hidden]
   node scripts/l2rig-cli.mjs import-spine <skeleton.json> --out <dir> [--atlas <file.atlas>] [--images <dir>] [--id <id>] [--name <name>] [--height 1328] [--native-canvas]
+  node scripts/l2rig-cli.mjs import-psd   <character.psd> --out <dir> [--id <id>] [--name <name>]
 
 Live Flutter Studio Remote Control (--url http://127.0.0.1:17355):
   node scripts/l2rig-cli.mjs studio status
   node scripts/l2rig-cli.mjs studio load <model.l2rig.json>
+  node scripts/l2rig-cli.mjs studio import <model.moc3|.model3.json|.json|.atlas|.psd> [--out <dir>] [--name <name>] [--height 1328] [--native-canvas] [--include-hidden] [--backend auto|native|cubism-core]
   node scripts/l2rig-cli.mjs studio rig [--section <dot.path|parts>]
   node scripts/l2rig-cli.mjs studio expr <id>
   node scripts/l2rig-cli.mjs studio params --set ParamAngleZ=20 [--set ...] [--reset]
@@ -293,6 +296,22 @@ function cmdImportSpine(args) {
   console.log(JSON.stringify(result, null, 2));
 }
 
+function cmdImportPsd(args) {
+  const inputPath = args.find((a) => !a.startsWith('--'));
+  const outDir = extractFlag(args, '--out') || extractFlag(args, '-o');
+  if (!inputPath || !outDir) {
+    console.error('Usage: node scripts/l2rig-cli.mjs import-psd <character.psd> --out <dir> [--id <id>] [--name <name>]');
+    process.exit(1);
+  }
+  const result = importPsdModel({
+    inputPath,
+    outDir,
+    id: extractFlag(args, '--id') || undefined,
+    name: extractFlag(args, '--name') || undefined,
+  });
+  console.log(JSON.stringify(result, null, 2));
+}
+
 async function cmdStudio(args) {
   const [sub, ...rest] = args;
   const baseUrl = resolveStudioBaseUrl(rest);
@@ -305,6 +324,29 @@ async function cmdStudio(args) {
   switch (sub) {
     case 'status': {
       const data = await studioFetch(baseUrl, 'GET', '/api/agent/status');
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'import': {
+      const filePath = rest.find((a) => !a.startsWith('--'));
+      if (!filePath) {
+        console.error('Usage: node scripts/l2rig-cli.mjs studio import <file> [--out <dir>] [--name <name>] [--height 1328]');
+        process.exit(1);
+      }
+      const heightRaw = extractFlag(rest, '--height');
+      const outDirRaw = extractFlag(rest, '--out') || extractFlag(rest, '-o');
+      const payload = {
+        path: path.resolve(filePath),
+        outDir: outDirRaw ? path.resolve(outDirRaw) : undefined,
+        id: extractFlag(rest, '--id') || undefined,
+        name: extractFlag(rest, '--name') || undefined,
+        height: heightRaw ? Number(heightRaw) : undefined,
+        backend: extractFlag(rest, '--backend') || undefined,
+        nativeCanvas: rest.includes('--native-canvas'),
+        includeHidden: rest.includes('--include-hidden'),
+        load: !rest.includes('--no-load'),
+      };
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/import', payload);
       console.log(JSON.stringify(data, null, 2));
       return;
     }
@@ -725,6 +767,9 @@ async function main() {
       break;
     case 'import-spine':
       cmdImportSpine(rest);
+      break;
+    case 'import-psd':
+      cmdImportPsd(rest);
       break;
     case 'studio':
       await cmdStudio(rest);

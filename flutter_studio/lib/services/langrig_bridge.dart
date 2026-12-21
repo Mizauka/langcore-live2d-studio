@@ -99,6 +99,31 @@ class LangRigBridge {
     return _tryDecodeMap(raw) ?? {'ok': false, 'cancelled': true};
   }
 
+  Future<Map<String, dynamic>> pickModelFile({String? title}) async {
+    final raw = await _safeInvokeString('pickModelFile', {
+      if (title != null && title.isNotEmpty) 'title': title,
+    });
+    return _tryDecodeMap(raw) ?? {'ok': false, 'cancelled': true};
+  }
+
+  Future<Map<String, dynamic>> pickDirectory({String? title}) async {
+    final raw = await _safeInvokeString('pickDirectory', {
+      if (title != null && title.isNotEmpty) 'title': title,
+    });
+    return _tryDecodeMap(raw) ?? {'ok': false, 'cancelled': true};
+  }
+
+  Future<bool> openInExplorer(String path) async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('openInExplorer', {'path': path});
+      return res == true;
+    } on MissingPluginException {
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<Map<String, dynamic>> reloadModel() async {
     final raw = await _safeInvokeString('reloadModel');
     return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};

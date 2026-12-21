@@ -12,6 +12,7 @@
     "rig:validate": "node scripts/l2rig-cli.mjs validate models/qitide/qitide.l2rig.json",
     "rig:import-moc3": "node scripts/l2rig-cli.mjs import-moc3",
     "rig:import-spine": "node scripts/l2rig-cli.mjs import-spine",
+    "rig:import-psd": "node scripts/l2rig-cli.mjs import-psd",
     "rig:cli": "node scripts/l2rig-cli.mjs",
     "rig:studio": "node scripts/l2rig-cli.mjs studio",
     "mcp:studio": "node scripts/agent-mcp-server.mjs",

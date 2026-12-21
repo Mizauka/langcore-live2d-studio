@@ -3,16 +3,49 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+class RecentModelEntry {
+  const RecentModelEntry({
+    required this.name,
+    required this.rigPath,
+    this.sourceFormat = 'langrig',
+    this.sourcePath = '',
+    this.psdPath = '',
+  });
+
+  final String name;
+  final String rigPath;
+  final String sourceFormat;
+  final String sourcePath;
+  final String psdPath;
+
+  factory RecentModelEntry.fromJson(Map<String, dynamic> j) => RecentModelEntry(
+        name: (j['name'] ?? '').toString().trim(),
+        rigPath: (j['rigPath'] ?? '').toString().trim(),
+        sourceFormat: (j['sourceFormat'] ?? 'langrig').toString().trim(),
+        sourcePath: (j['sourcePath'] ?? '').toString().trim(),
+        psdPath: (j['psdPath'] ?? '').toString().trim(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'rigPath': rigPath,
+        'sourceFormat': sourceFormat,
+        if (sourcePath.isNotEmpty) 'sourcePath': sourcePath,
+        if (psdPath.isNotEmpty) 'psdPath': psdPath,
+      };
+}
+
 /// Persistent local preferences store for QiTide LangRig Studio.
 ///
 /// Saved to `%LOCALAPPDATA%\QiTideLangRigStudio\studio_prefs.json` on Windows
-/// so VTS iOS IP address, UDP port, recent IPs, tracking tuning, and target FPS
-/// are automatically remembered across restarts.
+/// so VTS iOS IP address, UDP port, recent IPs, tracking tuning, target FPS,
+/// and recently opened / imported models are remembered across restarts.
 class StudioPrefs {
   const StudioPrefs({
     this.vtsIp = '',
     this.vtsPort = 21412,
     this.vtsRecentIps = const [],
+    this.recentModels = const [],
     this.vtsMirror = true,
     this.vtsSmoothing = 0.35,
     this.vtsHeadSensitivity = 1.15,
@@ -35,6 +68,7 @@ class StudioPrefs {
   final String vtsIp;
   final int vtsPort;
   final List<String> vtsRecentIps;
+  final List<RecentModelEntry> recentModels;
   final bool vtsMirror;
   final double vtsSmoothing;
   final double vtsHeadSensitivity;
@@ -70,6 +104,20 @@ class StudioPrefs {
       recent.insert(0, ip);
       if (recent.length > 5) recent.removeRange(5, recent.length);
     }
+    final rawRecentModels = j['recentModels'];
+    final recentModels = <RecentModelEntry>[];
+    if (rawRecentModels is List) {
+      for (final item in rawRecentModels) {
+        if (item is Map) {
+          final entry = RecentModelEntry.fromJson(Map<String, dynamic>.from(item));
+          if (entry.rigPath.isNotEmpty &&
+              !recentModels.any((e) => e.rigPath.toLowerCase() == entry.rigPath.toLowerCase())) {
+            recentModels.add(entry);
+            if (recentModels.length >= 12) break;
+          }
+        }
+      }
+    }
     final rawPort = (j['vtsPort'] as num?)?.toInt() ?? 21412;
     final rawFps = (j['targetFps'] as num?)?.toInt() ?? 60;
     final rawMaxTex = (j['maxTextureSize'] as num?)?.toInt() ?? 0;
@@ -80,6 +128,7 @@ class StudioPrefs {
       vtsIp: ip,
       vtsPort: rawPort.clamp(1, 65535),
       vtsRecentIps: List.unmodifiable(recent),
+      recentModels: List.unmodifiable(recentModels),
       vtsMirror: j['vtsMirror'] != false,
       vtsSmoothing: ((j['vtsSmoothing'] as num?)?.toDouble() ?? 0.35).clamp(0.0, 0.95),
       vtsHeadSensitivity: ((j['vtsHeadSensitivity'] as num?)?.toDouble() ?? 1.15).clamp(0.25, 2.5),
@@ -104,6 +153,7 @@ class StudioPrefs {
     'vtsIp': vtsIp,
     'vtsPort': vtsPort,
     'vtsRecentIps': vtsRecentIps,
+    'recentModels': recentModels.map((e) => e.toJson()).toList(),
     'vtsMirror': vtsMirror,
     'vtsSmoothing': vtsSmoothing,
     'vtsHeadSensitivity': vtsHeadSensitivity,

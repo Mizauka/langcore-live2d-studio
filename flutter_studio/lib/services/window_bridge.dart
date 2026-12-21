@@ -10,6 +10,7 @@ class WindowBridge {
   static const MethodChannel _systemThemeChannel =
       MethodChannel('valence/system_theme');
   static final ValueNotifier<bool> _maximized = ValueNotifier<bool>(false);
+  static void Function(List<String> paths)? onFilesDropped;
   static bool _initialized = false;
   static bool? _lastDark;
   static int? _lastBgArgb;
@@ -28,6 +29,15 @@ class WindowBridge {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onMaximizedChanged' && call.arguments is bool) {
         _maximized.value = call.arguments as bool;
+      } else if (call.method == 'onFilesDropped' && call.arguments is List) {
+        final paths = <String>[];
+        for (final item in call.arguments as List) {
+          final s = item?.toString().trim() ?? '';
+          if (s.isNotEmpty) paths.add(s);
+        }
+        if (paths.isNotEmpty) {
+          onFilesDropped?.call(paths);
+        }
       }
     });
     unawaited(

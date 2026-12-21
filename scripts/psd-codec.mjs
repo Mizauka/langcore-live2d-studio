@@ -715,6 +715,7 @@ export function readPsdLayers(buffer) {
     const blendKey = buf.toString('latin1', off + 4, off + 8);
     const blendMode = psdKeyToBlendMode(blendKey);
     const opacity = buf[off + 8] / 255;
+    const clipping = buf[off + 9];
     const flags = buf[off + 10];
     const visible = (flags & 0x02) === 0;
     off += 12;
@@ -806,6 +807,7 @@ export function readPsdLayers(buffer) {
       width: Math.max(0, right - left),
       height: Math.max(0, bottom - top),
       opacity,
+      clipping,
       visible,
       blendMode,
       blendKey,
@@ -887,6 +889,7 @@ export function readPsdLayers(buffer) {
       width: rec.width,
       height: rec.height,
       opacity: rec.opacity,
+      clipping: rec.clipping,
       visible: rec.visible,
       blendMode: rec.blendMode,
       blendKey: rec.blendKey,
