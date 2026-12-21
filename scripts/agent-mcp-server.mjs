@@ -18,6 +18,7 @@ import {
   setByDotPath,
   validateLangRig,
 } from './l2rig-core.mjs';
+import { importMoc3Model } from './moc3-importer.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -413,6 +414,26 @@ export const TOOLS = [
       },
     },
   },
+  {
+    name: 'rig_import_moc3',
+    description:
+      'Convert a Live2D Cubism .model3.json / .moc3 model into an editable LangRig v1 model (.psd + .l2rig.json + .migration-report.json) via static layer extraction, live parameter-delta probing, skinning-chain merging, and automatic skeleton/anchor reconstruction. Optionally loads the converted model immediately into the running Studio.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        inputPath: { type: 'string', description: 'Path to .model3.json or .moc3 file' },
+        outDir: { type: 'string', description: 'Destination directory for generated .psd, .l2rig.json, and report' },
+        id: { type: 'string', description: 'Optional model id (default derived from input filename)' },
+        name: { type: 'string', description: 'Optional human display name' },
+        height: { type: 'number', description: 'Output canvas height in pixels (default 1328)' },
+        cubismCorePath: { type: 'string', description: 'Optional explicit path to official Live2DCubismCore.dll' },
+        nativeCanvas: { type: 'boolean', description: 'Keep original Cubism canvas instead of tight crop/rescale' },
+        includeHidden: { type: 'boolean', description: 'Also extract drawables that remain invisible across all probes' },
+        loadInStudio: { type: 'boolean', description: 'If true, immediately load the converted .l2rig.json in the running Studio' },
+      },
+      required: ['inputPath', 'outDir'],
+    },
+  },
 ];
 
 function writeResponse(obj) {
@@ -655,6 +676,28 @@ export async function executeTool(name, args) {
           expressions: (langRig.expressions || []).length,
         },
       };
+    }
+
+    case 'rig_import_moc3': {
+      const result = importMoc3Model({
+        inputPath: safeArgs.inputPath,
+        outDir: safeArgs.outDir,
+        id: safeArgs.id,
+        name: safeArgs.name,
+        height: safeArgs.height,
+        cubismCorePath: safeArgs.cubismCorePath,
+        nativeCanvas: Boolean(safeArgs.nativeCanvas),
+        includeHidden: Boolean(safeArgs.includeHidden),
+      });
+      if (safeArgs.loadInStudio) {
+        const loaded = await callBridge('POST', '/api/rig/load', { path: result.rigPath });
+        return {
+          ok: loaded.ok,
+          status: loaded.status,
+          data: { ...result, studioLoad: loaded.data },
+        };
+      }
+      return { ok: true, status: 200, data: result };
     }
 
     default:

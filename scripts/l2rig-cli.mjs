@@ -12,6 +12,7 @@ import {
   setByDotPath,
   validateLangRig,
 } from './l2rig-core.mjs';
+import { importMoc3Model } from './moc3-importer.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -19,14 +20,16 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 function printUsage() {
   console.log(`LangRig v1 & Flutter Valance Studio — Unified Agent-Native CLI
 
-Offline Manifest Commands:
-  node scripts/l2rig-cli.mjs validate <model.l2rig.json> [--no-files]
-  node scripts/l2rig-cli.mjs inspect  <model.l2rig.json> [--section <dot.path|parts>] [--part <id>]
-  node scripts/l2rig-cli.mjs patch    <model.l2rig.json> --set key.path=val [--set ...] [--dry-run]
-  node scripts/l2rig-cli.mjs diff     <a.l2rig.json> <b.l2rig.json>
+Offline Manifest & Migration Commands:
+  node scripts/l2rig-cli.mjs validate    <model.l2rig.json> [--no-files]
+  node scripts/l2rig-cli.mjs inspect     <model.l2rig.json> [--section <dot.path|parts>] [--part <id>]
+  node scripts/l2rig-cli.mjs patch       <model.l2rig.json> --set key.path=val [--set ...] [--dry-run]
+  node scripts/l2rig-cli.mjs diff        <a.l2rig.json> <b.l2rig.json>
+  node scripts/l2rig-cli.mjs import-moc3 <model.model3.json|.moc3> --out <dir> [--id <id>] [--name <name>] [--height 1328] [--cubism-core <dll>] [--native-canvas] [--include-hidden]
 
 Live Flutter Studio Remote Control (--url http://127.0.0.1:17355):
   node scripts/l2rig-cli.mjs studio status
+  node scripts/l2rig-cli.mjs studio load <model.l2rig.json>
   node scripts/l2rig-cli.mjs studio rig [--section <dot.path|parts>]
   node scripts/l2rig-cli.mjs studio expr <id>
   node scripts/l2rig-cli.mjs studio params --set ParamAngleZ=20 [--set ...] [--reset]
@@ -241,6 +244,29 @@ function cmdDiff(args) {
   console.log(JSON.stringify({ count: changes.length, changes }, null, 2));
 }
 
+function cmdImportMoc3(args) {
+  const inputPath = args.find((a) => !a.startsWith('--'));
+  const outDir = extractFlag(args, '--out') || extractFlag(args, '-o');
+  if (!inputPath || !outDir) {
+    console.error('Usage: node scripts/l2rig-cli.mjs import-moc3 <model.model3.json|.moc3> --out <dir> [--id <id>] [--name <name>] [--height 1328] [--cubism-core <Live2DCubismCore.dll>] [--native-canvas] [--include-hidden]');
+    process.exit(1);
+  }
+  const heightRaw = extractFlag(args, '--height');
+  const result = importMoc3Model({
+    inputPath,
+    outDir,
+    id: extractFlag(args, '--id') || undefined,
+    name: extractFlag(args, '--name') || undefined,
+    height: heightRaw ? Number(heightRaw) : 1328,
+    cubismCorePath: extractFlag(args, '--cubism-core') || undefined,
+    extractorPath: extractFlag(args, '--extractor') || undefined,
+    nativeCanvas: args.includes('--native-canvas'),
+    includeHidden: args.includes('--include-hidden'),
+    keepTemp: args.includes('--keep-temp'),
+  });
+  console.log(JSON.stringify(result, null, 2));
+}
+
 async function cmdStudio(args) {
   const [sub, ...rest] = args;
   const baseUrl = resolveStudioBaseUrl(rest);
@@ -339,6 +365,16 @@ async function cmdStudio(args) {
     }
     case 'reload': {
       const data = await studioFetch(baseUrl, 'POST', '/api/rig/reload', {});
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'load': {
+      const target = rest.find((a) => !a.startsWith('--'));
+      if (!target) {
+        console.error('Usage: studio load <path/to/model.l2rig.json>');
+        process.exit(1);
+      }
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/load', { path: path.resolve(target) });
       console.log(JSON.stringify(data, null, 2));
       return;
     }
@@ -594,6 +630,9 @@ async function main() {
       break;
     case 'diff':
       cmdDiff(rest);
+      break;
+    case 'import-moc3':
+      cmdImportMoc3(rest);
       break;
     case 'studio':
       await cmdStudio(rest);

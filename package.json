@@ -10,6 +10,7 @@
     "flutter:test": "cd flutter_studio && flutter test",
     "flutter:analyze": "cd flutter_studio && flutter analyze",
     "rig:validate": "node scripts/l2rig-cli.mjs validate models/qitide/qitide.l2rig.json",
+    "rig:import-moc3": "node scripts/l2rig-cli.mjs import-moc3",
     "rig:cli": "node scripts/l2rig-cli.mjs",
     "rig:studio": "node scripts/l2rig-cli.mjs studio",
     "mcp:studio": "node scripts/agent-mcp-server.mjs",

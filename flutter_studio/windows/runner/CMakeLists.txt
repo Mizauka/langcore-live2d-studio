@@ -120,3 +120,31 @@ target_link_libraries(${BINARY_NAME} PRIVATE
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 add_dependencies(${BINARY_NAME} flutter_assemble)
+
+# ---------------------------------------------------------------------------
+# Standalone .moc3 -> RGBA/Probe Extractor Tool (Zero Cubism SDK Headers)
+# Dynamically loads Live2DCubismCore.dll at runtime via Win32 LoadLibraryW.
+# ---------------------------------------------------------------------------
+add_executable(moc3_extractor
+  "${LANGRIG_REPO_ROOT}/native/tools/moc3_extractor.cpp"
+)
+target_compile_features(moc3_extractor PRIVATE cxx_std_20)
+if(MSVC)
+  target_compile_options(moc3_extractor PRIVATE
+    /utf-8 /W3 /EHsc
+    $<$<NOT:$<CONFIG:Debug>>:/O2 /Oi /Ot>
+  )
+endif()
+target_include_directories(moc3_extractor PRIVATE "${LANGRIG_JSON_INCLUDE}")
+target_compile_definitions(moc3_extractor PRIVATE
+  UNICODE
+  _UNICODE
+  NOMINMAX
+  WIN32_LEAN_AND_MEAN
+  _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING
+)
+target_link_libraries(moc3_extractor PRIVATE
+  windowscodecs
+  ole32
+)
+add_dependencies(${BINARY_NAME} moc3_extractor)
