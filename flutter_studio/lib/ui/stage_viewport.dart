@@ -32,6 +32,7 @@ class _StageViewportState extends State<StageViewport> {
   Timer? _resizeDebounce;
   bool _pureCornerHover = false;
   bool _stageRectSyncQueued = false;
+  bool _draggingStage = false;
 
   @override
   void dispose() {
@@ -245,8 +246,10 @@ class _StageViewportState extends State<StageViewport> {
               }
 
               return MouseRegion(
+                cursor: _draggingStage ? SystemMouseCursors.grabbing : SystemMouseCursors.grab,
                 onHover: (ev) {
-                  if (!ctrl.view.gazeFollowCursor ||
+                  if (_draggingStage ||
+                      !ctrl.view.gazeFollowCursor ||
                       constraints.maxWidth <= 0 ||
                       constraints.maxHeight <= 0) {
                     return;
@@ -265,11 +268,22 @@ class _StageViewportState extends State<StageViewport> {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onDoubleTap: ctrl.resetCamera,
+                    onPanStart: (_) {
+                      if (!_draggingStage) setState(() => _draggingStage = true);
+                    },
                     onPanUpdate: (details) {
                       if (constraints.maxWidth <= 0 || constraints.maxHeight <= 0) return;
                       final dx = (details.delta.dx / constraints.maxWidth) * 2.0;
                       final dy = -(details.delta.dy / constraints.maxHeight) * 2.0;
-                      ctrl.panBy(dx, dy);
+                      ctrl.panBy(dx, dy, liveDrag: true);
+                    },
+                    onPanEnd: (_) {
+                      if (_draggingStage) setState(() => _draggingStage = false);
+                      ctrl.finishStageDrag();
+                    },
+                    onPanCancel: () {
+                      if (_draggingStage) setState(() => _draggingStage = false);
+                      ctrl.finishStageDrag();
                     },
                     child: Stack(
                       key: _stageSurfaceKey,

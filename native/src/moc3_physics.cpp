@@ -1,6 +1,7 @@
 #include "moc3_physics.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <unordered_map>
@@ -179,6 +180,8 @@ bool Moc3PhysicsSolver::LoadFromJson(
     }
 
     if (s.contains("Input") && s["Input"].is_array()) {
+      float vertInputW = 0.0f;
+      float horizInputW = 0.0f;
       for (const auto& inp : s["Input"]) {
         if (!inp.is_object()) continue;
         std::string srcId;
@@ -193,7 +196,22 @@ bool Moc3PhysicsSolver::LoadFromJson(
         e.type = ParseAxisType(inp.value("Type", "X"));
         e.reflect = inp.value("Reflect", false);
         rig.inputs.push_back(e);
+
+        std::string low = srcId;
+        for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        const bool isVertParam =
+            low.find("angley") != std::string::npos ||
+            low.find("angle_y") != std::string::npos ||
+            low.find("posy") != std::string::npos ||
+            low.find("positiony") != std::string::npos ||
+            low.find("breath") != std::string::npos;
+        if (isVertParam) {
+          vertInputW += std::fabs(e.weight);
+        } else {
+          horizInputW += std::fabs(e.weight);
+        }
       }
+      rig.isVerticalChain = (vertInputW > horizInputW + 1e-3f);
     }
 
     if (s.contains("Vertices") && s["Vertices"].is_array()) {
@@ -248,7 +266,9 @@ bool Moc3PhysicsSolver::LoadFromJson(
 void Moc3PhysicsSolver::Evaluate(
     float dt,
     moc3_native::NativeMoc3Model& model,
-    float globalIntensity) {
+    float globalIntensity,
+    float dragForceX,
+    float dragForceY) {
   if (rigs_.empty() || globalIntensity <= 0.0f) return;
   const float safeDt = std::clamp(dt, 0.0f, 0.05f);
   if (safeDt <= 0.0f) return;
@@ -364,12 +384,15 @@ void Moc3PhysicsSolver::Evaluate(
       }
 
       constexpr float kAirResistance = 5.0f;
+      const float rigDragX = rig.isVerticalChain ? dragForceY : dragForceX;
+      const float rigDragY = rig.isVerticalChain ? 0.0f : (dragForceY * 0.42f);
       for (size_t i = 1; i < pts.size(); ++i) {
         auto& prev = pts[i - 1];
         auto& cur = pts[i];
 
-        cur.forceX = curGravX * cur.acceleration + windX_;
-        cur.forceY = curGravY * cur.acceleration + windY_;
+        const float effForceY = std::max(0.25f * cur.acceleration, (curGravY + rigDragY) * cur.acceleration);
+        cur.forceX = (curGravX + rigDragX) * cur.acceleration + windX_;
+        cur.forceY = effForceY + windY_;
 
         cur.lastPosX = cur.posX;
         cur.lastPosY = cur.posY;

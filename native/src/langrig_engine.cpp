@@ -3431,6 +3431,122 @@ void LangRigEngine::SetPhysicsConfig(const PhysicsConfig& cfg) {
 void LangRigEngine::ResetPhysics() {
   physics_.Reset();
   moc3Physics_.Reset();
+  SnapSmoothedCamera();
+}
+
+void LangRigEngine::SnapSmoothedCamera() {
+  smoothPanX_ = viewCfg_.panX;
+  smoothPanY_ = viewCfg_.panY;
+  smoothZoom_ = viewCfg_.zoom;
+  smoothPanVx_ = smoothPanVy_ = smoothZoomV_ = 0.0f;
+  dragVelX_ = dragVelY_ = dragVelZ_ = 0.0f;
+  dragAccX_ = dragAccY_ = 0.0f;
+  dragTiltZ_ = dragTiltVZ_ = 0.0f;
+  dragTiltY_ = dragTiltVY_ = 0.0f;
+  dragMotionActive_ = false;
+  smoothCamInitialized_ = true;
+}
+
+ViewConfig LangRigEngine::ApplySmoothedCamera(const ViewConfig& base) const {
+  if (!smoothCamInitialized_) return base;
+  ViewConfig out = base;
+  out.panX = smoothPanX_;
+  out.panY = smoothPanY_;
+  out.zoom = smoothZoom_;
+  return out;
+}
+
+void LangRigEngine::StepDragCamera(float dt) {
+  if (!smoothCamInitialized_) {
+    SnapSmoothedCamera();
+    return;
+  }
+  const float dragS = ClampF(physicsCfg_.dragPhysicsStrength, 0.0f, 2.5f);
+  if (!physicsCfg_.enabled || dragS <= 0.001f) {
+    if (dragMotionActive_ ||
+        std::fabs(smoothPanX_ - viewCfg_.panX) > 1e-5f ||
+        std::fabs(smoothPanY_ - viewCfg_.panY) > 1e-5f ||
+        std::fabs(smoothZoom_ - viewCfg_.zoom) > 1e-5f) {
+      SnapSmoothedCamera();
+      lastRenderHadDirtyView_ = true;
+    }
+    return;
+  }
+  if (dt <= 0.0f) return;
+
+  // Frame-rate-independent 240Hz sub-stepped 2nd-order damped spring (VTS weighty follow + cushion settle)
+  const float omegaPan = ClampF(17.5f - (dragS - 1.0f) * 2.6f, 12.0f, 21.0f);
+  const float zetaPan = 0.84f;
+  const float kPan = omegaPan * omegaPan;
+  const float cPan = 2.0f * zetaPan * omegaPan;
+
+  constexpr float omegaZoom = 20.0f;
+  constexpr float zetaZoom = 0.96f;
+  constexpr float kZoom = omegaZoom * omegaZoom;
+  constexpr float cZoom = 2.0f * zetaZoom * omegaZoom;
+
+  constexpr float omegaTilt = 13.5f;
+  constexpr float zetaTilt = 0.56f;
+  constexpr float kTilt = omegaTilt * omegaTilt;
+  constexpr float cTilt = 2.0f * zetaTilt * omegaTilt;
+
+  const int steps = std::max(1, static_cast<int>(std::ceil(dt / (1.0f / 240.0f))));
+  const float h = dt / static_cast<float>(steps);
+  float lastAx = 0.0f;
+  float lastAy = 0.0f;
+
+  for (int i = 0; i < steps; ++i) {
+    const float ax = (viewCfg_.panX - smoothPanX_) * kPan - smoothPanVx_ * cPan;
+    const float ay = (viewCfg_.panY - smoothPanY_) * kPan - smoothPanVy_ * cPan;
+    smoothPanVx_ += ax * h;
+    smoothPanVy_ += ay * h;
+    smoothPanX_ += smoothPanVx_ * h;
+    smoothPanY_ += smoothPanVy_ * h;
+    lastAx = ax;
+    lastAy = ay;
+
+    const float az = (viewCfg_.zoom - smoothZoom_) * kZoom - smoothZoomV_ * cZoom;
+    smoothZoomV_ += az * h;
+    smoothZoom_ = ClampF(smoothZoom_ + smoothZoomV_ * h, 0.25f, 6.0f);
+
+    const float invZ = 1.0f / std::max(0.55f, smoothZoom_);
+    const float targetTiltZ = SoftClamp(-smoothPanVx_ * invZ * 3.8f * dragS, 6.5f, 0.72f);
+    const float targetTiltY = SoftClamp(-smoothPanVy_ * invZ * 2.5f * dragS, 4.5f, 0.72f);
+    const float tAz = (targetTiltZ - dragTiltZ_) * kTilt - dragTiltVZ_ * cTilt;
+    const float tAy = (targetTiltY - dragTiltY_) * kTilt - dragTiltVY_ * cTilt;
+    dragTiltVZ_ += tAz * h;
+    dragTiltVY_ += tAy * h;
+    dragTiltZ_ += dragTiltVZ_ * h;
+    dragTiltY_ += dragTiltVY_ * h;
+  }
+
+  const float invZoom = 1.0f / std::max(0.55f, smoothZoom_);
+  dragVelX_ = smoothPanVx_ * invZoom;
+  dragVelY_ = smoothPanVy_ * invZoom;
+  dragVelZ_ = smoothZoomV_ * invZoom;
+  const float lp = 1.0f - std::exp(-dt / 0.030f);
+  dragAccX_ += (lastAx * invZoom - dragAccX_) * lp;
+  dragAccY_ += (lastAy * invZoom - dragAccY_) * lp;
+
+  const bool settled =
+      std::fabs(viewCfg_.panX - smoothPanX_) < 1e-4f &&
+      std::fabs(viewCfg_.panY - smoothPanY_) < 1e-4f &&
+      std::fabs(viewCfg_.zoom - smoothZoom_) < 1e-4f &&
+      std::fabs(smoothPanVx_) < 1e-3f &&
+      std::fabs(smoothPanVy_) < 1e-3f &&
+      std::fabs(smoothZoomV_) < 1e-3f &&
+      std::fabs(dragTiltZ_) < 1e-3f &&
+      std::fabs(dragTiltVZ_) < 1e-3f &&
+      std::fabs(dragTiltY_) < 1e-3f &&
+      std::fabs(dragTiltVY_) < 1e-3f &&
+      std::fabs(dragAccX_) < 1e-2f &&
+      std::fabs(dragAccY_) < 1e-2f;
+  if (settled) {
+    SnapSmoothedCamera();
+  } else {
+    dragMotionActive_ = true;
+    lastRenderHadDirtyView_ = true;
+  }
 }
 
 void LangRigEngine::SetViewConfig(const ViewConfig& viewCfg) {
@@ -3740,6 +3856,10 @@ nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
       {"boneCount", static_cast<int>(skeleton_.BoneCount())},
       {"showSkeletonOverlay", viewCfg_.showSkeletonOverlay},
       {"expressions", exprs},
+      {"smoothPanX", smoothCamInitialized_ ? smoothPanX_ : viewCfg_.panX},
+      {"smoothPanY", smoothCamInitialized_ ? smoothPanY_ : viewCfg_.panY},
+      {"smoothZoom", smoothCamInitialized_ ? smoothZoom_ : viewCfg_.zoom},
+      {"dragActive", dragMotionActive_},
       {"fps", std::round(currentFps * 10.0f) / 10.0f},
   };
 }
@@ -8440,6 +8560,7 @@ bool LangRigEngine::StepAndDeform(float dt) {
   // ZERO positive floor on dt so Unlimited FPS never advances elapsedSec_ faster than wall-clock!
   const float safeDt = ClampF(dt, 0.0f, 0.05f);
   elapsedSec_ += static_cast<double>(safeDt);
+  StepDragCamera(safeDt);
 
   ParamValues input = uiParams_;
   if (vtsActive_) {
@@ -8456,6 +8577,14 @@ bool LangRigEngine::StepAndDeform(float dt) {
     }
   }
 
+  // Subtle transient elastic drag lean on procedural LangRig models (decays cleanly to 0 on stop)
+  if (!moc3Active_ && physicsCfg_.enabled && (std::fabs(dragTiltZ_) > 1e-4f || std::fabs(dragTiltY_) > 1e-4f)) {
+    input[ParamId::ParamAngleZ] = ClampF(input[ParamId::ParamAngleZ] + dragTiltZ_, -30.0f, 30.0f);
+    input[ParamId::ParamBodyAngleZ] = ClampF(input[ParamId::ParamBodyAngleZ] + dragTiltZ_ * 0.45f, -12.0f, 12.0f);
+    input[ParamId::ParamAngleY] = ClampF(input[ParamId::ParamAngleY] + dragTiltY_, -30.0f, 30.0f);
+    input[ParamId::ParamBodyAngleY] = ClampF(input[ParamId::ParamBodyAngleY] + dragTiltY_ * 0.40f, -10.0f, 10.0f);
+  }
+
   static const double kQpcToMs = []() {
     LARGE_INTEGER f = {};
     ::QueryPerformanceFrequency(&f);
@@ -8465,7 +8594,8 @@ bool LangRigEngine::StepAndDeform(float dt) {
   ::QueryPerformanceCounter(&tP0);
   ParamValues solved;
   // Disable autoBlink when live VTS face tracking is driving the eyes
-  physics_.Update(safeDt, input, physicsCfg_, !vtsActive_, solved);
+  physics_.Update(safeDt, input, physicsCfg_, !vtsActive_, solved,
+                  dragVelX_, dragVelY_, dragVelZ_, dragAccX_, dragAccY_);
   if (moc3Active_) {
     UpdateMoc3Deformation(solved, safeDt, static_cast<float>(elapsedSec_), true);
     ::QueryPerformanceCounter(&tP1);
@@ -8665,7 +8795,7 @@ void LangRigEngine::UpdateAndRender(
     uint32_t height) {
   lastFrameSharedDualOutput_ = false;
   if (!StepAndDeform(dt)) return;
-  RenderDeformed(viewCfg_, targetRtv, width, height, true, false);
+  RenderDeformed(ApplySmoothedCamera(viewCfg_), targetRtv, width, height, true, false);
 }
 
 }  // namespace langrig

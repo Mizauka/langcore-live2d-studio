@@ -341,6 +341,7 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
       out.physics.defaults.autoBlink = d.value("autoBlink", true);
       out.physics.defaults.blinkInterval = d.value("blinkInterval", 3.4f);
       out.physics.defaults.ledPulse = d.value("ledPulse", true);
+      out.physics.defaults.dragPhysicsStrength = d.value("dragPhysicsStrength", 1.0f);
     }
     if (ph.contains("softLimits") && ph["softLimits"].is_object()) {
       const auto& sl = ph["softLimits"];

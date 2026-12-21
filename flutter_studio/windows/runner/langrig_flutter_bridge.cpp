@@ -797,6 +797,8 @@ struct LangRigFlutterBridge::Impl {
       cfg.zoom = obs_cfg.zoom;
       cfg.panX = obs_cfg.panX;
       cfg.panY = obs_cfg.panY;
+    } else {
+      cfg = rig.ApplySmoothedCamera(cfg);
     }
     ApplyBackdropToView(obs_cfg.backdrop, cfg);
     return cfg;
@@ -1100,7 +1102,7 @@ struct LangRigFlutterBridge::Impl {
       }
     }
 
-    langrig::ViewConfig stage_view = view_cfg;
+    langrig::ViewConfig stage_view = rig.ApplySmoothedCamera(view_cfg);
     if (use_native_stage && stage_view.transparentBg) {
       stage_view.checkerboardBg = true;
       stage_view.checkerboardDark = stage_dark_theme;
@@ -2108,6 +2110,7 @@ struct LangRigFlutterBridge::Impl {
         pc.autoBlink = j.value("autoBlink", true);
         pc.blinkInterval = j.value("blinkInterval", 3.4f);
         pc.ledPulse = j.value("ledPulse", true);
+        pc.dragPhysicsStrength = std::clamp(j.value("dragPhysicsStrength", 1.0f), 0.0f, 2.5f);
         std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
         rig.SetPhysicsConfig(pc);
       }

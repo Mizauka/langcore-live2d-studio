@@ -630,10 +630,16 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     notifyListeners();
   }
 
-  void panBy(double dxNorm, double dyNorm) {
+  void panBy(double dxNorm, double dyNorm, {bool liveDrag = false}) {
     view.panX = (view.panX + dxNorm).clamp(-2.5, 2.5);
     view.panY = (view.panY + dyNorm).clamp(-2.5, 2.5);
     unawaited(syncViewToEngine());
+    if (!liveDrag || (rightVisible && activeRightTab == 'view')) {
+      notifyListeners();
+    }
+  }
+
+  void finishStageDrag() {
     notifyListeners();
   }
 

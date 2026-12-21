@@ -124,6 +124,8 @@ class LangRigEngine {
   void SetPhysicsConfig(const PhysicsConfig& cfg);
   void ResetPhysics();
   void SetViewConfig(const ViewConfig& viewCfg);
+  ViewConfig ApplySmoothedCamera(const ViewConfig& base) const;
+  void SnapSmoothedCamera();
 
   // Lightweight Post-Processing & Custom Hot-Reloadable HLSL Shader FX
   bool PatchPostFxJson(const nlohmann::json& patch, std::string* outError = nullptr);
@@ -998,6 +1000,26 @@ class LangRigEngine {
   float curZoom_ = 1.0f;
   float curPanX_ = 0.0f;
   float curPanY_ = 0.0f;
+
+  // VTS-style spring-damped dragging camera & inertial drag physics state
+  void StepDragCamera(float dt);
+  bool smoothCamInitialized_ = false;
+  float smoothPanX_ = 0.0f;
+  float smoothPanY_ = 0.0f;
+  float smoothZoom_ = 1.0f;
+  float smoothPanVx_ = 0.0f;
+  float smoothPanVy_ = 0.0f;
+  float smoothZoomV_ = 0.0f;
+  float dragVelX_ = 0.0f;
+  float dragVelY_ = 0.0f;
+  float dragVelZ_ = 0.0f;
+  float dragAccX_ = 0.0f;
+  float dragAccY_ = 0.0f;
+  float dragTiltZ_ = 0.0f;
+  float dragTiltVZ_ = 0.0f;
+  float dragTiltY_ = 0.0f;
+  float dragTiltVY_ = 0.0f;
+  bool dragMotionActive_ = false;
 };
 
 }  // namespace langrig

@@ -794,6 +794,7 @@ class PhysicsSettings {
     this.autoBlink = true,
     this.blinkInterval = 3.4,
     this.ledPulse = true,
+    this.dragPhysicsStrength = 1.0,
   });
 
   bool enabled;
@@ -810,6 +811,7 @@ class PhysicsSettings {
   bool autoBlink;
   double blinkInterval;
   bool ledPulse;
+  double dragPhysicsStrength;
 
   Map<String, dynamic> toJson() => {
     'enabled': enabled,
@@ -826,6 +828,7 @@ class PhysicsSettings {
     'autoBlink': autoBlink,
     'blinkInterval': blinkInterval,
     'ledPulse': ledPulse,
+    'dragPhysicsStrength': dragPhysicsStrength,
   };
 
   void applyPatch(Map<String, dynamic> j) {
@@ -843,6 +846,9 @@ class PhysicsSettings {
     if (j['autoBlink'] is bool) autoBlink = j['autoBlink'] as bool;
     if (j['blinkInterval'] is num) blinkInterval = (j['blinkInterval'] as num).toDouble();
     if (j['ledPulse'] is bool) ledPulse = j['ledPulse'] as bool;
+    if (j['dragPhysicsStrength'] is num) {
+      dragPhysicsStrength = (j['dragPhysicsStrength'] as num).toDouble().clamp(0.0, 2.5);
+    }
   }
 }
 

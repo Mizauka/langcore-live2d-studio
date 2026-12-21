@@ -893,6 +893,7 @@ struct PhysicsConfig {
   bool autoBlink = true;
   float blinkInterval = 3.4f;
   bool ledPulse = true;
+  float dragPhysicsStrength = 1.0f;
 };
 
 struct PhysicsSpec {

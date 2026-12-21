@@ -22,7 +22,12 @@ class PhysicsEngine {
       const ParamValues& input,
       const PhysicsConfig& config,
       bool allowAutoBlink,
-      ParamValues& out);
+      ParamValues& out,
+      float dragVelX = 0.0f,
+      float dragVelY = 0.0f,
+      float dragVelZ = 0.0f,
+      float dragAccX = 0.0f,
+      float dragAccY = 0.0f);
 
  private:
   void StepEarTwitch(

@@ -239,7 +239,12 @@ void PhysicsEngine::Update(
     const ParamValues& input,
     const PhysicsConfig& config,
     bool allowAutoBlink,
-    ParamValues& out) {
+    ParamValues& out,
+    float dragVelX,
+    float dragVelY,
+    float dragVelZ,
+    float dragAccX,
+    float dragAccY) {
   // ZERO positive floor on dt! In Unlimited FPS mode with Zero-Submit Skip, iterations can take
   // 2-10 microseconds; flooring dt to 1e-5f artificially multiplied wall-clock elapsed_ by 3-5x!
   const float dt = ClampF(dtRaw, 0.0f, 0.05f);
@@ -346,9 +351,11 @@ void PhysicsEngine::Update(
     const float vz = smoothVz_;
     const float vbx = smoothVbx_;
     const float vbz = smoothVbz_;
-    const float vpx = SoftClamp(vpxLp_, 8.0f, 0.68f);
-    const float vpy = SoftClamp(vpyLp_, 8.0f, 0.68f);
-    const float vpz = SoftClamp(vpzLp_, 8.0f, 0.68f);
+    const float dragS = ClampF(config.dragPhysicsStrength, 0.0f, 2.5f);
+    const float vpx = SoftClamp(vpxLp_ + (dragVelX * 1.65f + dragAccX * 0.095f) * dragS, 10.0f, 0.72f);
+    const float vpy = SoftClamp(vpyLp_ + (dragVelY * 1.50f + dragAccY * 0.085f) * dragS, 10.0f, 0.72f);
+    const float vpz = SoftClamp(vpzLp_ + dragVelZ * 1.15f * dragS, 8.0f, 0.68f);
+    const float dragTrailX = SoftClamp(-dragVelX * 0.28f * dragS, 0.58f, 0.72f);
     const float vgx = (out[ParamId::ParamEyeBallX] - prevGazeX_) / stepDt;
     const float vgy = (out[ParamId::ParamEyeBallY] - prevGazeY_) / stepDt;
     const float vEyeOpen = (avgEyeOpen - prevEyeOpen_) / stepDt;
@@ -365,25 +372,25 @@ void PhysicsEngine::Update(
         (out[ParamId::ParamAngleZ] / 30.0f) * 0.72f + (out[ParamId::ParamBodyAngleZ] / 15.0f) * 0.35f;
     const float hairImpulse = (-vx * 0.015f - vz * 0.022f - vbz * 0.028f) * 14.0f - vpx * 7.5f;
 
-    hairFrontChain_.StepInto(stepDt, headGravityTilt * 0.68f + breeze1 * 0.75f, hairImpulse * 0.85f, kMult, dMult, stage);
+    hairFrontChain_.StepInto(stepDt, headGravityTilt * 0.68f + breeze1 * 0.75f + dragTrailX * 0.75f, hairImpulse * 0.85f, kMult, dMult, stage);
     out[ParamId::ParamHairFront] = stage[0];
 
-    hairSideChain_.StepInto(stepDt, headGravityTilt + breeze1, hairImpulse * 1.15f, kMult, dMult, stage);
+    hairSideChain_.StepInto(stepDt, headGravityTilt + breeze1 + dragTrailX, hairImpulse * 1.15f, kMult, dMult, stage);
     out[ParamId::ParamHairSide1] = stage[0];
     out[ParamId::ParamHairSide2] = stage[1];
 
     const float sideGravityL = headGravityTilt < 0.0f ? headGravityTilt * 0.2f : headGravityTilt;
-    hairSideLChain_.StepInto(stepDt, sideGravityL + breeze1, hairImpulse * 1.15f, kMult, dMult, stage);
+    hairSideLChain_.StepInto(stepDt, sideGravityL + breeze1 + dragTrailX * 0.95f, hairImpulse * 1.15f, kMult, dMult, stage);
     out[ParamId::ParamHairSideL1] = stage[0];
     out[ParamId::ParamHairSideL2] = stage[1];
 
     const float sideGravityR = headGravityTilt > 0.0f ? headGravityTilt * 0.2f : headGravityTilt;
-    hairSideRChain_.StepInto(stepDt, sideGravityR + breeze1, hairImpulse * 1.15f, kMult, dMult, stage);
+    hairSideRChain_.StepInto(stepDt, sideGravityR + breeze1 + dragTrailX * 0.95f, hairImpulse * 1.15f, kMult, dMult, stage);
     out[ParamId::ParamHairSideR1] = stage[0];
     out[ParamId::ParamHairSideR2] = stage[1];
 
     hairBackChain_.StepInto(
-        stepDt, headGravityTilt * 0.92f - (out[ParamId::ParamAngleX] / 30.0f) * 0.25f + breeze2,
+        stepDt, headGravityTilt * 0.92f - (out[ParamId::ParamAngleX] / 30.0f) * 0.25f + breeze2 + dragTrailX * 1.10f,
         hairImpulse * 0.95f, kMult, dMult, stage);
     out[ParamId::ParamHairBack1] = stage[0];
     out[ParamId::ParamHairBack2] = stage[1];
@@ -393,7 +400,7 @@ void PhysicsEngine::Update(
         out[ParamId::ParamEyeStarry] * 0.28f;
     const float ahogeImpulse = (-vx * 0.021f - vz * 0.032f + vy * 0.02f) * 16.0f -
                                vpx * 8.5f + vpy * 6.0f + vpz * 3.0f;
-    ahogeChain_.StepInto(stepDt, headGravityTilt * 0.85f + breeze1 * 1.6f + happyPerk, ahogeImpulse, kMult, dMult, stage);
+    ahogeChain_.StepInto(stepDt, headGravityTilt * 0.85f + breeze1 * 1.6f + happyPerk + dragTrailX * 1.05f, ahogeImpulse, kMult, dMult, stage);
     out[ParamId::ParamAhoge] = stage[0];
 
     const float earImpulse =
@@ -415,7 +422,8 @@ void PhysicsEngine::Update(
     out[ParamId::ParamLashWiggle] = stage[0];
 
     const float bodyGravityTilt =
-        (out[ParamId::ParamBodyAngleZ] / 12.0f) * 0.52f + (-out[ParamId::ParamBodyAngleX] / 15.0f) * 0.25f;
+        (out[ParamId::ParamBodyAngleZ] / 12.0f) * 0.52f + (-out[ParamId::ParamBodyAngleX] / 15.0f) * 0.25f +
+        dragTrailX * 0.95f;
     const float clothImpulse = ((-vbx * 0.042f - vbz * 0.055f - vx * 0.008f) * 18.0f - vpx * 9.5f) * clothMult;
     skirtChain_.StepInto(stepDt, (bodyGravityTilt + breeze2 * 0.65f) * clothMult, clothImpulse, kMult * 0.9f, dMult, stage);
     out[ParamId::ParamSkirtSway] = stage[0];
@@ -455,7 +463,8 @@ void PhysicsEngine::Update(
     }
     const float activeWag = std::min(1.0f, std::max(manualWag, burstEnv * tailWagBurstAmp_));
     const float tailGravityTarget =
-        ((out[ParamId::ParamBodyAngleZ] / 12.0f) * 0.48f + (-out[ParamId::ParamBodyAngleX] / 15.0f) * 0.25f) * clothMult +
+        ((out[ParamId::ParamBodyAngleZ] / 12.0f) * 0.48f + (-out[ParamId::ParamBodyAngleX] / 15.0f) * 0.25f +
+         dragTrailX * 1.05f) * clothMult +
         tailWave * (0.65f + 0.35f * clothMult) + manualWagTarget + burstTarget;
     const float tailImpulse =
         ((-vbx * 0.048f - vbz * 0.052f) * 16.0f - vpx * 8.5f) * clothMult + manualWagImpulse + burstImpulse;

@@ -116,6 +116,20 @@ class RightInspectorPanel extends StatelessWidget {
               commit();
             },
           ),
+          const SizedBox(height: 10),
+          VlSlider(
+            label: ctrl.tr('拖拽物理惯性 (VTS 手感)', 'Dragging Physics'),
+            value: p.dragPhysicsStrength.clamp(0.0, 2.0),
+            min: 0.0,
+            max: 2.0,
+            step: 0.05,
+            unit: 'x',
+            tone: VlTone.secondary,
+            onChanged: (v) {
+              p.dragPhysicsStrength = v;
+              commit();
+            },
+          ),
           if (!isMoc3) ...[
             const SizedBox(height: 10),
             VlSlider(

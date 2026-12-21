@@ -26,7 +26,13 @@ class Moc3PhysicsSolver {
   void SetOverrideFps(float fps);
 
   // Advances spring-pendulum simulation by dt seconds and writes physics outputs into model parameters.
-  void Evaluate(float dt, moc3_native::NativeMoc3Model& model, float globalIntensity = 1.0f);
+  // Optional dragForceX / dragForceY inject VTS-style dragging physics inertia & trailing wind.
+  void Evaluate(
+      float dt,
+      moc3_native::NativeMoc3Model& model,
+      float globalIntensity = 1.0f,
+      float dragForceX = 0.0f,
+      float dragForceY = 0.0f);
 
  private:
   struct NormalizationAxis {
@@ -77,6 +83,7 @@ class Moc3PhysicsSolver {
 
   struct SubRig {
     std::string id;
+    bool isVerticalChain = false;
     NormalizationAxis normPos;
     NormalizationAxis normAngle;
     std::vector<InputEntry> inputs;

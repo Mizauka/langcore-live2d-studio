@@ -887,16 +887,41 @@ void LangRigEngine::UpdateMoc3Deformation(
     }
   }
 
+  // 6b. Subtle transient VTS-style elastic drag lean BEFORE clamping & .physics3 evaluation
+  if (runPhysics && physicsCfg_.enabled && (!poseExtraParams || poseExtraParams->empty()) &&
+      (std::fabs(dragTiltZ_) > 1e-4f || std::fabs(dragTiltY_) > 1e-4f)) {
+    auto addNamed = [&](const char* a, const char* b, float delta) {
+      auto it = moc3ParamIdToIdx_.find(a);
+      if (it == moc3ParamIdToIdx_.end() && b) it = moc3ParamIdToIdx_.find(b);
+      if (it != moc3ParamIdToIdx_.end()) {
+        pVals[it->second] += delta;
+      }
+    };
+    addNamed("ParamAngleZ", "PARAM_ANGLE_Z", dragTiltZ_);
+    addNamed("ParamBodyAngleZ", "PARAM_BODY_ANGLE_Z", dragTiltZ_ * 0.45f);
+    addNamed("ParamAngleY", "PARAM_ANGLE_Y", dragTiltY_);
+    addNamed("ParamBodyAngleY", "PARAM_BODY_ANGLE_Y", dragTiltY_ * 0.40f);
+  }
+
   // Clamp inputs to valid parameter ranges before physics
   for (int i = 0; i < pCount; ++i) {
     pVals[i] = std::clamp(pVals[i], moc3Model_->GetParameterMin(i), moc3Model_->GetParameterMax(i));
   }
 
-  // 6. Run native .physics3.json multi-pendulum solver
+  // 7. Run native .physics3.json multi-pendulum solver with VTS-style dragging physics inertia & trailing wind
   if (runPhysics && physicsCfg_.enabled && moc3Physics_.IsLoaded()) {
     const float intensity =
         std::clamp(physicsCfg_.hairStiffness * manifest_.moc3Runtime.physicsStrengthScale, 0.0f, 2.5f);
-    moc3Physics_.Evaluate(dt, *moc3Model_, intensity);
+    const float dragS = ClampF(physicsCfg_.dragPhysicsStrength, 0.0f, 2.5f);
+    const float dragForceX =
+        (!poseExtraParams || poseExtraParams->empty())
+            ? SoftClamp((-dragVelX_ * 0.78f - dragAccX_ * 0.052f) * dragS, 1.65f, 0.72f)
+            : 0.0f;
+    const float dragForceY =
+        (!poseExtraParams || poseExtraParams->empty())
+            ? SoftClamp((-dragVelY_ * 0.68f - dragAccY_ * 0.048f) * dragS, 1.35f, 0.72f)
+            : 0.0f;
+    moc3Physics_.Evaluate(dt, *moc3Model_, intensity, dragForceX, dragForceY);
   }
 
   // 7. Evaluate full Cubism deformer/keyform/blendshape graph (pure C++20 Zero-DLL!)
