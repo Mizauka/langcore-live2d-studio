@@ -594,16 +594,20 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     _lastGazeDispatchMs = _gazeStopwatch.elapsedMilliseconds;
     final gx = nx.clamp(-1.0, 1.0);
     final gy = ny.clamp(-1.0, 1.0);
-    params['ParamEyeBallX'] = gx * 0.85;
-    params['ParamEyeBallY'] = gy * 0.72;
-    params['ParamAngleX'] = gx * 14.0;
-    params['ParamAngleY'] = gy * 10.0;
-    unawaited(bridge.setParams({
-      'ParamEyeBallX': params['ParamEyeBallX']!,
-      'ParamEyeBallY': params['ParamEyeBallY']!,
-      'ParamAngleX': params['ParamAngleX']!,
-      'ParamAngleY': params['ParamAngleY']!,
-    }));
+    final double ex = gx * 0.85;
+    final double ey = gy * 0.72;
+    final double ax = gx * 14.0;
+    final double ay = gy * 10.0;
+    params['ParamEyeBallX'] = ex;
+    params['ParamEyeBallY'] = ey;
+    params['ParamAngleX'] = ax;
+    params['ParamAngleY'] = ay;
+    unawaited(bridge.setGazeParams(
+      angleX: ax,
+      angleY: ay,
+      eyeBallX: ex,
+      eyeBallY: ey,
+    ));
   }
 
   void updateCursorGaze(double nx, double ny) {

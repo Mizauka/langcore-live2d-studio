@@ -36,7 +36,10 @@ add_library(langrig_core STATIC
 
 target_compile_features(langrig_core PUBLIC cxx_std_20)
 if(MSVC)
-  target_compile_options(langrig_core PRIVATE /utf-8 /W3 /EHsc)
+  target_compile_options(langrig_core PRIVATE
+    /utf-8 /W3 /EHsc
+    $<$<NOT:$<CONFIG:Debug>>:/O2 /Ob3 /Oi /Ot /fp:fast /GL>
+  )
 endif()
 
 target_include_directories(langrig_core PUBLIC
@@ -88,6 +91,7 @@ add_executable(${BINARY_NAME} WIN32
 apply_standard_settings(${BINARY_NAME})
 if(MSVC)
   target_compile_options(${BINARY_NAME} PRIVATE /utf-8)
+  target_link_options(${BINARY_NAME} PRIVATE $<$<NOT:$<CONFIG:Debug>>:/LTCG>)
 endif()
 
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION=\"${FLUTTER_VERSION}\"")

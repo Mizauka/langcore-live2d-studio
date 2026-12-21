@@ -127,6 +127,20 @@ class LangRigBridge {
     return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
   }
 
+  Future<void> setGazeParams({
+    required double angleX,
+    required double angleY,
+    required double eyeBallX,
+    required double eyeBallY,
+  }) async {
+    await _safeInvoke('setGazeParams', {
+      'angleX': angleX,
+      'angleY': angleY,
+      'eyeBallX': eyeBallX,
+      'eyeBallY': eyeBallY,
+    });
+  }
+
   Future<void> setParams(
     Map<String, double> params, {
     bool resetOthers = false,

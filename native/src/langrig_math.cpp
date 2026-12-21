@@ -115,21 +115,6 @@ constexpr float kStrandSubstep = 1.0f / 480.0f;
 
 }  // namespace
 
-float ClampF(float v, float lo, float hi) {
-  if (!std::isfinite(v)) return (lo <= 0.0f && hi >= 0.0f) ? 0.0f : lo;
-  return v < lo ? lo : (v > hi ? hi : v);
-}
-
-float Clamp01(float v) {
-  return ClampF(v, 0.0f, 1.0f);
-}
-
-float SmoothStep01(float edge0, float edge1, float x) {
-  const float denom = edge1 - edge0;
-  const float t = Clamp01((x - edge0) / (std::fabs(denom) > 1e-6f ? denom : 1e-6f));
-  return t * t * (3.0f - 2.0f * t);
-}
-
 float SoftClamp(float value, float limit, float kneeRatio) {
   if (!std::isfinite(value) || value == 0.0f || !std::isfinite(limit) || limit <= 0.0f) return 0.0f;
   const float r = ClampF(kneeRatio, 0.0f, 0.99f);
@@ -139,48 +124,6 @@ float SoftClamp(float value, float limit, float kneeRatio) {
   const float span = limit - knee;
   const float eased = knee + span * std::tanh((av - knee) / span);
   return value < 0.0f ? -eased : eased;
-}
-
-void EvalCubicWarpDelta(
-    float u,
-    float v,
-    const std::array<float, 16>& gridDx,
-    const std::array<float, 16>& gridDy,
-    float& outDx,
-    float& outDy) {
-  const float su = 1.0f - u;
-  const float su2 = su * su;
-  const float u2 = u * u;
-  const float bu0 = su2 * su;
-  const float bu1 = 3.0f * su2 * u;
-  const float bu2 = 3.0f * su * u2;
-  const float bu3 = u2 * u;
-
-  const float sv = 1.0f - v;
-  const float sv2 = sv * sv;
-  const float v2 = v * v;
-  const float bv0 = sv2 * sv;
-  const float bv1 = 3.0f * sv2 * v;
-  const float bv2 = 3.0f * sv * v2;
-  const float bv3 = v2 * v;
-
-  outDx =
-      bv0 * (bu0 * gridDx[0] + bu1 * gridDx[1] + bu2 * gridDx[2] + bu3 * gridDx[3]) +
-      bv1 * (bu0 * gridDx[4] + bu1 * gridDx[5] + bu2 * gridDx[6] + bu3 * gridDx[7]) +
-      bv2 * (bu0 * gridDx[8] + bu1 * gridDx[9] + bu2 * gridDx[10] + bu3 * gridDx[11]) +
-      bv3 * (bu0 * gridDx[12] + bu1 * gridDx[13] + bu2 * gridDx[14] + bu3 * gridDx[15]);
-  outDy =
-      bv0 * (bu0 * gridDy[0] + bu1 * gridDy[1] + bu2 * gridDy[2] + bu3 * gridDy[3]) +
-      bv1 * (bu0 * gridDy[4] + bu1 * gridDy[5] + bu2 * gridDy[6] + bu3 * gridDy[7]) +
-      bv2 * (bu0 * gridDy[8] + bu1 * gridDy[9] + bu2 * gridDy[10] + bu3 * gridDy[11]) +
-      bv3 * (bu0 * gridDy[12] + bu1 * gridDy[13] + bu2 * gridDy[14] + bu3 * gridDy[15]);
-}
-
-float EvalBezierPath1D(float u, float p0, float p1, float p2, float p3) {
-  const float s = 1.0f - u;
-  const float s2 = s * s;
-  const float t2 = u * u;
-  return s2 * s * p0 + 3.0f * s2 * u * p1 + 3.0f * s * t2 * p2 + t2 * u * p3;
 }
 
 bool IsTongueOutPartId(std::string_view id) {
@@ -456,26 +399,6 @@ float HashIdToPhase(std::string_view id) {
     h *= 16777619u;
   }
   return static_cast<float>(h % 1000u) / 500.0f - 1.0f;
-}
-
-HairKind HairKindOf(PartRole role) {
-  switch (role) {
-    case PartRole::HAIR_BANGS:
-    case PartRole::CAT_EAR:
-      return HairKind::BANGS;
-    case PartRole::HAIR_SIDE:
-      return HairKind::SIDE;
-    case PartRole::BACK_HAIR_WARP:
-    case PartRole::HAIR_BACK_STRAND:
-      return HairKind::BACK;
-    case PartRole::AHOGE:
-    case PartRole::HEAD_FIN:
-    case PartRole::MAID_HEADDRESS:
-    case PartRole::PROP_HEAD:
-      return HairKind::HEADWEAR;
-    default:
-      return HairKind::NONE;
-  }
 }
 
 HairRootBand ComputeHairRootBand(const PartRect* bangs, const PartRect* back, float eyeY) {
@@ -1656,45 +1579,151 @@ void SkullSurface::Prepare(
     float turnRad,
     float turnSqueeze) {
   active = span > 0.0f;
+  frameCache = nullptr;
   if (!active) return;
   cx_ = (m.eyeLCenterX + m.eyeRCenterX) * 0.5f;
   cy_ = (m.eyeLCenterY + m.eyeRCenterY) * 0.5f;
   size_ = span;
+  invSize_ = 1.0f / span;
   const float angle = std::atan2(m.eyeLCenterY - m.eyeRCenterY, m.eyeLCenterX - m.eyeRCenterX);
   c_ = std::cos(angle);
   s_ = std::sin(angle);
+  cInvSize_ = c_ * invSize_;
+  sInvSize_ = s_ * invSize_;
   chin = m.faceTurn.has_value() ? m.faceTurn->chinHeight : 1.0f;
-  mouth = std::max(0.35f, ((m.mouthCenterY - cy_) * c_ - (m.mouthCenterX - cx_) * s_) / span);
+  invChin_ = 1.0f / std::max(1e-5f, chin);
+  mouth = std::max(0.35f, ((m.mouthCenterY - cy_) * c_ - (m.mouthCenterX - cx_) * s_) * invSize_);
   eyeAngle = angle;
   yaw_ = yaw;
   pitch_ = pitch;
+  up_ = std::max(0.0f, pitch);
+  down_ = std::max(0.0f, -pitch);
+  turnAbs_ = std::min(1.0f, std::fabs(yaw));
+  turnSign_ = SignF(yaw);
   const float lift = pitch * 0.295f;
-  const float turn = std::min(1.0f, std::fabs(yaw));
-  sinX_ = std::sin(turnRad) * SignF(yaw) * turn;
-  cosX_ = 1.0f - (1.0f - turnSqueeze) * turn;
+  sinX_ = std::sin(turnRad) * turnSign_ * turnAbs_;
+  cosX_ = 1.0f - (1.0f - turnSqueeze) * turnAbs_;
   sinY_ = std::sin(lift);
   cosY_ = std::cos(lift);
+  cosXm1_ = cosX_ - 1.0f;
+  cosYm1_ = cosY_ - 1.0f;
+  tilt_ = -sinX_ * (kTiltUp * std::max(0.0f, sinY_) + kTiltDown * std::max(0.0f, -sinY_));
+  const float pf = (pitch + 1.0f) * 0.5f;
+  eyeSwayM1_ = SampleTable5(kEyeSway, pf) - 1.0f;
+  mouthSwayM1_ = SampleTable5(kMouthSway, pf) - 1.0f;
+  noseSwayM1_ = SampleTable5(kNoseSway, pf) - 1.0f;
+  chinLiftCoeff_ = chin * up_ * turnAbs_ * (1.6f - 0.6f * turnAbs_);
+  foreshortenNonEye_ = 0.11f * up_ * up_ + 0.095f * down_ * down_;
+  duPinchCoeff_ = 0.035f * up_ * up_ + 0.018f * down_ * down_;
+}
+
+void SkullSurface::PrepareFrameCache(SkullFrameCache& cache, bool buildBlush, bool buildEar) {
+  cache.hairValid = false;
+  cache.faceCorrValid[0] = false;
+  cache.faceCorrValid[1] = false;
+  cache.faceCorrValid[2] = false;
+  frameCache = &cache;
+  if (!active || (yaw_ == 0.0f && pitch_ == 0.0f)) return;
+
+  BuildBlendedHairGrid(HairKind::BANGS, yaw_, pitch_, cache.hairGrids[0]);
+  BuildBlendedHairGrid(HairKind::SIDE, yaw_, pitch_, cache.hairGrids[1]);
+  BuildBlendedHairGrid(HairKind::BACK, yaw_, pitch_, cache.hairGrids[2]);
+  BuildBlendedHairGrid(HairKind::HEADWEAR, yaw_, pitch_, cache.hairGrids[3]);
+  cache.hairValid = true;
+
+  if (profile && profile->valid && yaw_ != 0.0f && profile->L.size() >= 2) {
+    // Pad by +/-40 profile rows (+/-0.80 in skull v) so forehead & chin vertices also hit the 1D LUT!
+    constexpr int kPadRows = 40;
+    const int baseRows = static_cast<int>(profile->L.size());
+    const int totalRows = baseRows + kPadRows * 2;
+    const float vStart = profile->v0 - static_cast<float>(kPadRows) * profile->step;
+    const float invSpan = 1.0f / std::max(1e-6f, profile->bot - profile->top);
+    const float w = profile->width * turnSign_;
+    cache.faceCorrV0 = vStart;
+    cache.faceCorrInvStep = 1.0f / std::max(1e-6f, profile->step);
+
+    auto fillRoleGroup = [&](int groupIdx, PartRole role) {
+      auto& rows = cache.faceCorrRows[groupIdx];
+      rows.resize(static_cast<size_t>(totalRows));
+      for (int i = 0; i < totalRows; ++i) {
+        const float v = vStart + static_cast<float>(i) * profile->step;
+        const int srcIdx = std::clamp(i - kPadRows, 0, baseRows - 1);
+        const float l0 = profile->L[static_cast<size_t>(srcIdx)];
+        const float r0 = profile->R[static_cast<size_t>(srcIdx)];
+        const float f = (v - profile->top) * invSpan;
+        const float near = TurnShift(kTurnNear, yaw_, pitch_, f);
+        const float far = TurnShift(kTurnFar, yaw_, pitch_, f);
+
+        OffsetLevel(l0, v, role);
+        float targetL = du_ + w * (yaw_ > 0.0f ? near : far) - pivotU;
+        OffsetLevel(r0, v, role);
+        float targetR = du_ + w * (yaw_ > 0.0f ? far : near) - pivotU;
+
+        const float w0 = r0 - l0;
+        const float fold = 0.35f * w0 - (w0 + targetR - targetL);
+        if (fold > 0.0f) {
+          targetL -= fold * 0.5f;
+          targetR += fold * 0.5f;
+        }
+        Offset(l0, v, role, false);
+        const float cL = targetL - du_;
+        Offset(r0, v, role, false);
+        const float cR = targetR - du_;
+        rows[static_cast<size_t>(i)] = {l0, r0, cL, cR};
+      }
+      cache.faceCorrValid[groupIdx] = true;
+    };
+
+    fillRoleGroup(0, PartRole::FACE_BASE);
+    if (buildBlush) fillRoleGroup(1, PartRole::BLUSH);
+    if (buildEar) fillRoleGroup(2, PartRole::EAR);
+  }
 }
 
 float SkullSurface::StrandWeight(float px, float py) const {
-  return Smooth(((-(px - cx_) * s_ + (py - cy_) * c_) / size_ + 0.55f) / 1.4f);
+  return Smooth((-(px - cx_) * sInvSize_ + (py - cy_) * cInvSize_ + 0.55f) / 1.4f);
 }
 
 void SkullSurface::OffsetLevel(float u, float v, PartRole role) {
   const float savedSinX = sinX_;
   const float savedCosX = cosX_;
+  const float savedCosXm1 = cosXm1_;
   const float savedYaw = yaw_;
+  const float savedTurnAbs = turnAbs_;
+  const float savedTurnSign = turnSign_;
+  const float savedTilt = tilt_;
+  const float savedChinLift = chinLiftCoeff_;
   sinX_ = 0.0f;
   cosX_ = 1.0f;
+  cosXm1_ = 0.0f;
   yaw_ = 0.0f;
+  turnAbs_ = 0.0f;
+  turnSign_ = 0.0f;
+  tilt_ = 0.0f;
+  chinLiftCoeff_ = 0.0f;
   Offset(u, v, role, false);
   sinX_ = savedSinX;
   cosX_ = savedCosX;
+  cosXm1_ = savedCosXm1;
   yaw_ = savedYaw;
+  turnAbs_ = savedTurnAbs;
+  turnSign_ = savedTurnSign;
+  tilt_ = savedTilt;
+  chinLiftCoeff_ = savedChinLift;
 }
 
 void SkullSurface::Offset(float u, float v, PartRole role, bool feature) {
   const HairKind kind = HairKindOf(role);
+  auto evalHair = [&](HairKind hk, float hu, float hv, float& outDu, float& outDv, bool onLimb) {
+    if (frameCache && frameCache->hairValid) {
+      const int idx = static_cast<int>(hk) - 1;
+      if (idx >= 0 && idx < 4) {
+        SampleBlendedHairGrid(hk, frameCache->hairGrids[idx], hu, hv, outDu, outDv, onLimb);
+        return;
+      }
+    }
+    HairKeyformOffset(hk, hu, hv, yaw_, pitch_, outDu, outDv, onLimb);
+  };
   if (kind != HairKind::NONE) {
     if (hasAnchor_) {
       u = anchorU_;
@@ -1707,8 +1736,8 @@ void SkullSurface::Offset(float u, float v, PartRole role, bool feature) {
         // pitch while preserving gentle HEADWEAR tuck on the far side and upward pitch
         // for crisp 3D depth when 9-axis per-part FFD grids are disabled.
         float sdu = 0.0f, sdv = 0.0f, wdu = 0.0f, wdv = 0.0f;
-        HairKeyformOffset(HairKind::SIDE, u, v, yaw_, pitch_, sdu, sdv, false);
-        HairKeyformOffset(HairKind::HEADWEAR, u, v, yaw_, pitch_, wdu, wdv, false);
+        evalHair(HairKind::SIDE, u, v, sdu, sdv, false);
+        evalHair(HairKind::HEADWEAR, u, v, wdu, wdv, false);
         const float sg = yaw_ < 0.0f ? -1.0f : 1.0f;
         const float farT = Smooth((u * sg - 0.25f) / 0.90f) * 0.45f;
         const float upT = Clamp01(pitch_) * 0.55f;
@@ -1717,24 +1746,24 @@ void SkullSurface::Offset(float u, float v, PartRole role, bool feature) {
       } else if (role == PartRole::AHOGE) {
         // Keep the ahoge root seated on the sealed crown parting instead of lagging
         // behind with back-of-head HEADWEAR offsets.
-        HairKeyformOffset(HairKind::SIDE, u, v, yaw_, pitch_, hdu, hdv, false);
+        evalHair(HairKind::SIDE, u, v, hdu, hdv, false);
       } else if (role == PartRole::HAIR_BANGS) {
-        HairKeyformOffset(HairKind::BANGS, u, v, yaw_, pitch_, hdu, hdv, false);
+        evalHair(HairKind::BANGS, u, v, hdu, hdv, false);
         // Keep 100% full 3D DomeTurn depth on forehead/eye bangs (v >= -1.15), while
         // smoothly converging the top crown scalp (v < -1.15) into HairKind::SIDE so
         // crown base, side hair, and headband never split apart on full-strength 3D turns.
         const float crownW = Smooth((-1.15f - v) / 0.65f);
         if (crownW > 0.0f) {
           float sdu = 0.0f, sdv = 0.0f;
-          HairKeyformOffset(HairKind::SIDE, u, v, yaw_, pitch_, sdu, sdv, false);
+          evalHair(HairKind::SIDE, u, v, sdu, sdv, false);
           hdu += (sdu - hdu) * crownW;
           hdv += (sdv - hdv) * crownW;
         }
       } else {
-        HairKeyformOffset(kind, u, v, yaw_, pitch_, hdu, hdv, false);
+        evalHair(kind, u, v, hdu, hdv, false);
       }
     } else {
-      HairKeyformOffset(kind, u, v, yaw_, pitch_, hdu, hdv, hasAnchor_);
+      evalHair(kind, u, v, hdu, hdv, hasAnchor_);
     }
     du_ = hdu - neckU;
     dv_ = hdv - neckV;
@@ -1772,33 +1801,31 @@ void SkullSurface::Offset(float u, float v, PartRole role, bool feature) {
   const float dz = z * cosY_ + h * sinY_ * 0.24f;
   const float flatten =
       (feature || role == PartRole::BLUSH) ? 1.0f : (0.42f + 0.58f * curvature * (1.0f - rim) * (1.0f - cap));
-  float du = u * (cosX_ - 1.0f) * flatten + dz * sinX_ + pivotU;
-  const float tilt = -sinX_ * (kTiltUp * std::max(0.0f, sinY_) + kTiltDown * std::max(0.0f, -sinY_));
-  float dv = h * (cosY_ - 1.0f) * 0.65f - z * sinY_ + tilt * u * 0.74f;
+  float du = u * cosXm1_ * flatten + dz * sinX_ + pivotU;
+  float dv = h * cosYm1_ * 0.65f - z * sinY_ + tilt_ * u * 0.74f;
 
-  const float up = std::max(0.0f, pitch_);
-  const float down = std::max(0.0f, -pitch_);
+  const float up = up_;
+  const float down = down_;
   const float depth = chin;
-  const float lower = Smooth((v / depth - 0.25f) / 0.73f);
+  const float vd = v * invChin_;
+  const float lower = Smooth((vd - 0.25f) * (1.0f / 0.73f));
   const float turn = yaw_;
-  const float cross = tilt * u;
-  const float a = std::min(1.0f, std::fabs(turn));
-  const float chinLift = depth * up * a * (1.6f - 0.6f * a) * lower;
+  const float cross = tilt_ * u;
+  const float chinLift = chinLiftCoeff_ * lower;
 
   if (feature || role == PartRole::BLUSH) {
     const bool nose = role == PartRole::NOSE;
     if (feature) {
-      const float sway = SampleTable5(nose ? kNoseSway : (lipsRole ? kMouthSway : kEyeSway), (pitch_ + 1.0f) * 0.5f);
-      du += dz * sinX_ * (sway - 1.0f);
+      const float swayM1 = nose ? noseSwayM1_ : (lipsRole ? mouthSwayM1_ : eyeSwayM1_);
+      du += dz * sinX_ * swayM1;
     }
     const float center = lipsRole ? mouth : (nose ? mouth * 0.5f : 0.0f);
     const bool eye = static_cast<int>(role) >= static_cast<int>(PartRole::EYE_SCLERA) &&
                      static_cast<int>(role) <= static_cast<int>(PartRole::EYE_GENERIC);
-    const float farEye = Smooth((u * SignF(yaw_) + 0.2f) / 0.4f);
-    const float turned = std::min(1.0f, std::fabs(yaw_));
+    const float farEye = Smooth((u * turnSign_ + 0.2f) * 2.5f);
     const float eyeOpen = kEyeOpenUp * up + kEyeOpenDown * down +
-                          turned * (farEye * (kEyeFarUp * up - kEyeFarDown * down) + (1.0f - farEye) * kEyeNearDown * down);
-    const float foreshorten = (v - center) * (eye ? eyeOpen : (0.11f * up * up + 0.095f * down * down));
+                          turnAbs_ * (farEye * (kEyeFarUp * up - kEyeFarDown * down) + (1.0f - farEye) * kEyeNearDown * down);
+    const float foreshorten = (v - center) * (eye ? eyeOpen : foreshortenNonEye_);
     const float arc = std::min(1.0f, side * side);
     const float rise = nose ? 0.16f : (lipsRole ? 0.145f : 0.125f);
     const float fall = nose ? 0.23f : (lipsRole ? 0.20f : 0.225f);
@@ -1809,37 +1836,37 @@ void SkullSurface::Offset(float u, float v, PartRole role, bool feature) {
       dv += depth * (0.022f * down - 0.012f * up);
     }
     du += turn * (nose ? 0.058f : (lipsRole ? 0.04f : 0.01f));
-    du -= u * (0.035f * up * up + 0.018f * down * down);
+    du -= u * duPinchCoeff_;
   } else if (role == PartRole::FACE_BASE || role == PartRole::FACE_EXTRA || role == PartRole::EAR) {
-    const float cheekBand = Smooth((v / depth + 0.26f) / 0.70f);
-    const float contour = Smooth((v / depth - 0.55f) / 0.45f);
+    const float cheekBand = Smooth((vd + 0.26f) * (1.0f / 0.70f));
+    const float contour = Smooth((vd - 0.55f) * (1.0f / 0.45f));
     const float faceWeight =
-        (1.0f - cap) * (1.0f - Smooth((side - 1.06f) / 0.34f)) *
-        (1.0f - Smooth((v / depth - 0.96f) / 0.42f));
+        (1.0f - cap) * (1.0f - Smooth((side - 1.06f) * (1.0f / 0.34f))) *
+        (1.0f - Smooth((vd - 0.96f) * (1.0f / 0.42f)));
     const float jawY =
         depth * (down * (0.17f - 0.115f * lower) - up * (0.20f - 0.235f * lower)) * (1.0f - 0.8f * rim) +
         (sinY_ > 0.0f ? cross * (1.0f - lower) : cross * (1.0f - 0.6f * lower)) - 0.09f * chinLift;
     dv += faceWeight * (jawY - dv);
-    const float eyeBand = Smooth((v / depth + 0.45f) / 0.45f) * (1.0f - Smooth((v / depth - 0.3f) / 0.4f));
-    const float underJaw = Smooth((v / depth - 0.2f) / 0.45f);
+    const float eyeBand = Smooth((vd + 0.45f) * (1.0f / 0.45f)) * (1.0f - Smooth((vd - 0.3f) * 2.5f));
+    const float underJaw = Smooth((vd - 0.2f) * (1.0f / 0.45f));
     du += faceWeight * (u * (0.085f * up * eyeBand + 0.145f * up * underJaw + 0.06f * up * contour -
                              0.035f * down * cheekBand) +
                         turn * (0.14f * contour - 0.038f * rim));
-    const float far = Smooth((u * SignF(turn) - 0.45f) / 0.5f);
-    const float under = Smooth((v / depth - 0.05f) / 0.3f) * (1.0f - Smooth((v / depth - 0.62f) / 0.3f));
-    du -= faceWeight * turn * far * (0.075f * under - 0.03f * (1.0f - Smooth((v / depth + 0.1f) / 0.3f)));
+    const float far = Smooth((u * turnSign_ - 0.45f) * 2.0f);
+    const float under = Smooth((vd - 0.05f) * (1.0f / 0.3f)) * (1.0f - Smooth((vd - 0.62f) * (1.0f / 0.3f)));
+    du -= faceWeight * turn * far * (0.075f * under - 0.03f * (1.0f - Smooth((vd + 0.1f) * (1.0f / 0.3f))));
   }
 
   if (role == PartRole::FACE_BASE || role == PartRole::FACE_EXTRA) {
     const float under = Smooth((-0.95f - v) / 0.65f);
     if (under > 0.0f) {
       float hdu = 0.0f, hdv = 0.0f;
-      HairKeyformOffset(HairKind::BANGS, u, v, yaw_, pitch_, hdu, hdv, false);
+      evalHair(HairKind::BANGS, u, v, hdu, hdv, false);
       if (crownSeal) {
         const float crownW = Smooth((-1.15f - v) / 0.65f);
         if (crownW > 0.0f) {
           float sdu = 0.0f, sdv = 0.0f;
-          HairKeyformOffset(HairKind::SIDE, u, v, yaw_, pitch_, sdu, sdv, false);
+          evalHair(HairKind::SIDE, u, v, sdu, sdv, false);
           hdu += (sdu - hdu) * crownW;
           hdv += (sdv - hdv) * crownW;
         }
@@ -1858,37 +1885,73 @@ void SkullSurface::Project(float px, float py, PartRole role, bool feature) {
     y = py;
     return;
   }
-  const float u = ((px - cx_) * c_ + (py - cy_) * s_) / size_;
-  const float v = (-(px - cx_) * s_ + (py - cy_) * c_) / size_;
+  const float dxp = px - cx_;
+  const float dyp = py - cy_;
+  const float u = dxp * cInvSize_ + dyp * sInvSize_;
+  const float v = -dxp * sInvSize_ + dyp * cInvSize_;
   Offset(u, v, role, feature);
   float du = du_;
   const float dv = dv_;
 
   const bool faceRole = role == PartRole::FACE_BASE || role == PartRole::FACE_EXTRA || role == PartRole::BLUSH;
   if (profile && profile->valid && yaw_ != 0.0f && (faceRole || role == PartRole::EAR)) {
-    float l0 = 0.0f, r0 = 0.0f;
-    EdgesAt(v, l0, r0);
-    const float f = (v - profile->top) / (profile->bot - profile->top);
-    const float w = profile->width * SignF(yaw_);
-    const float near = TurnShift(kTurnNear, yaw_, pitch_, f);
-    const float far = TurnShift(kTurnFar, yaw_, pitch_, f);
+    float l0 = 0.0f, r0 = 0.0f, cL = 0.0f, cR = 0.0f;
+    const int grp = (role == PartRole::BLUSH) ? 1 : (role == PartRole::EAR ? 2 : 0);
+    if (frameCache && frameCache->faceCorrValid[grp] && !frameCache->faceCorrRows[grp].empty()) {
+      const auto& rows = frameCache->faceCorrRows[grp];
+      const float ft = (v - frameCache->faceCorrV0) * frameCache->faceCorrInvStep;
+      if (ft >= 0.0f && ft <= static_cast<float>(rows.size() - 1)) {
+        const int idx = std::min(static_cast<int>(rows.size()) - 2, static_cast<int>(ft));
+        const float frac = ft - static_cast<float>(idx);
+        const auto& a = rows[static_cast<size_t>(idx)];
+        const auto& b = rows[static_cast<size_t>(idx + 1)];
+        l0 = a.l0 + (b.l0 - a.l0) * frac;
+        r0 = a.r0 + (b.r0 - a.r0) * frac;
+        cL = a.cL + (b.cL - a.cL) * frac;
+        cR = a.cR + (b.cR - a.cR) * frac;
+      } else {
+        EdgesAt(v, l0, r0);
+        const float f = (v - profile->top) / (profile->bot - profile->top);
+        const float w = profile->width * turnSign_;
+        const float near = TurnShift(kTurnNear, yaw_, pitch_, f);
+        const float far = TurnShift(kTurnFar, yaw_, pitch_, f);
+        OffsetLevel(l0, v, role);
+        float targetL = du_ + w * (yaw_ > 0.0f ? near : far) - pivotU;
+        OffsetLevel(r0, v, role);
+        float targetR = du_ + w * (yaw_ > 0.0f ? far : near) - pivotU;
+        const float w0 = r0 - l0;
+        const float fold = 0.35f * w0 - (w0 + targetR - targetL);
+        if (fold > 0.0f) { targetL -= fold * 0.5f; targetR += fold * 0.5f; }
+        Offset(l0, v, role, false);
+        cL = targetL - du_;
+        Offset(r0, v, role, false);
+        cR = targetR - du_;
+      }
+    } else {
+      EdgesAt(v, l0, r0);
+      const float f = (v - profile->top) / (profile->bot - profile->top);
+      const float w = profile->width * SignF(yaw_);
+      const float near = TurnShift(kTurnNear, yaw_, pitch_, f);
+      const float far = TurnShift(kTurnFar, yaw_, pitch_, f);
 
-    OffsetLevel(l0, v, role);
-    float targetL = du_ + w * (yaw_ > 0.0f ? near : far) - pivotU;
-    OffsetLevel(r0, v, role);
-    float targetR = du_ + w * (yaw_ > 0.0f ? far : near) - pivotU;
+      OffsetLevel(l0, v, role);
+      float targetL = du_ + w * (yaw_ > 0.0f ? near : far) - pivotU;
+      OffsetLevel(r0, v, role);
+      float targetR = du_ + w * (yaw_ > 0.0f ? far : near) - pivotU;
+
+      const float w0 = r0 - l0;
+      const float fold = 0.35f * w0 - (w0 + targetR - targetL);
+      if (fold > 0.0f) {
+        targetL -= fold * 0.5f;
+        targetR += fold * 0.5f;
+      }
+      Offset(l0, v, role, false);
+      cL = targetL - du_;
+      Offset(r0, v, role, false);
+      cR = targetR - du_;
+    }
 
     const float w0 = r0 - l0;
-    const float fold = 0.35f * w0 - (w0 + targetR - targetL);
-    if (fold > 0.0f) {
-      targetL -= fold * 0.5f;
-      targetR += fold * 0.5f;
-    }
-    Offset(l0, v, role, false);
-    const float cL = targetL - du_;
-    Offset(r0, v, role, false);
-    const float cR = targetR - du_;
-
     const float t = (u - l0) / std::max(1e-3f, w0);
     float corr = cL * (1.0f - Smooth(t / 0.65f)) + cR * Smooth((t - 0.35f) / 0.65f);
     const float narrow = 1.0f - Smooth((w0 / profile->width - 0.25f) / 0.45f);

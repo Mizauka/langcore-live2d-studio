@@ -58,6 +58,9 @@ class LangRigEngine {
 
   // Real-time studio controls (backward-compatible with WebView2 React UI bridge)
   void SetParametersPatch(const std::unordered_map<std::string, float>& patch, bool isFullFrame);
+  void SetParameterById(ParamId id, float value) {
+    if (std::isfinite(value)) uiParams_[id] = value;
+  }
   void SetVtsParameters(const std::unordered_map<std::string, float>& vtsParams, bool active);
   void SetExpression(const std::string& expressionId);
   void TriggerEarTwitch(const std::string& side, float strength = 1.0f);
@@ -439,9 +442,17 @@ class LangRigEngine {
   void Rotate2D(float x, float y, float px, float py, float rad, float& outX, float& outY) const;
   void ApplyBustField(float x, float y, float& outX, float& outY) const;
   void EvalBodyPoint(float xIn, float yIn, float depthParallax, bool applyBreathLift, float& outX, float& outY) const;
+  void ApplyHeadTransformSkull(
+      SkullSurface& sk, PartRole sRole,
+      float x, float y, float depthParallaxX, float depthParallaxY, float perspScale,
+      bool facialFeature, float& outX, float& outY) const;
   void ApplyHeadTransform(
       float x, float y, float depthParallaxX, float depthParallaxY, float perspScale,
       bool facialFeature, float& outX, float& outY);
+  void ApplyHairTransformSkull(
+      SkullSurface& sk, PartRole sRole,
+      float x, float y, float rootWeight, float depthX, float depthY, float perspective,
+      float& outX, float& outY) const;
   void ApplyHairTransform(
       float x, float y, float rootWeight, float depthX, float depthY, float perspective,
       float& outX, float& outY);
@@ -606,6 +617,14 @@ class LangRigEngine {
   bool hasDeformedFrame_ = false;
   bool lastFrameVisualChanged_ = true;
   bool lastRenderHadDirtyView_ = true;
+  bool hasSortedDrawOrder_ = false;
+  float lastSortedAngleX_ = 9999.0f;
+  uint32_t lastFrameDeformedParts_ = 0;
+  size_t lastFrameDeformedVerts_ = 0;
+  float lastPhysMs_ = 0.0f;
+  float lastPrepKinMs_ = 0.0f;
+  float lastDeformLoopMs_ = 0.0f;
+  float lastPostDeformMs_ = 0.0f;
   ParamValues lastDeformedParams_;
   bool vsCbValid_ = false;
   float lastVsCanvasW_ = 0.0f;
@@ -643,6 +662,7 @@ class LangRigEngine {
   int eyeLScleraIndex_ = -1;
   int eyeRScleraIndex_ = -1;
   bool hasDedicatedBlush_ = false;
+  bool hasEarRole_ = false;
 
   // Loaded parts & indices
   std::vector<LoadedPart> parts_;
@@ -686,6 +706,7 @@ class LangRigEngine {
 
   // Per-frame cached kinematics
   SkullSurface skull_;
+  SkullFrameCache skullFrameCache_;
   PartRole skullRole_ = PartRole::FACE_BASE;
   Body6DofFrame body6Dof_;
   float poseSpan_ = 0.0f;
@@ -702,6 +723,13 @@ class LangRigEngine {
   float fNeckCollarY_ = 0.0f, fNeckSpan_ = 24.0f;
   float fHeadBase0X_ = 0.0f, fHeadBase0Y_ = 0.0f;
   float fUpperSpan_ = 1.0f;
+  float fInvUpperSpan_ = 1.0f;
+  float fInvChestSpan_ = 0.0f;
+  float fBodyLiftCoeff_ = 0.0f;
+  float fBodyShoulderXCoeff_ = 0.0f;
+  float fBodyRollCoeff_ = 0.0f;
+  float fBodyShrinkX_ = 0.0f;
+  bool fFaceWarpActive_ = false;
   float fLiveNeckBaseX_ = 0.0f, fLiveNeckBaseY_ = 0.0f;
   float fLiveBodyRollAtNeck_ = 0.0f;
   float fNeckUpright_ = 0.0f;
@@ -712,6 +740,10 @@ class LangRigEngine {
   float fChestTopY_ = 0.0f;
   float fLiveHeadPivotX_ = 0.0f, fLiveHeadPivotY_ = 0.0f;
   float fTotalHeadRoll_ = 0.0f;
+  float lastHeadPivotX_ = 0.0f, lastHeadPivotY_ = 0.0f;
+  float lastHeadRoll_ = 0.0f;
+  bool hasLastHeadPivot_ = false;
+  bool lastFrameBody6DofActive_ = false;
   float fCosHeadRoll_ = 1.0f, fSinHeadRoll_ = 0.0f;
   float fOpenL_ = 1.0f, fOpenR_ = 1.0f;
   float fSmileL_ = 0.0f, fSmileR_ = 0.0f;
@@ -742,6 +774,7 @@ class LangRigEngine {
   float fBustDX_ = 0.0f, fBustDY_ = 0.0f, fBustSquash_ = 0.0f;
   float fBustLX_ = 0.0f, fBustLY_ = 0.0f, fBustRX_ = 0.0f, fBustRY_ = 0.0f;
   float fBustInvRx_ = 1.0f, fBustInvRy_ = 1.0f, fBustRx_ = 1.0f, fBustRy_ = 1.0f;
+  float fBustBoxMinX_ = 0.0f, fBustBoxMaxX_ = 0.0f, fBustBoxMinY_ = 0.0f, fBustBoxMaxY_ = 0.0f;
 
   std::array<float, 16> faceWarpDx_{};
   std::array<float, 16> faceWarpDy_{};

@@ -6,51 +6,21 @@ namespace qitide {
 
 namespace {
 
-constexpr wchar_t kStageWndClass[] = L"QITIDE_NATIVE_D3D11_STAGE";
+using DCompositionCreateDeviceFn = HRESULT(WINAPI*)(IDXGIDevice*, REFIID, void**);
 
-bool EnsureStageClassRegistered() {
-  static bool registered = false;
-  if (registered) return true;
-
-  WNDCLASSEXW wc = {};
-  wc.cbSize = sizeof(wc);
-  wc.style = 0;
-  wc.lpfnWndProc = &StageSwapChainWindow::WndProc;
-  wc.hInstance = ::GetModuleHandleW(nullptr);
-  wc.hCursor = nullptr;
-  wc.hbrBackground = nullptr;
-  wc.lpszClassName = kStageWndClass;
-  if (::RegisterClassExW(&wc) || ::GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
-    registered = true;
-    return true;
-  }
-  return false;
+DCompositionCreateDeviceFn LoadDCompositionCreateDevice() {
+  static DCompositionCreateDeviceFn fn = []() -> DCompositionCreateDeviceFn {
+    HMODULE mod = ::LoadLibraryW(L"dcomp.dll");
+    if (!mod) return nullptr;
+    return reinterpret_cast<DCompositionCreateDeviceFn>(
+        ::GetProcAddress(mod, "DCompositionCreateDevice"));
+  }();
+  return fn;
 }
 
 }  // namespace
 
 StageSwapChainWindow::~StageSwapChainWindow() { Destroy(); }
-
-LRESULT CALLBACK StageSwapChainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-  switch (msg) {
-    case WM_NCHITTEST:
-      // Pass ALL mouse hover, drag, scroll wheel, and click events straight through to Flutter!
-      return HTTRANSPARENT;
-    case WM_MOUSEACTIVATE:
-      return MA_NOACTIVATE;
-    case WM_ERASEBKGND:
-      return 1;
-    case WM_PAINT: {
-      PAINTSTRUCT ps = {};
-      ::BeginPaint(hwnd, &ps);
-      ::EndPaint(hwnd, &ps);
-      return 0;
-    }
-    default:
-      break;
-  }
-  return ::DefWindowProcW(hwnd, msg, wp, lp);
-}
 
 bool StageSwapChainWindow::RebuildBackBuffer(ID3D11Device* device) {
   rtv_.Reset();
@@ -77,58 +47,28 @@ bool StageSwapChainWindow::EnsureCreated(HWND parent_hwnd,
   width = std::clamp(width, 64u, 4096u);
   height = std::clamp(height, 64u, 4096u);
 
-  if (hwnd_ && swap_chain_) {
+  if (dcomp_device_ && swap_chain_) {
     return true;
   }
 
-  if (!EnsureStageClassRegistered()) return false;
-
-  parent_hwnd_ = parent_hwnd;
-  flutter_view_hwnd_ = flutter_view_hwnd;
-
-  // Ensure Flutter's ANGLE child HWND clips sibling child windows so it never overdraws the stage.
-  if (flutter_view_hwnd_ && ::IsWindow(flutter_view_hwnd_)) {
-    const LONG_PTR fv_style = ::GetWindowLongPtrW(flutter_view_hwnd_, GWL_STYLE);
-    if ((fv_style & WS_CLIPSIBLINGS) == 0) {
-      ::SetWindowLongPtrW(flutter_view_hwnd_, GWL_STYLE, fv_style | WS_CLIPSIBLINGS);
-    }
-  }
-
-  POINT pt = {x, y};
-  if (flutter_view_hwnd_ && ::IsWindow(flutter_view_hwnd_)) {
-    ::MapWindowPoints(flutter_view_hwnd_, parent_hwnd_, &pt, 1);
-  }
-
-  hwnd_ = ::CreateWindowExW(
-      WS_EX_TRANSPARENT | WS_EX_NOPARENTNOTIFY | WS_EX_NOACTIVATE,
-      kStageWndClass,
-      L"",
-      WS_CHILD | WS_CLIPSIBLINGS,
-      pt.x,
-      pt.y,
-      static_cast<int>(width),
-      static_cast<int>(height),
-      parent_hwnd_,
-      nullptr,
-      ::GetModuleHandleW(nullptr),
-      nullptr);
-  if (!hwnd_) return false;
+  auto create_dcomp = LoadDCompositionCreateDevice();
+  if (!create_dcomp) return false;
 
   Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
   if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi_device))) || !dxgi_device) {
-    Destroy();
     return false;
   }
   Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
   if (FAILED(dxgi_device->GetAdapter(&adapter)) || !adapter) {
-    Destroy();
     return false;
   }
   Microsoft::WRL::ComPtr<IDXGIFactory2> factory;
   if (FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))) || !factory) {
-    Destroy();
     return false;
   }
+
+  parent_hwnd_ = parent_hwnd;
+  flutter_view_hwnd_ = flutter_view_hwnd;
 
   DXGI_SWAP_CHAIN_DESC1 desc = {};
   desc.Width = width;
@@ -137,44 +77,87 @@ bool StageSwapChainWindow::EnsureCreated(HWND parent_hwnd,
   desc.Stereo = FALSE;
   desc.SampleDesc.Count = 1;
   desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-  desc.BufferCount = 2;
+  desc.BufferCount = 3;  // Triple-buffered FLIP_DISCARD eliminates drag-time Present() stalls
   desc.Scaling = DXGI_SCALING_STRETCH;
   desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-  desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+  desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
 
-  HRESULT hr = factory->CreateSwapChainForHwnd(
-      device, hwnd_, &desc, nullptr, nullptr, &swap_chain_);
+  HRESULT hr = factory->CreateSwapChainForComposition(device, &desc, nullptr, &swap_chain_);
   if (FAILED(hr) || !swap_chain_) {
-    desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
-    hr = factory->CreateSwapChainForHwnd(
-        device, hwnd_, &desc, nullptr, nullptr, &swap_chain_);
-    if (FAILED(hr) || !swap_chain_) {
-      Destroy();
-      return false;
-    }
+    Destroy();
+    return false;
   }
-  factory->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_ALT_ENTER);
 
   if (!RebuildBackBuffer(device)) {
     Destroy();
     return false;
   }
 
+  {
+    std::lock_guard<std::mutex> lock(dcomp_mutex_);
+    hr = create_dcomp(dxgi_device.Get(), IID_PPV_ARGS(&dcomp_device_));
+    if (FAILED(hr) || !dcomp_device_) {
+      Destroy();
+      return false;
+    }
+
+    // Attach topmost=TRUE target to parent_hwnd so the stage visual composites atomically
+    // inside parent_hwnd's DWM tree ABOVE FLUTTERVIEW with zero child HWND or MPO thrashing!
+    hr = dcomp_device_->CreateTargetForHwnd(parent_hwnd_, TRUE, &dcomp_target_);
+    if (FAILED(hr) || !dcomp_target_) {
+      Destroy();
+      return false;
+    }
+
+    hr = dcomp_device_->CreateVisual(&root_visual_);
+    if (FAILED(hr) || !root_visual_) {
+      Destroy();
+      return false;
+    }
+
+    hr = dcomp_device_->CreateVisual(&stage_visual_);
+    if (FAILED(hr) || !stage_visual_) {
+      Destroy();
+      return false;
+    }
+
+    POINT pt = {x, y};
+    if (flutter_view_hwnd_ && ::IsWindow(flutter_view_hwnd_)) {
+      ::MapWindowPoints(flutter_view_hwnd_, parent_hwnd_, &pt, 1);
+    }
+
+    stage_visual_->SetOffsetX(static_cast<float>(pt.x));
+    stage_visual_->SetOffsetY(static_cast<float>(pt.y));
+    const D2D_RECT_F clip = {0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)};
+    stage_visual_->SetClip(clip);
+    stage_visual_->SetContent(nullptr);  // Hidden until first frame is rendered
+
+    root_visual_->AddVisual(stage_visual_.Get(), FALSE, nullptr);
+    dcomp_target_->SetRoot(root_visual_.Get());
+    dcomp_device_->Commit();
+
+    last_x_ = pt.x;
+    last_y_ = pt.y;
+    last_win_w_ = width;
+    last_win_h_ = height;
+    last_win_vis_ = false;
+  }
+
   cur_w_ = width;
   cur_h_ = height;
   desired_w_.store(width, std::memory_order_release);
   desired_h_.store(height, std::memory_order_release);
-  last_x_ = pt.x;
-  last_y_ = pt.y;
-  last_win_w_ = width;
-  last_win_h_ = height;
-  last_win_vis_ = false;
   visible_.store(false, std::memory_order_release);
   return true;
 }
 
+void StageSwapChainWindow::SetPendingSize(uint32_t width, uint32_t height) {
+  desired_w_.store(std::clamp(width, 64u, 4096u), std::memory_order_release);
+  desired_h_.store(std::clamp(height, 64u, 4096u), std::memory_order_release);
+}
+
 void StageSwapChainWindow::SetGeometry(int x, int y, uint32_t width, uint32_t height, bool visible) {
-  if (!hwnd_ || !::IsWindow(hwnd_)) return;
+  if (!dcomp_device_ || !stage_visual_ || !swap_chain_) return;
   width = std::clamp(width, 64u, 4096u);
   height = std::clamp(height, 64u, 4096u);
 
@@ -187,13 +170,23 @@ void StageSwapChainWindow::SetGeometry(int x, int y, uint32_t width, uint32_t he
   desired_h_.store(height, std::memory_order_release);
   visible_.store(visible, std::memory_order_release);
 
-  const bool pos_changed = (pt.x != last_x_ || pt.y != last_y_ || width != last_win_w_ || height != last_win_h_);
+  std::lock_guard<std::mutex> lock(dcomp_mutex_);
+  const bool pos_changed = (pt.x != last_x_ || pt.y != last_y_);
+  const bool size_changed = (width != last_win_w_ || height != last_win_h_);
   const bool vis_changed = (visible != last_win_vis_);
-  if (pos_changed || vis_changed) {
-    UINT flags = SWP_NOACTIVATE | SWP_NOCOPYBITS;
-    if (!pos_changed) flags |= SWP_NOMOVE | SWP_NOSIZE;
-    flags |= visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
-    ::SetWindowPos(hwnd_, HWND_TOP, pt.x, pt.y, static_cast<int>(width), static_cast<int>(height), flags);
+  if (pos_changed || size_changed || vis_changed) {
+    if (pos_changed) {
+      stage_visual_->SetOffsetX(static_cast<float>(pt.x));
+      stage_visual_->SetOffsetY(static_cast<float>(pt.y));
+    }
+    if (size_changed) {
+      const D2D_RECT_F clip = {0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)};
+      stage_visual_->SetClip(clip);
+    }
+    if (vis_changed) {
+      stage_visual_->SetContent(visible ? swap_chain_.Get() : nullptr);
+    }
+    dcomp_device_->Commit();
     last_x_ = pt.x;
     last_y_ = pt.y;
     last_win_w_ = width;
@@ -204,8 +197,10 @@ void StageSwapChainWindow::SetGeometry(int x, int y, uint32_t width, uint32_t he
 
 void StageSwapChainWindow::Hide() {
   visible_.store(false, std::memory_order_release);
-  if (hwnd_ && ::IsWindow(hwnd_) && last_win_vis_) {
-    ::ShowWindow(hwnd_, SW_HIDE);
+  std::lock_guard<std::mutex> lock(dcomp_mutex_);
+  if (dcomp_device_ && stage_visual_ && last_win_vis_) {
+    stage_visual_->SetContent(nullptr);
+    dcomp_device_->Commit();
     last_win_vis_ = false;
   }
 }
@@ -214,13 +209,13 @@ bool StageSwapChainWindow::PrepareTarget(ID3D11Device* device,
                                          ID3D11DeviceContext* context,
                                          ID3D11RenderTargetView*& out_rtv,
                                          uint32_t& out_w,
-                                         uint32_t& out_h) {
+                                         uint32_t& out_h,
+                                         bool allow_hidden) {
   out_rtv = nullptr;
   out_w = 0;
   out_h = 0;
-  if (!device || !context || !swap_chain_ || !visible_.load(std::memory_order_acquire)) {
-    return false;
-  }
+  if (!device || !context || !swap_chain_) return false;
+  if (!allow_hidden && !visible_.load(std::memory_order_acquire)) return false;
 
   const uint32_t want_w = desired_w_.load(std::memory_order_acquire);
   const uint32_t want_h = desired_h_.load(std::memory_order_acquire);
@@ -252,18 +247,28 @@ void StageSwapChainWindow::Present() {
 
 void StageSwapChainWindow::Destroy() {
   visible_.store(false, std::memory_order_release);
+  {
+    std::lock_guard<std::mutex> lock(dcomp_mutex_);
+    if (stage_visual_) {
+      stage_visual_->SetContent(nullptr);
+    }
+    if (dcomp_target_) {
+      dcomp_target_->SetRoot(nullptr);
+    }
+    if (dcomp_device_) {
+      dcomp_device_->Commit();
+    }
+    stage_visual_.Reset();
+    root_visual_.Reset();
+    dcomp_target_.Reset();
+    dcomp_device_.Reset();
+    last_win_vis_ = false;
+  }
   rtv_.Reset();
   back_buffer_.Reset();
   swap_chain_.Reset();
-  if (hwnd_) {
-    if (::IsWindow(hwnd_)) {
-      ::DestroyWindow(hwnd_);
-    }
-    hwnd_ = nullptr;
-  }
   cur_w_ = 0;
   cur_h_ = 0;
-  last_win_vis_ = false;
 }
 
 }  // namespace qitide

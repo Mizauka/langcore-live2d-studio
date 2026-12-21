@@ -15,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <deque>
 #include <filesystem>
@@ -199,29 +200,46 @@ struct UiEvent {
   flutter::EncodableValue payload;
 };
 
-// Fair UI-priority mutex: prevents a 700-2700 FPS uncapped RenderLoop from starving
-// UI/HTTP method calls (loadModel/reloadModel/renderPose) via Windows SRWLock barging.
+// Fair UI-priority mutex with condition_variable wake (zero ::Sleep(1) 15.6ms OS tick stalls
+// and zero busy-wait CPU spin!): prevents uncapped RenderLoop from starving UI/HTTP method calls.
 class PriorityEngineMutex {
  public:
   void lock() {
-    ui_waiters_.fetch_add(1, std::memory_order_acq_rel);
+    {
+      std::lock_guard<std::mutex> lk(wait_mu_);
+      ++ui_waiters_;
+    }
     mu_.lock();
-    ui_waiters_.fetch_sub(1, std::memory_order_release);
   }
-  void unlock() { mu_.unlock(); }
+  void unlock() {
+    mu_.unlock();
+    bool notify = false;
+    {
+      std::lock_guard<std::mutex> lk(wait_mu_);
+      if (--ui_waiters_ == 0) notify = true;
+    }
+    if (notify) wait_cv_.notify_all();
+  }
 
   void LockRender(const std::atomic<bool>& shutting_down) {
-    while (ui_waiters_.load(std::memory_order_acquire) > 0 &&
-           !shutting_down.load(std::memory_order_acquire)) {
-      ::Sleep(1);
+    {
+      std::unique_lock<std::mutex> lk(wait_mu_);
+      if (ui_waiters_ > 0 && !shutting_down.load(std::memory_order_acquire)) {
+        wait_cv_.wait(lk, [&]() {
+          return ui_waiters_ == 0 || shutting_down.load(std::memory_order_acquire);
+        });
+      }
     }
     mu_.lock();
   }
   void UnlockRender() { mu_.unlock(); }
+  void WakeAll() { wait_cv_.notify_all(); }
 
  private:
   std::mutex mu_;
-  std::atomic<int> ui_waiters_{0};
+  std::mutex wait_mu_;
+  std::condition_variable wait_cv_;
+  int ui_waiters_ = 0;
 };
 
 struct RenderLockGuard {
@@ -280,7 +298,57 @@ struct LangRigFlutterBridge::Impl {
   std::atomic<int> target_fps{60};
   std::atomic<float> current_fps{60.0f};
   std::atomic<float> avg_render_ms{1.0f};
+  std::atomic<float> avg_deform_ms{0.0f};
+  std::atomic<float> avg_draw_ms{0.0f};
+  std::atomic<float> avg_present_ms{0.0f};
   std::atomic<bool> render_paused{false};
+
+  // Dedicated zero-contention queue for high-frequency parameter / mouse-gaze updates
+  // so 60Hz gaze or HTTP param patches never block on D3D11 rendering or stall RenderLoop!
+  std::mutex pending_params_mutex;
+  bool pending_params_dirty = false;
+  bool pending_params_reset = false;
+  std::unordered_map<std::string, float> pending_params_map;
+  bool pending_gaze_dirty = false;
+  float pending_gaze_ax = 0.0f;
+  float pending_gaze_ay = 0.0f;
+  float pending_gaze_ex = 0.0f;
+  float pending_gaze_ey = 0.0f;
+
+  void DrainPendingParamsLocked() {
+    bool has_map = false;
+    bool do_reset = false;
+    std::unordered_map<std::string, float> patch;
+    bool has_gaze = false;
+    float gax = 0.0f, gay = 0.0f, gex = 0.0f, gey = 0.0f;
+    {
+      std::lock_guard<std::mutex> lk(pending_params_mutex);
+      if (pending_params_dirty) {
+        has_map = true;
+        do_reset = pending_params_reset;
+        patch.swap(pending_params_map);
+        pending_params_dirty = false;
+        pending_params_reset = false;
+      }
+      if (pending_gaze_dirty) {
+        has_gaze = true;
+        gax = pending_gaze_ax;
+        gay = pending_gaze_ay;
+        gex = pending_gaze_ex;
+        gey = pending_gaze_ey;
+        pending_gaze_dirty = false;
+      }
+    }
+    if (has_map) {
+      rig.SetParametersPatch(patch, do_reset);
+    }
+    if (has_gaze) {
+      rig.SetParameterById(langrig::ParamId::ParamAngleX, gax);
+      rig.SetParameterById(langrig::ParamId::ParamAngleY, gay);
+      rig.SetParameterById(langrig::ParamId::ParamEyeBallX, gex);
+      rig.SetParameterById(langrig::ParamId::ParamEyeBallY, gey);
+    }
+  }
 
   // Render-thread -> UI-thread MethodChannel event queue
   std::mutex ui_events_mutex;
@@ -467,8 +535,11 @@ struct LangRigFlutterBridge::Impl {
     const double trackedTotalMB = std::round((engineOwnedMB + bridgeOwnedMB) * 100.0) / 100.0;
 
     j["stageSurfacesMB"] = toMB(stageBytes);
-    j["stageSurfaceCount"] = (nativeStageBytes > 0 ? 2 : 0) + (flutterStageBytes > 0 ? kStageSurfaceCount : 0);
+    j["stageSurfaceCount"] = (nativeStageBytes > 0 ? 3 : 0) + (flutterStageBytes > 0 ? kStageSurfaceCount : 0);
     j["nativeStageActive"] = native_stage.IsActive();
+    j["deformMs"] = std::round(avg_deform_ms.load(std::memory_order_relaxed) * 100.0) / 100.0;
+    j["drawMs"] = std::round(avg_draw_ms.load(std::memory_order_relaxed) * 100.0) / 100.0;
+    j["presentMs"] = std::round(avg_present_ms.load(std::memory_order_relaxed) * 100.0) / 100.0;
     j["stageWidth"] = target_width;
     j["stageHeight"] = target_height;
     j["spoutTextureMB"] = toMB(spoutBytes);
@@ -524,7 +595,8 @@ struct LangRigFlutterBridge::Impl {
   void RenderOutputsLocked(float dt,
                            bool render_stage = true,
                            bool force_stage_present = false,
-                           bool allow_native_stage = true) {
+                           bool allow_native_stage = true,
+                           bool allow_hidden_native = false) {
     if (shutting_down.load(std::memory_order_acquire) || !d3d_device ||
         !d3d_context || texture_id < 0) {
       return;
@@ -538,7 +610,8 @@ struct LangRigFlutterBridge::Impl {
       return;
     }
 
-    bool use_native_stage = render_stage && allow_native_stage && native_stage.IsActive();
+    bool use_native_stage = render_stage && allow_native_stage &&
+                            (allow_hidden_native ? native_stage.IsCreated() : native_stage.IsActive());
     ID3D11RenderTargetView* native_rtv = nullptr;
     ComPtr<ID3D11Texture2D> back_tex;
     ComPtr<ID3D11RenderTargetView> flutter_stage_rtv;
@@ -548,7 +621,8 @@ struct LangRigFlutterBridge::Impl {
     uint32_t stage_h = 0;
 
     if (use_native_stage) {
-      if (native_stage.PrepareTarget(d3d_device.Get(), d3d_context.Get(), native_rtv, stage_w, stage_h)) {
+      if (native_stage.PrepareTarget(d3d_device.Get(), d3d_context.Get(), native_rtv, stage_w, stage_h,
+                                     allow_hidden_native)) {
         stage_rtv = native_rtv;
         if (stage_w != target_width || stage_h != target_height) {
           target_width = stage_w;
@@ -582,13 +656,27 @@ struct LangRigFlutterBridge::Impl {
     }
     if (!render_stage && !need_spout && !need_obs_win) return;
 
+    static const double kQpcToMs = []() {
+      LARGE_INTEGER f = {};
+      ::QueryPerformanceFrequency(&f);
+      return 1000.0 / static_cast<double>(f.QuadPart > 0 ? f.QuadPart : 1);
+    }();
+    LARGE_INTEGER t0 = {}, t1 = {}, t2 = {}, t3 = {};
+    ::QueryPerformanceCounter(&t0);
+
     // Step physics + vertex deformation ONCE upfront!
     if (!rig.StepAndDeform(dt)) return;
+    ::QueryPerformanceCounter(&t1);
+    const float deform_ms = static_cast<float>((t1.QuadPart - t0.QuadPart) * kQpcToMs);
+    avg_deform_ms.store(avg_deform_ms.load(std::memory_order_relaxed) * 0.85f + deform_ms * 0.15f,
+                        std::memory_order_relaxed);
 
     // Dirty-Frame Zero-Submit Skip: when avatar & view are 100% unchanged and no OBS outputs need
     // fresh frames, skip D3D11 drawing & Present/MarkTextureFrameAvailable completely (~0.03% CPU)!
     if (!force_stage_present && !stage_force_present && !rig.LastFrameVisualChanged() &&
         !need_spout && !need_obs_win) {
+      avg_draw_ms.store(avg_draw_ms.load(std::memory_order_relaxed) * 0.85f, std::memory_order_relaxed);
+      avg_present_ms.store(avg_present_ms.load(std::memory_order_relaxed) * 0.85f, std::memory_order_relaxed);
       return;
     }
 
@@ -674,8 +762,9 @@ struct LangRigFlutterBridge::Impl {
           });
     }
 
+    ::QueryPerformanceCounter(&t2);
     if (stage_rendered && use_native_stage) {
-      // Direct hardware FLIP_DISCARD Present (~0.03ms CPU) — NEVER wakes Flutter Raster thread!
+      // DirectComposition triple-buffered FLIP_DISCARD Present (~0.03ms CPU) — NEVER wakes Flutter Raster!
       ID3D11RenderTargetView* null_rtv = nullptr;
       d3d_context->OMSetRenderTargets(1, &null_rtv, nullptr);
       native_stage.Present();
@@ -691,6 +780,13 @@ struct LangRigFlutterBridge::Impl {
     } else if (spout_rendered || need_obs_win) {
       d3d_context->Flush();
     }
+    ::QueryPerformanceCounter(&t3);
+    const float draw_ms = static_cast<float>((t2.QuadPart - t1.QuadPart) * kQpcToMs);
+    const float pres_ms = static_cast<float>((t3.QuadPart - t2.QuadPart) * kQpcToMs);
+    avg_draw_ms.store(avg_draw_ms.load(std::memory_order_relaxed) * 0.85f + draw_ms * 0.15f,
+                      std::memory_order_relaxed);
+    avg_present_ms.store(avg_present_ms.load(std::memory_order_relaxed) * 0.85f + pres_ms * 0.15f,
+                         std::memory_order_relaxed);
   }
 
   void RenderLoop() {
@@ -749,6 +845,8 @@ struct LangRigFlutterBridge::Impl {
       {
         RenderLockGuard lock(engine_mutex, shutting_down);
         if (shutting_down.load(std::memory_order_acquire)) break;
+
+        DrainPendingParamsLocked();
 
         if (rig.CheckHotReload()) {
           hot_reloaded = true;
@@ -883,6 +981,7 @@ struct LangRigFlutterBridge::Impl {
 
   void StopRenderThread() {
     render_running.store(false, std::memory_order_release);
+    engine_mutex.WakeAll();
     if (render_thread.joinable()) {
       render_thread.join();
     }
@@ -1061,27 +1160,33 @@ struct LangRigFlutterBridge::Impl {
       if (d3d_device && hwnd && ::IsWindow(hwnd)) {
         if (visible) {
           bool created = false;
+          const bool was_active = native_stage.IsActive();
           {
             std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
             stage_dark_theme = dark;
             created = native_stage.EnsureCreated(
                 hwnd, flutter_view_hwnd, d3d_device.Get(), x, y, w, h);
+            if (created) {
+              // Render first frame into DirectComposition swap chain BEFORE committing SetContent
+              // so revealing or resizing the stage never shows a blank/stale frame!
+              native_stage.SetPendingSize(w, h);
+              stage_force_present = true;
+              rig.MarkVisualDirty();
+              RenderOutputsLocked(1e-5f, /*render_stage=*/true, /*force_stage_present=*/true,
+                                  /*allow_native_stage=*/true, /*allow_hidden_native=*/!was_active);
+            }
           }
           if (created) {
-            // Update child HWND position & show on UI thread (outside engine_mutex to prevent deadlock)
             native_stage.SetGeometry(x, y, w, h, true);
-            std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
-            stage_force_present = true;
-            rig.MarkVisualDirty();
-            RenderOutputsLocked(1e-5f, /*render_stage=*/true, /*force_stage_present=*/true, /*allow_native_stage=*/true);
-            // Release unused Flutter shared surfaces while native SwapChain owns presentation (~9.4MB saved!)
+            // Release unused Flutter shared surfaces while DComp SwapChain owns presentation (~9.4MB saved!)
             if (shared_surface.texture) {
+              std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
               ReleaseFlutterSharedSurfacesLocked();
               rig.TrimDxgiDevice();
             }
           }
         } else {
-          // Seamless fallback to Flutter Texture BEFORE hiding native child HWND (zero black flash!)
+          // Seamless fallback to Flutter Texture BEFORE hiding DirectComposition visual (zero black flash!)
           {
             std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
             stage_dark_theme = dark;
@@ -1216,20 +1321,41 @@ struct LangRigFlutterBridge::Impl {
       return;
     }
 
+    if (method == "setGazeParams") {
+      // Zero-JSON, zero-engine_mutex-contention fast path for 60Hz mouse gaze!
+      const float ax = static_cast<float>(GetMapDouble(args, "angleX", 0.0));
+      const float ay = static_cast<float>(GetMapDouble(args, "angleY", 0.0));
+      const float ex = static_cast<float>(GetMapDouble(args, "eyeBallX", 0.0));
+      const float ey = static_cast<float>(GetMapDouble(args, "eyeBallY", 0.0));
+      {
+        std::lock_guard<std::mutex> lk(pending_params_mutex);
+        pending_gaze_ax = ax;
+        pending_gaze_ay = ay;
+        pending_gaze_ex = ex;
+        pending_gaze_ey = ey;
+        pending_gaze_dirty = true;
+      }
+      result->Success(flutter::EncodableValue(true));
+      return;
+    }
+
     if (method == "setParams") {
       const std::string params_str = GetMapString(args, "paramsJson", "{}");
       const bool reset_others = GetMapBool(args, "resetOthers", false);
       json pj = json::parse(params_str, nullptr, false);
       if (pj.is_object()) {
-        std::unordered_map<std::string, float> patch;
-        patch.reserve(pj.size());
+        std::lock_guard<std::mutex> lk(pending_params_mutex);
+        if (reset_others) {
+          pending_params_map.clear();
+          pending_params_reset = true;
+          pending_gaze_dirty = false;
+        }
         for (auto it = pj.begin(); it != pj.end(); ++it) {
           if (it.value().is_number()) {
-            patch[it.key()] = it.value().get<float>();
+            pending_params_map[it.key()] = it.value().get<float>();
           }
         }
-        std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
-        rig.SetParametersPatch(patch, reset_others);
+        pending_params_dirty = true;
       }
       result->Success(flutter::EncodableValue(true));
       return;
@@ -1237,6 +1363,7 @@ struct LangRigFlutterBridge::Impl {
 
     if (method == "setExpression") {
       std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+      DrainPendingParamsLocked();
       rig.SetExpression(GetMapString(args, "id", "default"));
       result->Success(flutter::EncodableValue(true));
       return;
@@ -1519,6 +1646,7 @@ struct LangRigFlutterBridge::Impl {
 
     if (method == "captureObsFramePng") {
       std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+      DrainPendingParamsLocked();
       const uint32_t w = static_cast<uint32_t>(
           std::clamp(GetMapInt(args, "width", static_cast<int>(obs_cfg.width)),
                      64, 2560));

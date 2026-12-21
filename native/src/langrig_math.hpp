@@ -20,21 +20,63 @@ inline constexpr float kCrownDepthX = 0.38f;
 inline constexpr float kCrownDepthY = 0.68f;
 inline constexpr float kCrownPerspective = 0.048f;
 
-// Basic math
-float ClampF(float v, float lo, float hi);
-float Clamp01(float v);
-float SmoothStep01(float edge0, float edge1, float x);
+// Basic math (inlined in header to eliminate >100k cross-TU calls/frame in DeformPart)
+inline float ClampF(float v, float lo, float hi) {
+  if (!(v == v)) return (lo <= 0.0f && hi >= 0.0f) ? 0.0f : lo;
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+inline float Clamp01(float v) {
+  return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : (!(v == v) ? 0.0f : v));
+}
+inline float SmoothStep01(float edge0, float edge1, float x) {
+  const float denom = edge1 - edge0;
+  const float t = Clamp01((x - edge0) / (std::fabs(denom) > 1e-6f ? denom : 1e-6f));
+  return t * t * (3.0f - 2.0f * t);
+}
 float SoftClamp(float value, float limit, float kneeRatio = 0.68f);
 
-// Bezier warps
-void EvalCubicWarpDelta(
+// Bezier warps (inlined for auto-vectorization & zero cross-TU call overhead)
+inline void EvalCubicWarpDelta(
     float u,
     float v,
     const std::array<float, 16>& gridDx,
     const std::array<float, 16>& gridDy,
     float& outDx,
-    float& outDy);
-float EvalBezierPath1D(float u, float p0, float p1, float p2, float p3);
+    float& outDy) {
+  const float su = 1.0f - u;
+  const float su2 = su * su;
+  const float u2 = u * u;
+  const float bu0 = su2 * su;
+  const float bu1 = 3.0f * su2 * u;
+  const float bu2 = 3.0f * su * u2;
+  const float bu3 = u2 * u;
+
+  const float sv = 1.0f - v;
+  const float sv2 = sv * sv;
+  const float v2 = v * v;
+  const float bv0 = sv2 * sv;
+  const float bv1 = 3.0f * sv2 * v;
+  const float bv2 = 3.0f * sv * v2;
+  const float bv3 = v2 * v;
+
+  outDx =
+      bv0 * (bu0 * gridDx[0] + bu1 * gridDx[1] + bu2 * gridDx[2] + bu3 * gridDx[3]) +
+      bv1 * (bu0 * gridDx[4] + bu1 * gridDx[5] + bu2 * gridDx[6] + bu3 * gridDx[7]) +
+      bv2 * (bu0 * gridDx[8] + bu1 * gridDx[9] + bu2 * gridDx[10] + bu3 * gridDx[11]) +
+      bv3 * (bu0 * gridDx[12] + bu1 * gridDx[13] + bu2 * gridDx[14] + bu3 * gridDx[15]);
+  outDy =
+      bv0 * (bu0 * gridDy[0] + bu1 * gridDy[1] + bu2 * gridDy[2] + bu3 * gridDy[3]) +
+      bv1 * (bu0 * gridDy[4] + bu1 * gridDy[5] + bu2 * gridDy[6] + bu3 * gridDy[7]) +
+      bv2 * (bu0 * gridDy[8] + bu1 * gridDy[9] + bu2 * gridDy[10] + bu3 * gridDy[11]) +
+      bv3 * (bu0 * gridDy[12] + bu1 * gridDy[13] + bu2 * gridDy[14] + bu3 * gridDy[15]);
+}
+
+inline float EvalBezierPath1D(float u, float p0, float p1, float p2, float p3) {
+  const float s = 1.0f - u;
+  const float s2 = s * s;
+  const float t2 = u * u;
+  return s2 * s * p0 + 3.0f * s2 * u * p1 + 3.0f * s * t2 * p2 + t2 * u * p3;
+}
 
 // Part role classification & hashes
 struct ClassifiedPart {
@@ -54,7 +96,25 @@ ClassifiedPart ClassifyPartRole(const PartMeta& meta);
 bool IsHeadAttachedRole(PartRole role);
 bool IsHead9AxisEligiblePart(const PartMeta& meta);
 float HashIdToPhase(std::string_view id);
-HairKind HairKindOf(PartRole role);
+inline HairKind HairKindOf(PartRole role) {
+  switch (role) {
+    case PartRole::HAIR_BANGS:
+    case PartRole::CAT_EAR:
+      return HairKind::BANGS;
+    case PartRole::HAIR_SIDE:
+      return HairKind::SIDE;
+    case PartRole::BACK_HAIR_WARP:
+    case PartRole::HAIR_BACK_STRAND:
+      return HairKind::BACK;
+    case PartRole::AHOGE:
+    case PartRole::HEAD_FIN:
+    case PartRole::MAID_HEADDRESS:
+    case PartRole::PROP_HEAD:
+      return HairKind::HEADWEAR;
+    default:
+      return HairKind::NONE;
+  }
+}
 
 // Hair roots
 struct HairRootBand {
@@ -382,6 +442,22 @@ struct FaceProfile {
   float right = 0.5f;
 };
 
+struct SkullFaceCorrRow {
+  float l0 = 0.0f;
+  float r0 = 0.0f;
+  float cL = 0.0f;
+  float cR = 0.0f;
+};
+
+struct SkullFrameCache {
+  bool hairValid = false;
+  BlendedHairGrid hairGrids[4];  // indexed by static_cast<int>(HairKind) - 1 (BANGS, SIDE, BACK, HEADWEAR)
+  bool faceCorrValid[3] = {false, false, false};  // 0=FACE_BASE/EXTRA, 1=BLUSH, 2=EAR
+  float faceCorrV0 = 0.0f;
+  float faceCorrInvStep = 50.0f;
+  std::vector<SkullFaceCorrRow> faceCorrRows[3];
+};
+
 class SkullSurface {
  public:
   float chin = 1.0f;
@@ -391,6 +467,7 @@ class SkullSurface {
   float x = 0.0f;
   float y = 0.0f;
   const FaceProfile* profile = nullptr;
+  const SkullFrameCache* frameCache = nullptr;
   float pivotU = 0.0f;
   float neckU = 0.0f;
   float neckV = 0.0f;
@@ -407,6 +484,8 @@ class SkullSurface {
       float pitch,
       float turnRad,
       float turnSqueeze);
+  // Populates read-only per-frame hair & face-contour LUTs AFTER crownSeal/profile/pivotU/neckU/neckV are set.
+  void PrepareFrameCache(SkullFrameCache& cache, bool buildBlush = true, bool buildEar = false);
   float StrandWeight(float px, float py) const;
   void Project(float px, float py, PartRole role, bool feature);
 
@@ -416,12 +495,29 @@ class SkullSurface {
   float c_ = 1.0f;
   float s_ = 0.0f;
   float size_ = 1.0f;
+  float invSize_ = 1.0f;
+  float cInvSize_ = 1.0f;
+  float sInvSize_ = 0.0f;
   float sinX_ = 0.0f;
   float cosX_ = 1.0f;
   float sinY_ = 0.0f;
   float cosY_ = 1.0f;
   float yaw_ = 0.0f;
   float pitch_ = 0.0f;
+  float invChin_ = 1.0f;
+  float up_ = 0.0f;
+  float down_ = 0.0f;
+  float turnAbs_ = 0.0f;
+  float turnSign_ = 0.0f;
+  float cosXm1_ = 0.0f;
+  float cosYm1_ = 0.0f;
+  float tilt_ = 0.0f;
+  float eyeSwayM1_ = 0.0f;
+  float mouthSwayM1_ = 0.0f;
+  float noseSwayM1_ = 0.0f;
+  float chinLiftCoeff_ = 0.0f;
+  float foreshortenNonEye_ = 0.0f;
+  float duPinchCoeff_ = 0.0f;
   float du_ = 0.0f;
   float dv_ = 0.0f;
   bool hasAnchor_ = false;

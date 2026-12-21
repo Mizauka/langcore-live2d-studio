@@ -495,5 +495,88 @@ inline void HairKeyformOffset(
   outDv = (1.0f - t) * p * pitched + t * p * bothV;
 }
 
+// Per-frame pre-blended 13x11 hair keyform grid (mathematically identical to HairKeyformOffset,
+// computed ONCE per frame in ~1.5us so every hair vertex does 1 bilinear lookup instead of 4!).
+struct BlendedHairGrid {
+  float du[hair_detail::kNu * hair_detail::kNv]{};
+  float dv[hair_detail::kNu * hair_detail::kNv]{};
+  float sg = 1.0f;
+  float domeScale = 0.0f;  // sg * t when dome is present, else 0
+  bool hasDome = false;
+};
+
+inline void BuildBlendedHairGrid(HairKind kind, float yaw, float pitch, BlendedHairGrid& out) {
+  const auto& k = hair_detail::GetHairKeyforms(kind);
+  const float t = std::min(1.0f, std::fabs(yaw));
+  const float sg = yaw < 0.0f ? -1.0f : 1.0f;
+  const float p = std::min(1.0f, std::fabs(pitch));
+  const bool up = pitch >= 0.0f;
+  const float* upDown = up ? k.up : k.down;
+  const float* turnUpDownU = up ? k.turnUpU : k.turnDownU;
+  const float* turnUpDownV = up ? k.turnUpV : k.turnDownV;
+
+  out.sg = sg;
+  out.hasDome = k.dome.present;
+  out.domeScale = k.dome.present ? (sg * t) : 0.0f;
+
+  const float wTurnU = k.dome.present ? (-sg * t * p * 0.01f) : (sg * t * (1.0f - p) * 0.01f);
+  const float wBothU = sg * t * p * 0.01f;
+  const float wPitchV = (1.0f - t) * p * 0.01f;
+  const float wBothV = t * p * 0.01f;
+
+  constexpr int kCenterCol = hair_detail::kHalf - 1;  // col 6 => u = 0.0
+  for (int row = 0; row < hair_detail::kNv; ++row) {
+    const int rowBase = row * hair_detail::kNu;
+    const int halfBase = row * hair_detail::kHalf;
+    for (int col = 0; col < hair_detail::kNu; ++col) {
+      const int idx = rowBase + col;
+      const int absCol = col >= kCenterCol ? (col - kCenterCol) : (kCenterCol - col);
+      out.du[idx] = wTurnU * k.turn[idx] + wBothU * turnUpDownU[idx];
+      out.dv[idx] = wPitchV * upDown[halfBase + absCol] + wBothV * turnUpDownV[idx];
+    }
+  }
+}
+
+inline void SampleBlendedHairGrid(
+    HairKind kind,
+    const BlendedHairGrid& g,
+    float u,
+    float v,
+    float& outDu,
+    float& outDv,
+    bool onLimb = false) {
+  constexpr float kInvStep = 1.0f / hair_detail::kStep;
+  const float x = (u * g.sg - hair_detail::kU0) * kInvStep;
+  const float y = (v - hair_detail::kV0) * kInvStep;
+  const float fx = std::clamp(x, 0.0f, static_cast<float>(hair_detail::kNu) - 1.0001f);
+  const float fy = std::clamp(y, 0.0f, static_cast<float>(hair_detail::kNv) - 1.0001f);
+  const int i = static_cast<int>(fx);  // fx >= 0 so truncation == floor
+  const int j = static_cast<int>(fy);
+  const float a = fx - static_cast<float>(i);
+  const float b = fy - static_cast<float>(j);
+  const float omA = 1.0f - a;
+  const float omB = 1.0f - b;
+  const float w00 = omA * omB;
+  const float w10 = a * omB;
+  const float w01 = omA * b;
+  const float w11 = a * b;
+  const int idx00 = j * hair_detail::kNu + i;
+  const int idx01 = idx00 + hair_detail::kNu;
+
+  float du = g.du[idx00] * w00 + g.du[idx00 + 1] * w10 + g.du[idx01] * w01 + g.du[idx01 + 1] * w11;
+  const float dv = g.dv[idx00] * w00 + g.dv[idx00 + 1] * w10 + g.dv[idx01] * w01 + g.dv[idx01 + 1] * w11;
+
+  if (g.hasDome) {
+    float domeArgU = u * g.sg;
+    if (onLimb) {
+      domeArgU = domeArgU > 0.0f ? 1000.0f : (domeArgU < 0.0f ? -1000.0f : 0.0f);
+    }
+    const auto& k = hair_detail::GetHairKeyforms(kind);
+    du += g.domeScale * hair_detail::DomeTurn(k.dome, domeArgU, v);
+  }
+  outDu = du;
+  outDv = dv;
+}
+
 }  // namespace langrig
 
