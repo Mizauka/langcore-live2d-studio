@@ -397,9 +397,253 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
     }
   }
 
-  // Source PSD artwork file (standard human-editable LangRig v1 format)
   if (j.contains("sourcePsd") && j["sourcePsd"].is_string()) {
     out.sourcePsd = j["sourcePsd"].get<std::string>();
+  }
+
+  // Optional Spine-compatible skeleton (bones, IK, transform constraints, slots, skins, clips)
+  if (j.contains("skeleton") && j["skeleton"].is_object()) {
+    const auto& sk = j["skeleton"];
+    auto parseInherit = [](const std::string& s) -> BoneInheritMode {
+      if (s == "onlyTranslation") return BoneInheritMode::OnlyTranslation;
+      if (s == "noRotationOrReflection") return BoneInheritMode::NoRotationOrReflection;
+      if (s == "noScale") return BoneInheritMode::NoScale;
+      if (s == "noScaleOrReflection") return BoneInheritMode::NoScaleOrReflection;
+      return BoneInheritMode::Normal;
+    };
+    auto parseChannel = [](const std::string& s) -> BoneChannel {
+      if (s == "x" || s == "translateX") return BoneChannel::X;
+      if (s == "y" || s == "translateY") return BoneChannel::Y;
+      if (s == "scaleX") return BoneChannel::ScaleX;
+      if (s == "scaleY") return BoneChannel::ScaleY;
+      if (s == "shearX") return BoneChannel::ShearX;
+      if (s == "shearY") return BoneChannel::ShearY;
+      return BoneChannel::Rotation;
+    };
+    auto parseKeys = [](const json& arr) -> std::vector<ScalarKeyframe> {
+      std::vector<ScalarKeyframe> outKeys;
+      if (!arr.is_array()) return outKeys;
+      outKeys.reserve(arr.size());
+      for (const auto& k : arr) {
+        if (!k.is_object()) continue;
+        ScalarKeyframe kf;
+        kf.t = k.value("t", k.value("time", 0.0f));
+        kf.v = k.value("v", k.value("value", 0.0f));
+        if (k.contains("curve")) {
+          if (k["curve"].is_string()) {
+            const std::string cs = k["curve"].get<std::string>();
+            if (cs == "stepped") kf.curve = KeyCurveType::Stepped;
+            else if (cs == "easeInOut" || cs == "smooth") kf.curve = KeyCurveType::EaseInOut;
+          } else if (k["curve"].is_array() && k["curve"].size() >= 4) {
+            kf.curve = KeyCurveType::Bezier;
+            kf.cx1 = k["curve"][0].get<float>();
+            kf.cy1 = k["curve"][1].get<float>();
+            kf.cx2 = k["curve"][2].get<float>();
+            kf.cy2 = k["curve"][3].get<float>();
+          }
+        }
+        outKeys.push_back(kf);
+      }
+      std::stable_sort(outKeys.begin(), outKeys.end(),
+                       [](const auto& a, const auto& b) { return a.t < b.t; });
+      return outKeys;
+    };
+
+    if (sk.contains("bones") && sk["bones"].is_array()) {
+      for (const auto& bj : sk["bones"]) {
+        if (!bj.is_object() || !bj.contains("id")) continue;
+        BoneDef bd;
+        bd.id = bj.value("id", "");
+        bd.parent = bj.value("parent", "");
+        bd.x = bj.value("x", 0.0f);
+        bd.y = bj.value("y", 0.0f);
+        bd.rotation = bj.value("rotation", 0.0f);
+        bd.scaleX = bj.value("scaleX", 1.0f);
+        bd.scaleY = bj.value("scaleY", 1.0f);
+        bd.shearX = bj.value("shearX", 0.0f);
+        bd.shearY = bj.value("shearY", 0.0f);
+        bd.length = bj.value("length", 0.0f);
+        bd.inherit = parseInherit(bj.value("inherit", "normal"));
+        if (bj.contains("paramBindings") && bj["paramBindings"].is_array()) {
+          for (const auto& pbj : bj["paramBindings"]) {
+            if (!pbj.is_object()) continue;
+            auto pid = ParamIdFromName(pbj.value("param", ""));
+            if (!pid) continue;
+            BoneParamBinding pb;
+            pb.param = *pid;
+            pb.channel = parseChannel(pbj.value("channel", "rotation"));
+            pb.scale = pbj.value("scale", 1.0f);
+            pb.offset = pbj.value("offset", 0.0f);
+            if (pbj.contains("min") && pbj["min"].is_number()) {
+              pb.minVal = pbj["min"].get<float>();
+              pb.clamp = true;
+            }
+            if (pbj.contains("max") && pbj["max"].is_number()) {
+              pb.maxVal = pbj["max"].get<float>();
+              pb.clamp = true;
+            }
+            bd.paramBindings.push_back(pb);
+          }
+        }
+        if (!bd.id.empty()) out.skeleton.bones.push_back(std::move(bd));
+      }
+    }
+
+    if (sk.contains("ikConstraints") && sk["ikConstraints"].is_array()) {
+      for (const auto& ij : sk["ikConstraints"]) {
+        if (!ij.is_object()) continue;
+        IkConstraintDef ik;
+        ik.id = ij.value("id", "");
+        if (ij.contains("bones") && ij["bones"].is_array()) {
+          for (const auto& b : ij["bones"]) {
+            if (b.is_string()) ik.bones.push_back(b.get<std::string>());
+          }
+        }
+        ik.target = ij.value("target", "");
+        ik.bendDirection = ij.value("bendDirection", 1) >= 0 ? 1 : -1;
+        ik.mix = Clamp01(ij.value("mix", 1.0f));
+        ik.softness = std::max(0.0f, ij.value("softness", 0.0f));
+        ik.compress = ij.value("compress", false);
+        ik.stretch = ij.value("stretch", false);
+        ik.uniform = ij.value("uniform", false);
+        ik.order = ij.value("order", 0);
+        if (!ik.bones.empty() && !ik.target.empty()) {
+          out.skeleton.ikConstraints.push_back(std::move(ik));
+        }
+      }
+    }
+
+    if (sk.contains("transformConstraints") && sk["transformConstraints"].is_array()) {
+      for (const auto& tj : sk["transformConstraints"]) {
+        if (!tj.is_object()) continue;
+        TransformConstraintDef tc;
+        tc.id = tj.value("id", "");
+        if (tj.contains("bones") && tj["bones"].is_array()) {
+          for (const auto& b : tj["bones"]) {
+            if (b.is_string()) tc.bones.push_back(b.get<std::string>());
+          }
+        }
+        tc.target = tj.value("target", "");
+        tc.rotateMix = Clamp01(tj.value("rotateMix", 0.0f));
+        tc.translateMix = Clamp01(tj.value("translateMix", 0.0f));
+        tc.scaleMix = Clamp01(tj.value("scaleMix", 0.0f));
+        tc.shearMix = Clamp01(tj.value("shearMix", 0.0f));
+        tc.offsetRotation = tj.value("offsetRotation", 0.0f);
+        tc.offsetX = tj.value("offsetX", 0.0f);
+        tc.offsetY = tj.value("offsetY", 0.0f);
+        tc.offsetScaleX = tj.value("offsetScaleX", 0.0f);
+        tc.offsetScaleY = tj.value("offsetScaleY", 0.0f);
+        tc.offsetShearY = tj.value("offsetShearY", 0.0f);
+        tc.local = tj.value("local", false);
+        tc.relative = tj.value("relative", false);
+        tc.order = tj.value("order", 0);
+        if (!tc.bones.empty() && !tc.target.empty()) {
+          out.skeleton.transformConstraints.push_back(std::move(tc));
+        }
+      }
+    }
+
+    if (sk.contains("slots") && sk["slots"].is_array()) {
+      for (const auto& sj : sk["slots"]) {
+        if (!sj.is_object() || !sj.contains("id")) continue;
+        SlotDef sd;
+        sd.id = sj.value("id", "");
+        sd.bone = sj.value("bone", "");
+        sd.defaultAttachment = sj.value("default", sj.value("attachment", ""));
+        if (sj.contains("attachments") && sj["attachments"].is_array()) {
+          for (const auto& a : sj["attachments"]) {
+            if (a.is_string()) sd.attachments.push_back(a.get<std::string>());
+          }
+        }
+        if (!sd.id.empty()) out.skeleton.slots.push_back(std::move(sd));
+      }
+    }
+
+    if (sk.contains("skins")) {
+      if (sk["skins"].is_object()) {
+        for (auto it = sk["skins"].begin(); it != sk["skins"].end(); ++it) {
+          if (!it.value().is_object()) continue;
+          SkinDef skd;
+          skd.id = it.key();
+          skd.name = it.key();
+          for (auto sit = it.value().begin(); sit != it.value().end(); ++sit) {
+            if (sit.value().is_string()) skd.slotAttachments[sit.key()] = sit.value().get<std::string>();
+            else if (sit.value().is_null()) skd.slotAttachments[sit.key()] = "";
+          }
+          out.skeleton.skins.push_back(std::move(skd));
+        }
+      } else if (sk["skins"].is_array()) {
+        for (const auto& skj : sk["skins"]) {
+          if (!skj.is_object() || !skj.contains("id")) continue;
+          SkinDef skd;
+          skd.id = skj.value("id", "");
+          skd.name = skj.value("name", skd.id);
+          if (skj.contains("slots") && skj["slots"].is_object()) {
+            for (auto sit = skj["slots"].begin(); sit != skj["slots"].end(); ++sit) {
+              if (sit.value().is_string()) skd.slotAttachments[sit.key()] = sit.value().get<std::string>();
+              else if (sit.value().is_null()) skd.slotAttachments[sit.key()] = "";
+            }
+          }
+          if (!skd.id.empty()) out.skeleton.skins.push_back(std::move(skd));
+        }
+      }
+    }
+    out.skeleton.defaultSkin = sk.value("defaultSkin", "");
+
+    if (sk.contains("clips") && sk["clips"].is_array()) {
+      for (const auto& cj : sk["clips"]) {
+        if (!cj.is_object() || !cj.contains("id")) continue;
+        SkeletonClipDef cl;
+        cl.id = cj.value("id", "");
+        cl.name = cj.value("name", cl.id);
+        cl.duration = std::max(0.01f, cj.value("duration", 1.0f));
+        cl.loop = cj.value("loop", true);
+        if (cj.contains("bones") && cj["bones"].is_object()) {
+          for (auto it = cj["bones"].begin(); it != cj["bones"].end(); ++it) {
+            if (!it.value().is_object()) continue;
+            BoneClipTrack bt;
+            bt.boneId = it.key();
+            bt.rotate = parseKeys(it.value().value("rotate", json::array()));
+            bt.translateX = parseKeys(it.value().value("translateX", json::array()));
+            bt.translateY = parseKeys(it.value().value("translateY", json::array()));
+            bt.scaleX = parseKeys(it.value().value("scaleX", json::array()));
+            bt.scaleY = parseKeys(it.value().value("scaleY", json::array()));
+            bt.shearX = parseKeys(it.value().value("shearX", json::array()));
+            bt.shearY = parseKeys(it.value().value("shearY", json::array()));
+            cl.boneTracks.push_back(std::move(bt));
+          }
+        }
+        if (cj.contains("slots") && cj["slots"].is_object()) {
+          for (auto it = cj["slots"].begin(); it != cj["slots"].end(); ++it) {
+            if (!it.value().is_array()) continue;
+            SlotClipTrack st;
+            st.slotId = it.key();
+            for (const auto& fk : it.value()) {
+              if (!fk.is_object()) continue;
+              SlotKeyframe sf;
+              sf.t = fk.value("t", fk.value("time", 0.0f));
+              if (fk.contains("attachment") && fk["attachment"].is_string()) {
+                sf.attachment = fk["attachment"].get<std::string>();
+              }
+              st.frames.push_back(std::move(sf));
+            }
+            cl.slotTracks.push_back(std::move(st));
+          }
+        }
+        if (cj.contains("params") && cj["params"].is_object()) {
+          for (auto it = cj["params"].begin(); it != cj["params"].end(); ++it) {
+            auto pid = ParamIdFromName(it.key());
+            if (!pid) continue;
+            ParamClipTrack pt;
+            pt.param = *pid;
+            pt.frames = parseKeys(it.value());
+            if (!pt.frames.empty()) cl.paramTracks.push_back(std::move(pt));
+          }
+        }
+        if (!cl.id.empty()) out.skeleton.clips.push_back(std::move(cl));
+      }
+    }
+    out.skeleton.present = !out.skeleton.bones.empty();
   }
 
   // Head 9-axis (external ref or inline)
@@ -476,6 +720,69 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
     pm.overBangs = pj.value("overBangs", true);
     pm.glowOverlay = pj.value("glowOverlay", false);
     pm.glowPhase = pj.value("glowPhase", 0.0f);
+
+    // Optional Spine-compatible bone attachment, slot/attachment membership, skinning & custom mesh
+    pm.bone = pj.value("bone", "");
+    pm.slot = pj.value("slot", "");
+    pm.attachment = pj.value("attachment", "");
+    if (pj.contains("skinning") && pj["skinning"].is_object()) {
+      const auto& sj = pj["skinning"];
+      PartSkinningSpec ss;
+      ss.mode = sj.value("mode", "");
+      ss.bone = sj.value("bone", pm.bone);
+      ss.falloff = ClampF(sj.value("falloff", 1.25f), 0.25f, 4.0f);
+      ss.hybrid = sj.value("hybrid", true);
+      if (sj.contains("bones") && sj["bones"].is_array()) {
+        for (const auto& b : sj["bones"]) {
+          if (b.is_string()) ss.bones.push_back(b.get<std::string>());
+        }
+      }
+      if (sj.contains("vertices") && sj["vertices"].is_array()) {
+        ss.explicitVerts.reserve(sj["vertices"].size());
+        for (const auto& vj : sj["vertices"]) {
+          VertexSkinInfluence4 inf;
+          if (vj.is_array()) {
+            // Compact array of [boneIdx, localX, localY, weight] tuples (up to 4)
+            const size_t kMax = std::min<size_t>(4, vj.size());
+            for (size_t k = 0; k < kMax; ++k) {
+              if (vj[k].is_array() && vj[k].size() >= 4) {
+                inf.boneIdx[k] = static_cast<uint16_t>(std::max(0, vj[k][0].get<int>()));
+                inf.localX[k] = vj[k][1].get<float>();
+                inf.localY[k] = vj[k][2].get<float>();
+                inf.weight[k] = vj[k][3].get<float>();
+              }
+            }
+          }
+          ss.explicitVerts.push_back(inf);
+        }
+      }
+      if (!ss.mode.empty()) pm.skinning = std::move(ss);
+    }
+    if (pj.contains("customMesh") && pj["customMesh"].is_object()) {
+      const auto& mj = pj["customMesh"];
+      if (mj.contains("vertices") && mj["vertices"].is_array() &&
+          mj.contains("indices") && mj["indices"].is_array()) {
+        PartCustomMesh cm;
+        cm.xy.reserve(mj["vertices"].size() * 2);
+        cm.uv.reserve(mj["vertices"].size() * 2);
+        for (const auto& v : mj["vertices"]) {
+          if (v.is_array() && v.size() >= 4) {
+            cm.xy.push_back(v[0].get<float>());
+            cm.xy.push_back(v[1].get<float>());
+            cm.uv.push_back(v[2].get<float>());
+            cm.uv.push_back(v[3].get<float>());
+          }
+        }
+        cm.indices.reserve(mj["indices"].size());
+        for (const auto& idx : mj["indices"]) {
+          if (idx.is_number_integer()) cm.indices.push_back(static_cast<uint32_t>(std::max(0, idx.get<int>())));
+        }
+        if (cm.xy.size() >= 6 && cm.indices.size() >= 3) {
+          pm.customMesh = std::move(cm);
+        }
+      }
+    }
+
     out.parts.push_back(std::move(pm));
   }
 
@@ -569,7 +876,10 @@ void LangRigEngine::ApplyHotReloadableFields(const RigManifest& next) {
   sharedVbDirty_ = true;
 
   physics_.ConfigureFromSpec(manifest_.physics);
+  manifest_.skeleton = next.skeleton;
+  skeleton_.Configure(manifest_.skeleton);
   BuildDerivedCaches();
+  BindSkeletonToParts();
   BuildCoMovingBakedStacks();
   InvalidateAllStaticBands(false);
   forceFullDeform_ = true;

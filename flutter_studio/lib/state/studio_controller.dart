@@ -68,8 +68,11 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   int surfaceWidth = 0;
   int surfaceHeight = 0;
   Map<String, dynamic> vramBreakdown = const {};
+  Map<String, dynamic> skeletonStatus = const {};
   String semanticState = 'idle';
   String activeExpression = 'default';
+
+  bool get hasSkeleton => skeletonStatus['hasSkeleton'] == true || skeletonStatus['present'] == true;
 
   // Live editable state
   final Map<String, double> params = createDefaultParamsMap();
@@ -359,6 +362,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
         '${vtsStatus.connected}|${vtsStatus.receiving}|'
         '${obs.spoutActive}|${obs.cleanWindowOpen}|${obs.width}x${obs.height}|'
         '${postFx.active}|${postFx.preset}|${postFx.customShaderName}|'
+        '${skeletonStatus['hasSkeleton']}|${skeletonStatus['activeSkin']}|${skeletonStatus['activeClip']}|${skeletonStatus['clipPlaying']}|'
         '${trackingVisible ? '${vtsStatus.pps}/${vtsStatus.parsedPps}/${vtsStatus.filterHz}' : ''}|'
         '${settingsVisible ? '${eng.staticCacheHitBands}/${eng.staticCacheSkippedDraws}/${eng.staticCacheSkippedDeforms}/$vramLocal' : ''}|'
         '${perfPanelVisible ? '${++_perfSampleSeq}/${perf.fps.round()}/${perf.presentedFps.round()}/${(perf.cpuPct * 10).round()}/${(perf.gpuUtilPct * 10).round()}' : ''}';
@@ -420,6 +424,10 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     final postFxMap = payload['postFx'];
     if (postFxMap is Map<String, dynamic>) {
       postFx.applyNativeJson(postFxMap);
+    }
+    final skMap = payload['skeleton'];
+    if (skMap is Map<String, dynamic>) {
+      skeletonStatus = Map<String, dynamic>.from(skMap);
     }
   }
 
@@ -516,6 +524,12 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
   void setWireframe(bool enabled) {
     view.showMeshWireframe = enabled;
+    unawaited(syncViewToEngine());
+    notifyListeners();
+  }
+
+  void setSkeletonOverlay(bool enabled) {
+    view.showSkeletonOverlay = enabled;
     unawaited(syncViewToEngine());
     notifyListeners();
   }
@@ -1052,6 +1066,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       'vts': vtsStatus.toJson(),
       'view': view.toStatusJson(),
       'postFx': postFx.toStatusJson(),
+      'skeleton': skeletonStatus,
       'obs': obs.toStatusJson(browserSourceUrl: obsBrowserSourceUrl),
       'physics': physics.toJson(),
       'capabilities': {
@@ -1062,6 +1077,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
         'parameterCount': engineStatus.parameterCount,
         'nativeD3D11': true,
         'langRigV1': true,
+        'spineSkeleton': true,
         'postFx': true,
         'customHlslShaders': true,
         'layerBlendModes': true,
@@ -1201,6 +1217,35 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   }
 
   @override
+  Future<Map<String, dynamic>> getSkeletonStatus() async {
+    final res = await bridge.getSkeleton();
+    if (res.isNotEmpty) {
+      skeletonStatus = Map<String, dynamic>.from(res);
+    }
+    return skeletonStatus;
+  }
+
+  @override
+  Future<Map<String, dynamic>> applySkeletonPatch(Map<String, dynamic> body) async {
+    final res = await bridge.patchSkeleton(body);
+    if (res['skeleton'] is Map<String, dynamic>) {
+      skeletonStatus = Map<String, dynamic>.from(res['skeleton'] as Map<String, dynamic>);
+    }
+    notifyListeners();
+    return res;
+  }
+
+  @override
+  Future<Map<String, dynamic>> controlSkeletonClip(Map<String, dynamic> body) async {
+    final res = await bridge.controlClip(body);
+    if (res['skeleton'] is Map<String, dynamic>) {
+      skeletonStatus = Map<String, dynamic>.from(res['skeleton'] as Map<String, dynamic>);
+    }
+    notifyListeners();
+    return res;
+  }
+
+  @override
   Future<void> applyPhysicsPatch(
     Map<String, dynamic> patch, {
     bool reset = false,
@@ -1222,6 +1267,9 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     if (patch['panY'] is num) view.panY = (patch['panY'] as num).toDouble().clamp(-2.5, 2.5);
     if (patch['showMeshWireframe'] is bool) {
       view.showMeshWireframe = patch['showMeshWireframe'] as bool;
+    }
+    if (patch['showSkeletonOverlay'] is bool) {
+      view.showSkeletonOverlay = patch['showSkeletonOverlay'] as bool;
     }
     if (patch['head9AxisEnabled'] is bool) {
       view.head9AxisEnabled = patch['head9AxisEnabled'] as bool;
@@ -1511,6 +1559,12 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       panY: (body['panY'] as num?)?.toDouble() ?? view.panY,
       bgHex: body['bgHex']?.toString(),
       transparent: body['transparent'] == true,
+      showSkeletonOverlay: body['showSkeletonOverlay'] is bool
+          ? body['showSkeletonOverlay'] as bool
+          : null,
+      showMeshWireframe: body['showMeshWireframe'] is bool
+          ? body['showMeshWireframe'] as bool
+          : null,
       outPath: body['outPath']?.toString(),
     );
   }

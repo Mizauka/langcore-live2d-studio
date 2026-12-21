@@ -13,6 +13,7 @@ import {
   validateLangRig,
 } from './l2rig-core.mjs';
 import { importMoc3Model } from './moc3-importer.mjs';
+import { importSpineModel } from './spine-importer.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -25,7 +26,8 @@ Offline Manifest & Migration Commands:
   node scripts/l2rig-cli.mjs inspect     <model.l2rig.json> [--section <dot.path|parts>] [--part <id>]
   node scripts/l2rig-cli.mjs patch       <model.l2rig.json> --set key.path=val [--set ...] [--dry-run]
   node scripts/l2rig-cli.mjs diff        <a.l2rig.json> <b.l2rig.json>
-  node scripts/l2rig-cli.mjs import-moc3 <model.model3.json|.moc3> --out <dir> [--id <id>] [--name <name>] [--height 1328] [--cubism-core <dll>] [--native-canvas] [--include-hidden]
+  node scripts/l2rig-cli.mjs import-moc3  <model.model3.json|.moc3> --out <dir> [--id <id>] [--name <name>] [--height 1328] [--backend auto|native|cubism-core] [--cubism-core <dll>] [--native-canvas] [--include-hidden]
+  node scripts/l2rig-cli.mjs import-spine <skeleton.json> --out <dir> [--atlas <file.atlas>] [--images <dir>] [--id <id>] [--name <name>] [--height 1328] [--native-canvas]
 
 Live Flutter Studio Remote Control (--url http://127.0.0.1:17355):
   node scripts/l2rig-cli.mjs studio status
@@ -39,6 +41,8 @@ Live Flutter Studio Remote Control (--url http://127.0.0.1:17355):
   node scripts/l2rig-cli.mjs studio reload
   node scripts/l2rig-cli.mjs studio save
   node scripts/l2rig-cli.mjs studio parts --set id=true|false [--opacity 0.5]
+  node scripts/l2rig-cli.mjs studio skeleton [status | --skin <id> | --slot <slot=att> | --bone <id:rot=15,x=10,y=20> | --ik <id:mix=1,x=200,y=300,bend=1> | --overlay true|false | --reset]
+  node scripts/l2rig-cli.mjs studio clip <play <id> | pause | resume | stop | seek <sec>> [--loop true|false] [--speed 1.0] [--time 0.0]
   node scripts/l2rig-cli.mjs studio physics [--set key=val ...] [--reset]
   node scripts/l2rig-cli.mjs studio view [--fps 120|0] [--zoom 1.5] [--pan-x 0] [--pan-y -0.5] [--bg valance|studio|dark|chroma|transparent] [--wireframe true|false] [--theme light|dark|system] [--palette valance|monet|...]
   node scripts/l2rig-cli.mjs studio obs <status | spout <on|off> | window <open|close> | pure <on|off> | config> [--width 1080] [--height 1080] [--bg transparent|chromaGreen|chromaBlue|dark] [--top true|false] [--click-through true|false]
@@ -248,7 +252,7 @@ function cmdImportMoc3(args) {
   const inputPath = args.find((a) => !a.startsWith('--'));
   const outDir = extractFlag(args, '--out') || extractFlag(args, '-o');
   if (!inputPath || !outDir) {
-    console.error('Usage: node scripts/l2rig-cli.mjs import-moc3 <model.model3.json|.moc3> --out <dir> [--id <id>] [--name <name>] [--height 1328] [--cubism-core <Live2DCubismCore.dll>] [--native-canvas] [--include-hidden]');
+    console.error('Usage: node scripts/l2rig-cli.mjs import-moc3 <model.model3.json|.moc3> --out <dir> [--id <id>] [--name <name>] [--height 1328] [--backend auto|native|cubism-core] [--cubism-core <Live2DCubismCore.dll>] [--native-canvas] [--include-hidden]');
     process.exit(1);
   }
   const heightRaw = extractFlag(args, '--height');
@@ -258,11 +262,33 @@ function cmdImportMoc3(args) {
     id: extractFlag(args, '--id') || undefined,
     name: extractFlag(args, '--name') || undefined,
     height: heightRaw ? Number(heightRaw) : 1328,
+    backend: extractFlag(args, '--backend') || 'auto',
     cubismCorePath: extractFlag(args, '--cubism-core') || undefined,
     extractorPath: extractFlag(args, '--extractor') || undefined,
     nativeCanvas: args.includes('--native-canvas'),
     includeHidden: args.includes('--include-hidden'),
     keepTemp: args.includes('--keep-temp'),
+  });
+  console.log(JSON.stringify(result, null, 2));
+}
+
+function cmdImportSpine(args) {
+  const inputPath = args.find((a) => !a.startsWith('--'));
+  const outDir = extractFlag(args, '--out') || extractFlag(args, '-o');
+  if (!inputPath || !outDir) {
+    console.error('Usage: node scripts/l2rig-cli.mjs import-spine <skeleton.json> --out <dir> [--atlas <file.atlas>] [--images <dir>] [--id <id>] [--name <name>] [--height 1328] [--native-canvas]');
+    process.exit(1);
+  }
+  const heightRaw = extractFlag(args, '--height');
+  const result = importSpineModel({
+    inputPath,
+    outDir,
+    atlasPath: extractFlag(args, '--atlas') || undefined,
+    imagesDir: extractFlag(args, '--images') || undefined,
+    id: extractFlag(args, '--id') || undefined,
+    name: extractFlag(args, '--name') || undefined,
+    height: heightRaw ? Number(heightRaw) : 1328,
+    nativeCanvas: args.includes('--native-canvas'),
   });
   console.log(JSON.stringify(result, null, 2));
 }
@@ -397,6 +423,67 @@ async function cmdStudio(args) {
       console.log(JSON.stringify(data, null, 2));
       return;
     }
+    case 'skeleton': {
+      const body = {};
+      if (rest.includes('--reset')) body.reset = true;
+      const skin = extractFlag(rest, '--skin');
+      if (skin !== null) body.skin = skin;
+      const overlay = extractFlag(rest, '--overlay');
+      if (overlay !== null) body.showSkeletonOverlay = overlay === 'true' || overlay === '1' || overlay === 'on';
+      const jsonArg = extractFlag(rest, '--json');
+      if (jsonArg) Object.assign(body, JSON.parse(jsonArg));
+      for (let i = 0; i < rest.length; i++) {
+        if (rest[i] === '--slot' && rest[i + 1]) {
+          const [sId, att] = rest[++i].split('=');
+          body.slots = body.slots || {};
+          body.slots[sId] = att ?? '';
+        } else if (rest[i] === '--bone' && rest[i + 1]) {
+          const [bId, props] = rest[++i].split(':');
+          body.bones = body.bones || {};
+          const bp = {};
+          for (const kv of (props || '').split(',').filter(Boolean)) {
+            const [k, v] = kv.split('=');
+            const key = k === 'rot' ? 'rotation' : k;
+            bp[key] = Number(v);
+          }
+          body.bones[bId] = bp;
+        } else if (rest[i] === '--ik' && rest[i + 1]) {
+          const [ikId, props] = rest[++i].split(':');
+          body.ik = body.ik || {};
+          const ip = {};
+          for (const kv of (props || '').split(',').filter(Boolean)) {
+            const [k, v] = kv.split('=');
+            const key = k === 'x' ? 'targetX' : k === 'y' ? 'targetY' : k === 'bend' ? 'bendDirection' : k;
+            ip[key] = Number(v);
+          }
+          body.ik[ikId] = ip;
+        }
+      }
+      const data =
+        Object.keys(body).length === 0
+          ? await studioFetch(baseUrl, 'GET', '/api/rig/skeleton')
+          : await studioFetch(baseUrl, 'POST', '/api/rig/skeleton', body);
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'clip': {
+      const pos = rest.filter((a) => !a.startsWith('--'));
+      const action = pos[0] || 'status';
+      const body = { action };
+      if (action === 'play' && pos[1]) body.id = pos[1];
+      if (action === 'seek' && pos[1] !== undefined) body.time = Number(pos[1]);
+      const idFlag = extractFlag(rest, '--id');
+      if (idFlag) body.id = idFlag;
+      const loopFlag = extractFlag(rest, '--loop');
+      if (loopFlag !== null) body.loop = loopFlag === 'true' || loopFlag === '1';
+      const speedFlag = extractFlag(rest, '--speed');
+      if (speedFlag !== null) body.speed = Number(speedFlag);
+      const timeFlag = extractFlag(rest, '--time');
+      if (timeFlag !== null) body.time = Number(timeFlag);
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/clip', body);
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
     case 'physics': {
       const body = { reset: rest.includes('--reset') };
       for (const { key, value } of parseSetPairs(extractAllSets(rest))) {
@@ -414,6 +501,7 @@ async function cmdStudio(args) {
       const panY = extractFlag(rest, '--pan-y');
       const bg = extractFlag(rest, '--bg');
       const wf = extractFlag(rest, '--wireframe');
+      const skOv = extractFlag(rest, '--skeleton');
       const h9 = extractFlag(rest, '--head9axis');
       const theme = extractFlag(rest, '--theme');
       const palette = extractFlag(rest, '--palette');
@@ -423,6 +511,7 @@ async function cmdStudio(args) {
       if (panY !== null) body.panY = Number(panY);
       if (bg !== null) body.backdrop = bg;
       if (wf !== null) body.showMeshWireframe = wf === 'true';
+      if (skOv !== null) body.showSkeletonOverlay = skOv === 'true';
       if (h9 !== null) body.head9AxisEnabled = h9 === 'true';
       if (theme !== null) body.theme = theme;
       if (palette !== null) body.palette = palette;
@@ -633,6 +722,9 @@ async function main() {
       break;
     case 'import-moc3':
       cmdImportMoc3(rest);
+      break;
+    case 'import-spine':
+      cmdImportSpine(rest);
       break;
     case 'studio':
       await cmdStudio(rest);

@@ -19,6 +19,7 @@ import {
   validateLangRig,
 } from './l2rig-core.mjs';
 import { importMoc3Model } from './moc3-importer.mjs';
+import { importSpineModel } from './spine-importer.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -295,6 +296,7 @@ export const TOOLS = [
           enum: ['valance', 'studio', 'dark', 'chroma', 'transparent'],
         },
         showMeshWireframe: { type: 'boolean' },
+        showSkeletonOverlay: { type: 'boolean' },
         head9AxisEnabled: { type: 'boolean' },
         gazeFollowCursor: { type: 'boolean' },
         renderPaused: { type: 'boolean' },
@@ -387,6 +389,8 @@ export const TOOLS = [
         panY: { type: 'number' },
         bgHex: { type: 'string' },
         transparent: { type: 'boolean' },
+        showSkeletonOverlay: { type: 'boolean' },
+        showMeshWireframe: { type: 'boolean' },
         outPath: { type: 'string' },
       },
     },
@@ -417,7 +421,7 @@ export const TOOLS = [
   {
     name: 'rig_import_moc3',
     description:
-      'Convert a Live2D Cubism .model3.json / .moc3 model into an editable LangRig v1 model (.psd + .l2rig.json + .migration-report.json) via static layer extraction, live parameter-delta probing, skinning-chain merging, and automatic skeleton/anchor reconstruction. Optionally loads the converted model immediately into the running Studio.',
+      'Convert a Live2D Cubism .model3.json / .moc3 model into an editable LangRig v1 model (.psd with Photoshop folder hierarchy & native user masks + .l2rig.json + .migration-report.json) using the built-in Zero-DLL C++20 .moc3 v1..v6 parser by default (or optional Live2DCubismCore.dll via backend="cubism-core"). Optionally loads the converted model immediately into the running Studio.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -426,12 +430,91 @@ export const TOOLS = [
         id: { type: 'string', description: 'Optional model id (default derived from input filename)' },
         name: { type: 'string', description: 'Optional human display name' },
         height: { type: 'number', description: 'Output canvas height in pixels (default 1328)' },
+        backend: { type: 'string', enum: ['auto', 'native', 'cubism-core'], description: 'Extractor backend (default "auto" -> Zero-DLL native C++20 parser)' },
         cubismCorePath: { type: 'string', description: 'Optional explicit path to official Live2DCubismCore.dll' },
         nativeCanvas: { type: 'boolean', description: 'Keep original Cubism canvas instead of tight crop/rescale' },
         includeHidden: { type: 'boolean', description: 'Also extract drawables that remain invisible across all probes' },
         loadInStudio: { type: 'boolean', description: 'If true, immediately load the converted .l2rig.json in the running Studio' },
       },
       required: ['inputPath', 'outDir'],
+    },
+  },
+  {
+    name: 'rig_import_spine',
+    description:
+      'Convert a Spine (3.8-4.3) JSON + .atlas skeleton into a fully editable LangRig v1 model (.psd + .l2rig.json) preserving bones, 2-bone IK constraints, transform constraints, slots/skins, weighted LBS meshes, and animation clips.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        inputPath: { type: 'string', description: 'Path to Spine .json skeleton file' },
+        outDir: { type: 'string', description: 'Output directory for generated .psd, .l2rig.json, and report' },
+        atlasPath: { type: 'string', description: 'Optional explicit path to .atlas file' },
+        imagesDir: { type: 'string', description: 'Optional directory of loose PNGs if no atlas is present' },
+        id: { type: 'string' },
+        name: { type: 'string' },
+        height: { type: 'number' },
+        nativeCanvas: { type: 'boolean' },
+        loadInStudio: { type: 'boolean' },
+      },
+      required: ['inputPath', 'outDir'],
+    },
+  },
+  {
+    name: 'rig_set_skeleton',
+    description:
+      'Inspect or live-control the active Spine-compatible skeleton in LangRig Studio: switch skins, toggle slot attachments, override bone x/y/rotation/scale, drive 2-bone IK targets/mix/bendDirection, toggle bone/IK debug overlay, or reset overrides. Call with empty args to inspect skeleton state.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        reset: { type: 'boolean' },
+        skin: { type: 'string' },
+        showSkeletonOverlay: { type: 'boolean' },
+        slots: {
+          type: 'object',
+          additionalProperties: { type: ['string', 'null'] },
+        },
+        bones: {
+          type: 'object',
+          additionalProperties: {
+            type: ['object', 'null'],
+            properties: {
+              x: { type: 'number' },
+              y: { type: 'number' },
+              rotation: { type: 'number' },
+              scaleX: { type: 'number' },
+              scaleY: { type: 'number' },
+            },
+          },
+        },
+        ik: {
+          type: 'object',
+          additionalProperties: {
+            type: 'object',
+            properties: {
+              mix: { type: 'number' },
+              bendDirection: { type: 'number' },
+              targetX: { type: 'number' },
+              targetY: { type: 'number' },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: 'rig_play_clip',
+    description:
+      'Control Spine-compatible skeleton timeline clips in the running LangRig Studio: play, pause, resume, stop, or seek a named clip with optional loop/speed/time.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['play', 'pause', 'resume', 'stop', 'seek', 'status'] },
+        id: { type: 'string', description: 'Clip ID to play' },
+        loop: { type: 'boolean' },
+        speed: { type: 'number' },
+        time: { type: 'number' },
+        playing: { type: 'boolean' },
+      },
     },
   },
 ];
@@ -685,6 +768,7 @@ export async function executeTool(name, args) {
         id: safeArgs.id,
         name: safeArgs.name,
         height: safeArgs.height,
+        backend: safeArgs.backend,
         cubismCorePath: safeArgs.cubismCorePath,
         nativeCanvas: Boolean(safeArgs.nativeCanvas),
         includeHidden: Boolean(safeArgs.includeHidden),
@@ -699,6 +783,38 @@ export async function executeTool(name, args) {
       }
       return { ok: true, status: 200, data: result };
     }
+
+    case 'rig_import_spine': {
+      const result = importSpineModel({
+        inputPath: safeArgs.inputPath,
+        outDir: safeArgs.outDir,
+        atlasPath: safeArgs.atlasPath,
+        imagesDir: safeArgs.imagesDir,
+        id: safeArgs.id,
+        name: safeArgs.name,
+        height: safeArgs.height,
+        nativeCanvas: Boolean(safeArgs.nativeCanvas),
+      });
+      if (safeArgs.loadInStudio) {
+        const loaded = await callBridge('POST', '/api/rig/load', { path: result.rigPath });
+        return {
+          ok: loaded.ok,
+          status: loaded.status,
+          data: { ...result, studioLoad: loaded.data },
+        };
+      }
+      return { ok: true, status: 200, data: result };
+    }
+
+    case 'rig_set_skeleton': {
+      if (Object.keys(safeArgs).length === 0) {
+        return callBridge('GET', '/api/rig/skeleton');
+      }
+      return callBridge('POST', '/api/rig/skeleton', safeArgs);
+    }
+
+    case 'rig_play_clip':
+      return callBridge('POST', '/api/rig/clip', safeArgs);
 
     default:
       return { ok: false, status: 400, data: { error: `Unknown tool: ${name}` } };

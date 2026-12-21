@@ -92,6 +92,45 @@ class _MockDelegate implements StudioControlDelegate {
     actions.add('parts:${parts.keys.join(',')}');
   }
 
+  final Map<String, dynamic> skeletonState = {
+    'hasSkeleton': true,
+    'boneCount': 4,
+    'ikCount': 1,
+    'slotCount': 2,
+    'activeSkin': 'default',
+    'activeClip': '',
+    'clipPlaying': false,
+    'skins': ['default', 'alt'],
+    'clips': [
+      {'name': 'wave', 'duration': 1.2, 'loop': true},
+    ],
+  };
+
+  @override
+  Future<Map<String, dynamic>> getSkeletonStatus() async =>
+      Map<String, dynamic>.from(skeletonState);
+
+  @override
+  Future<Map<String, dynamic>> applySkeletonPatch(Map<String, dynamic> body) async {
+    if (body['skin'] is String) skeletonState['activeSkin'] = body['skin'];
+    actions.add('skeleton:${body.keys.join(',')}');
+    return {'ok': true, 'skeleton': Map<String, dynamic>.from(skeletonState)};
+  }
+
+  @override
+  Future<Map<String, dynamic>> controlSkeletonClip(Map<String, dynamic> body) async {
+    final action = (body['action'] ?? 'play').toString();
+    if (action == 'stop') {
+      skeletonState['clipPlaying'] = false;
+      skeletonState['activeClip'] = '';
+    } else {
+      skeletonState['clipPlaying'] = true;
+      skeletonState['activeClip'] = (body['name'] ?? 'wave').toString();
+    }
+    actions.add('clip:$action:${skeletonState['activeClip']}');
+    return {'ok': true, 'skeleton': Map<String, dynamic>.from(skeletonState)};
+  }
+
   @override
   Future<void> applyPhysicsPatch(
     Map<String, dynamic> patch, {
@@ -298,25 +337,43 @@ void main() {
     final (s12, pfxStatus) = await _httpJson('GET', '$base/api/studio/postfx');
     expect(s12, 200);
     expect(pfxStatus['ok'], isTrue);
+
+    // Spine Skeleton & Clip endpoints
+    final (s13, skStatus) = await _httpJson('GET', '$base/api/rig/skeleton');
+    expect(s13, 200);
+    expect(skStatus['skeleton']['hasSkeleton'], isTrue);
+
+    final (s14, skPatch) = await _httpJson('POST', '$base/api/rig/skeleton', {'skin': 'alt'});
+    expect(s14, 200);
+    expect(skPatch['skeleton']['activeSkin'], 'alt');
+
+    final (s15, clipRes) = await _httpJson('POST', '$base/api/rig/clip', {
+      'action': 'play',
+      'name': 'wave',
+      'loop': true,
+    });
+    expect(s15, 200);
+    expect(clipRes['skeleton']['clipPlaying'], isTrue);
+    expect(clipRes['skeleton']['activeClip'], 'wave');
     expect(pfxStatus['postFx']['enabled'], isFalse);
 
-    final (s13, pfxPatch) = await _httpJson('POST', '$base/api/studio/postfx', {
+    final (s16, pfxPatch) = await _httpJson('POST', '$base/api/studio/postfx', {
       'sample': '01_hologram_scan',
       'intensity': 0.85,
     });
-    expect(s13, 200);
+    expect(s16, 200);
     expect(pfxPatch['ok'], isTrue);
     expect(pfxPatch['postFx']['active'], isTrue);
     expect(pfxPatch['postFx']['customShaderLoaded'], isTrue);
 
     // Layer blendMode patch via /api/rig/parts
-    final (s14, partBlendRes) = await _httpJson('POST', '$base/api/rig/parts', {
+    final (s17, partBlendRes) = await _httpJson('POST', '$base/api/rig/parts', {
       'parts': {
         'neck_shadow': {'visible': true, 'opacity': 0.85, 'blendMode': 'linear_burn'},
         'eye_L_highlight_main': {'blendMode': 'glow'},
       },
     });
-    expect(s14, 200);
+    expect(s17, 200);
     expect(partBlendRes['ok'], isTrue);
     expect(delegate.partsState['neck_shadow']?['blendMode'], 'linear_burn');
     expect(delegate.partsState['eye_L_highlight_main']?['blendMode'], 'glow');

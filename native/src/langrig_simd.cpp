@@ -629,4 +629,84 @@ void ScatterDeformedPosBatch(
   }
 }
 
+void TransformRigidBone2DBatch(
+    const SkinBoneMatrix2D& mat,
+    const float* baseX,
+    const float* baseY,
+    float* ioX,
+    float* ioY,
+    size_t count) {
+  if (count == 0) return;
+  if (HasAvx2Fma()) {
+    simd_avx2::TransformRigidBone2DBatch_AVX2(mat, baseX, baseY, ioX, ioY, count);
+    return;
+  }
+  if (baseX && baseY) {
+    for (size_t i = 0; i < count; ++i) {
+      const float bx = baseX[i];
+      const float by = baseY[i];
+      const float wx = mat.a * bx + mat.b * by + mat.tx;
+      const float wy = mat.c * bx + mat.d * by + mat.ty;
+      ioX[i] += (wx - bx);
+      ioY[i] += (wy - by);
+    }
+  } else {
+    for (size_t i = 0; i < count; ++i) {
+      const float x = ioX[i];
+      const float y = ioY[i];
+      ioX[i] = mat.a * x + mat.b * y + mat.tx;
+      ioY[i] = mat.c * x + mat.d * y + mat.ty;
+    }
+  }
+}
+
+void SkinVerticesLbs4Batch(
+    const SkinBoneMatrix2D* boneMats,
+    size_t boneCount,
+    const uint16_t* bIdx0, const uint16_t* bIdx1, const uint16_t* bIdx2, const uint16_t* bIdx3,
+    const float* lx0, const float* ly0, const float* w0,
+    const float* lx1, const float* ly1, const float* w1,
+    const float* lx2, const float* ly2, const float* w2,
+    const float* lx3, const float* ly3, const float* w3,
+    const float* baseX,
+    const float* baseY,
+    float* ioX,
+    float* ioY,
+    size_t count) {
+  if (count == 0 || !boneMats || boneCount == 0) return;
+  if (HasAvx2Fma()) {
+    simd_avx2::SkinVerticesLbs4Batch_AVX2(
+        boneMats, boneCount, bIdx0, bIdx1, bIdx2, bIdx3,
+        lx0, ly0, w0, lx1, ly1, w1, lx2, ly2, w2, lx3, ly3, w3,
+        baseX, baseY, ioX, ioY, count);
+    return;
+  }
+  const bool additive = (baseX != nullptr && baseY != nullptr);
+  for (size_t i = 0; i < count; ++i) {
+    const auto& m0 = boneMats[bIdx0[i] < boneCount ? bIdx0[i] : 0];
+    const auto& m1 = boneMats[bIdx1[i] < boneCount ? bIdx1[i] : 0];
+    const auto& m2 = boneMats[bIdx2[i] < boneCount ? bIdx2[i] : 0];
+    const auto& m3 = boneMats[bIdx3[i] < boneCount ? bIdx3[i] : 0];
+
+    const float sx =
+        w0[i] * (m0.a * lx0[i] + m0.b * ly0[i] + m0.tx) +
+        w1[i] * (m1.a * lx1[i] + m1.b * ly1[i] + m1.tx) +
+        w2[i] * (m2.a * lx2[i] + m2.b * ly2[i] + m2.tx) +
+        w3[i] * (m3.a * lx3[i] + m3.b * ly3[i] + m3.tx);
+    const float sy =
+        w0[i] * (m0.c * lx0[i] + m0.d * ly0[i] + m0.ty) +
+        w1[i] * (m1.c * lx1[i] + m1.d * ly1[i] + m1.ty) +
+        w2[i] * (m2.c * lx2[i] + m2.d * ly2[i] + m2.ty) +
+        w3[i] * (m3.c * lx3[i] + m3.d * ly3[i] + m3.ty);
+
+    if (additive) {
+      ioX[i] += (sx - baseX[i]);
+      ioY[i] += (sy - baseY[i]);
+    } else {
+      ioX[i] = sx;
+      ioY[i] = sy;
+    }
+  }
+}
+
 }  // namespace langrig

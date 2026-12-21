@@ -21,6 +21,7 @@
 #include "langrig_math.hpp"
 #include "langrig_physics.hpp"
 #include "langrig_postfx.hpp"
+#include "langrig_skeleton.hpp"
 #include "langrig_types.hpp"
 
 namespace langrig {
@@ -80,6 +81,11 @@ class LangRigEngine {
   bool PatchPostFxJson(const nlohmann::json& patch, std::string* outError = nullptr);
   bool ReloadCustomShader(std::string* outError = nullptr);
   nlohmann::json GetPostFxStatusJson() const;
+
+  // Spine-compatible Skeleton, IK, Slots, Skins & Clip Playback
+  nlohmann::json GetSkeletonStatusJson() const;
+  bool PatchSkeletonJson(const nlohmann::json& patch, std::string* outError = nullptr);
+  bool ControlClipJson(const nlohmann::json& cmd, std::string* outError = nullptr);
 
   // Per-frame physics + D3D11 multi-pass render
   bool StepAndDeform(float dt);
@@ -284,6 +290,16 @@ class LangRigEngine {
     std::vector<float> preW1;
     std::vector<float> preW2;
     std::vector<float> preStrandW;
+    // Spine-compatible Skeletal Attachment & 4-Bone SoA Linear Blend Skinning (AVX2 aligned)
+    bool isCustomMesh = false;
+    bool hasLbsSkinning = false;
+    bool skinHybrid = true;
+    int rigidBoneIndex = -1;
+    std::vector<uint16_t> skinBoneIdx0, skinBoneIdx1, skinBoneIdx2, skinBoneIdx3;
+    std::vector<float> skinLocalX0, skinLocalY0, skinWeight0;
+    std::vector<float> skinLocalX1, skinLocalY1, skinWeight1;
+    std::vector<float> skinLocalX2, skinLocalY2, skinWeight2;
+    std::vector<float> skinLocalX3, skinLocalY3, skinWeight3;
     // Separable column/row cubic Bernstein basis tables for O(cols+rows) warp evaluation
     std::vector<float> colBu0;
     std::vector<float> colBu1;
@@ -831,6 +847,17 @@ class LangRigEngine {
   std::array<float, 16> backHairWarpDy_{};
   std::array<float, 16> skirtWarpDx_{};
   std::array<float, 16> skirtWarpDy_{};
+
+  // Spine-compatible Skeleton Runtime + Debug Overlay Buffers
+  SkeletonRuntime skeleton_;
+  uint64_t lastSkeletonPoseVersion_ = 0;
+  bool skeletonChangedThisFrame_ = false;
+  Microsoft::WRL::ComPtr<ID3D11Buffer> skeletonOverlayPosVb_;
+  Microsoft::WRL::ComPtr<ID3D11Buffer> skeletonOverlayUvVb_;
+  UINT skeletonOverlayVertexCap_ = 0;
+  std::vector<SkeletonOverlaySegment> skeletonOverlaySegs_;
+  void DrawSkeletonOverlay();
+  void BindSkeletonToParts();
 
   // Current render view parameters for DrawPartMesh
   float curCanvasW_ = 996.0f;

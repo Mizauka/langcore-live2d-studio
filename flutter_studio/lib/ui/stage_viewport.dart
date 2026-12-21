@@ -406,6 +406,18 @@ class _StageViewportState extends State<StageViewport> {
                     onTap: () => ctrl.setWireframe(!ctrl.view.showMeshWireframe),
                     child: Text(ctrl.tr('网格线框', 'Mesh')),
                   ),
+                  if (ctrl.hasSkeleton) ...[
+                    const SizedBox(width: 6),
+                    VlTag(
+                      clickable: true,
+                      active: ctrl.view.showSkeletonOverlay,
+                      tone: VlTone.success,
+                      size: VlTagSize.sm,
+                      icon: 'layers',
+                      onTap: () => ctrl.setSkeletonOverlay(!ctrl.view.showSkeletonOverlay),
+                      child: Text(ctrl.tr('骨骼叠加', 'Bones')),
+                    ),
+                  ],
                   const SizedBox(width: 8),
                   VlButton(
                     size: VlButtonSize.sm,

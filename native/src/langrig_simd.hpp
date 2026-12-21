@@ -7,6 +7,7 @@
 
 #include "langrig_hair_keyforms.hpp"
 #include "langrig_math.hpp"
+#include "langrig_skeleton.hpp"
 
 namespace langrig {
 
@@ -337,6 +338,30 @@ void ScatterDeformedPosBatch(
     float* stagingPosXY,
     size_t count);
 
+// Rigid 2D affine transform (for single-bone rigid attachments; when baseX != nullptr, adds delta onto ioX/ioY)
+void TransformRigidBone2DBatch(
+    const SkinBoneMatrix2D& mat,
+    const float* baseX,
+    const float* baseY,
+    float* ioX,
+    float* ioY,
+    size_t count);
+
+// 4-Bone Linear Blend Skinning (Spine-compatible LBS; when baseX != nullptr, adds (lbs - base) onto ioX/ioY)
+void SkinVerticesLbs4Batch(
+    const SkinBoneMatrix2D* boneMats,
+    size_t boneCount,
+    const uint16_t* bIdx0, const uint16_t* bIdx1, const uint16_t* bIdx2, const uint16_t* bIdx3,
+    const float* lx0, const float* ly0, const float* w0,
+    const float* lx1, const float* ly1, const float* w1,
+    const float* lx2, const float* ly2, const float* w2,
+    const float* lx3, const float* ly3, const float* w3,
+    const float* baseX,
+    const float* baseY,
+    float* ioX,
+    float* ioY,
+    size_t count);
+
 // AVX2-compiled internal entrypoints (implemented in langrig_simd_avx2.cpp)
 namespace simd_avx2 {
 void ApplyBustSoftBatch_AVX2(const SimdBustParams& bp, const float* inX, const float* inY, float* outX, float* outY, size_t count);
@@ -351,6 +376,15 @@ void ProjectSkullFaceBatch_AVX2(const SimdSkullFaceParams& sp, const float* inX,
 void ApplyRowCubicWarpBatch_AVX2(int cols, int rows, const float* colBu0, const float* colBu1, const float* colBu2, const float* colBu3, const float* rowBv4, const float gridDx[16], const float gridDy[16], float* ioX, float* ioY);
 void ApplyBody6DofBatch_AVX2(const SimdBody6DofParams& d, float* ioX, float* ioY, size_t count);
 void ScatterDeformedPosBatch_AVX2(const float* inX, const float* inY, float* dstInterleaved, float* stagingPosXY, size_t count);
+void TransformRigidBone2DBatch_AVX2(const SkinBoneMatrix2D& mat, const float* baseX, const float* baseY, float* ioX, float* ioY, size_t count);
+void SkinVerticesLbs4Batch_AVX2(
+    const SkinBoneMatrix2D* boneMats, size_t boneCount,
+    const uint16_t* bIdx0, const uint16_t* bIdx1, const uint16_t* bIdx2, const uint16_t* bIdx3,
+    const float* lx0, const float* ly0, const float* w0,
+    const float* lx1, const float* ly1, const float* w1,
+    const float* lx2, const float* ly2, const float* w2,
+    const float* lx3, const float* ly3, const float* w3,
+    const float* baseX, const float* baseY, float* ioX, float* ioY, size_t count);
 }  // namespace simd_avx2
 
 }  // namespace langrig

@@ -1081,6 +1081,12 @@ void LangRigEngine::ReleaseParts() {
   sharedUvBuffer_.Reset();
   sharedIndexBuffer_.Reset();
   sharedWireIndexBuffer_.Reset();
+  skeletonOverlayPosVb_.Reset();
+  skeletonOverlayUvVb_.Reset();
+  skeletonOverlayVertexCap_ = 0;
+  skeleton_.Reset();
+  lastSkeletonPoseVersion_ = 0;
+  skeletonChangedThisFrame_ = false;
   sharedStagingPos_.clear();
   sharedStagingPos_.shrink_to_fit();
   totalVertices_ = 0;
@@ -1532,81 +1538,148 @@ bool LangRigEngine::LoadModelInternal(
                                  texRect.y, texRect.h, meta.pivotY, meta.grip->atY);
       }
 
-      lp.cols = uBreaks.empty() ? baseCols : static_cast<int>(uBreaks.size()) - 1;
-      lp.rows = vBreaks.empty() ? baseRows : static_cast<int>(vBreaks.size()) - 1;
-      lp.uBreaks = std::move(uBreaks);
-      lp.vBreaks = std::move(vBreaks);
+      if (meta.customMesh.has_value() && meta.customMesh->xy.size() >= 6 &&
+          meta.customMesh->uv.size() == meta.customMesh->xy.size() &&
+          meta.customMesh->indices.size() >= 3) {
+        // Custom arbitrary polygon mesh (Spine weighted meshes / adaptive contour meshes)
+        const auto& cm = *meta.customMesh;
+        const size_t vertCount = cm.xy.size() >> 1;
+        lp.isCustomMesh = true;
+        lp.cols = 0;
+        lp.rows = 0;
+        lp.basePositions = cm.xy;
+        lp.deformedPositions = cm.xy;
+        lp.uvs.resize(vertCount * 2);
+        lp.texUvs = cm.uv;
 
-      const size_t vertCount = static_cast<size_t>(lp.cols + 1) * static_cast<size_t>(lp.rows + 1);
-      lp.basePositions.resize(vertCount * 2);
-      lp.deformedPositions.resize(vertCount * 2);
-      lp.uvs.resize(vertCount * 2);
-      lp.texUvs.resize(vertCount * 2);
+        lp.baseVertexLocation = static_cast<UINT>(allInitPos.size() >> 1);
+        allInitPos.resize(allInitPos.size() + vertCount * 2);
+        allInitUvs.resize(allInitUvs.size() + vertCount * 2);
 
-      lp.baseVertexLocation = static_cast<UINT>(allInitPos.size() >> 1);
-      allInitPos.resize(allInitPos.size() + vertCount * 2);
-      allInitUvs.resize(allInitUvs.size() + vertCount * 2);
+        const float invMetaW = meta.bounds.w > 1e-5f ? (1.0f / meta.bounds.w) : 0.0f;
+        const float invMetaH = meta.bounds.h > 1e-5f ? (1.0f / meta.bounds.h) : 0.0f;
+        const float invTexW = texRect.w > 1e-5f ? (1.0f / texRect.w) : 0.0f;
+        const float invTexH = texRect.h > 1e-5f ? (1.0f / texRect.h) : 0.0f;
+        size_t vPosOff = static_cast<size_t>(lp.baseVertexLocation) * 2;
 
-      const float invMetaW = meta.bounds.w > 1e-5f ? (1.0f / meta.bounds.w) : 0.0f;
-      const float invMetaH = meta.bounds.h > 1e-5f ? (1.0f / meta.bounds.h) : 0.0f;
-
-      size_t vi = 0;
-      size_t vPosOff = static_cast<size_t>(lp.baseVertexLocation) * 2;
-      for (int r = 0; r <= lp.rows; ++r) {
-        const float tv = lp.vBreaks.empty() ? static_cast<float>(r) / static_cast<float>(lp.rows)
-                                            : lp.vBreaks[static_cast<size_t>(r)];
-        const float py = texRect.y + tv * texRect.h;
-        const float deformV = pl.isCropped ? Clamp01((py - meta.bounds.y) * invMetaH) : tv;
-        for (int c = 0; c <= lp.cols; ++c) {
-          const float tu = lp.uBreaks.empty() ? static_cast<float>(c) / static_cast<float>(lp.cols)
-                                              : lp.uBreaks[static_cast<size_t>(c)];
-          const float px = texRect.x + tu * texRect.w;
-          const float deformU = pl.isCropped ? Clamp01((px - meta.bounds.x) * invMetaW) : tu;
-          lp.basePositions[vi] = px;
-          lp.basePositions[vi + 1] = py;
-          lp.deformedPositions[vi] = px;
-          lp.deformedPositions[vi + 1] = py;
-          lp.uvs[vi] = deformU;
-          lp.uvs[vi + 1] = deformV;
-          lp.texUvs[vi] = tu;
-          lp.texUvs[vi + 1] = tv;
+        for (size_t v = 0; v < vertCount; ++v) {
+          const float px = cm.xy[v * 2];
+          const float py = cm.xy[v * 2 + 1];
+          float tu = cm.uv[v * 2];
+          float tv = cm.uv[v * 2 + 1];
+          if (pl.isCropped) {
+            const float lx = meta.bounds.x + tu * meta.bounds.w;
+            const float ly = meta.bounds.y + tv * meta.bounds.h;
+            tu = Clamp01((lx - texRect.x) * invTexW);
+            tv = Clamp01((ly - texRect.y) * invTexH);
+            lp.texUvs[v * 2] = tu;
+            lp.texUvs[v * 2 + 1] = tv;
+          }
+          lp.uvs[v * 2] = Clamp01((px - meta.bounds.x) * invMetaW);
+          lp.uvs[v * 2 + 1] = Clamp01((py - meta.bounds.y) * invMetaH);
           allInitPos[vPosOff] = px;
           allInitPos[vPosOff + 1] = py;
           allInitUvs[vPosOff] = tu;
           allInitUvs[vPosOff + 1] = tv;
           vPosOff += 2;
-          vi += 2;
         }
-      }
 
-      const size_t partIdxCount = static_cast<size_t>(lp.rows * lp.cols * 6);
-      const size_t partWireCount = static_cast<size_t>(lp.rows * lp.cols * 10);
-      lp.startIndexLocation = static_cast<UINT>(allIndices.size());
-      lp.startWireIndexLocation = static_cast<UINT>(allWireIndices.size());
-      lp.indexCount = static_cast<UINT>(partIdxCount);
-      lp.wireIndexCount = static_cast<UINT>(partWireCount);
-      allIndices.resize(allIndices.size() + partIdxCount);
-      allWireIndices.resize(allWireIndices.size() + partWireCount);
+        const size_t triIdxCount = (cm.indices.size() / 3u) * 3u;
+        const size_t wireIdxCount = (triIdxCount / 3u) * 6u;
+        lp.startIndexLocation = static_cast<UINT>(allIndices.size());
+        lp.startWireIndexLocation = static_cast<UINT>(allWireIndices.size());
+        lp.indexCount = static_cast<UINT>(triIdxCount);
+        lp.wireIndexCount = static_cast<UINT>(wireIdxCount);
+        allIndices.reserve(allIndices.size() + triIdxCount);
+        allWireIndices.reserve(allWireIndices.size() + wireIdxCount);
+        for (size_t t = 0; t + 2 < triIdxCount; t += 3) {
+          const uint32_t i0 = std::min<uint32_t>(cm.indices[t], static_cast<uint32_t>(vertCount - 1));
+          const uint32_t i1 = std::min<uint32_t>(cm.indices[t + 1], static_cast<uint32_t>(vertCount - 1));
+          const uint32_t i2 = std::min<uint32_t>(cm.indices[t + 2], static_cast<uint32_t>(vertCount - 1));
+          allIndices.push_back(i0);
+          allIndices.push_back(i1);
+          allIndices.push_back(i2);
+          allWireIndices.push_back(i0); allWireIndices.push_back(i1);
+          allWireIndices.push_back(i1); allWireIndices.push_back(i2);
+          allWireIndices.push_back(i2); allWireIndices.push_back(i0);
+        }
+      } else {
+        lp.cols = uBreaks.empty() ? baseCols : static_cast<int>(uBreaks.size()) - 1;
+        lp.rows = vBreaks.empty() ? baseRows : static_cast<int>(vBreaks.size()) - 1;
+        lp.uBreaks = std::move(uBreaks);
+        lp.vBreaks = std::move(vBreaks);
 
-      size_t ii = lp.startIndexLocation;
-      size_t wi = lp.startWireIndexLocation;
-      for (int r = 0; r < lp.rows; ++r) {
-        for (int c = 0; c < lp.cols; ++c) {
-          const uint32_t tl = static_cast<uint32_t>(r * (lp.cols + 1) + c);
-          const uint32_t tr = tl + 1;
-          const uint32_t bl = tl + static_cast<uint32_t>(lp.cols + 1);
-          const uint32_t br = bl + 1;
-          allIndices[ii++] = tl;
-          allIndices[ii++] = bl;
-          allIndices[ii++] = tr;
-          allIndices[ii++] = tr;
-          allIndices[ii++] = bl;
-          allIndices[ii++] = br;
-          allWireIndices[wi++] = tl; allWireIndices[wi++] = tr;
-          allWireIndices[wi++] = tr; allWireIndices[wi++] = br;
-          allWireIndices[wi++] = br; allWireIndices[wi++] = bl;
-          allWireIndices[wi++] = bl; allWireIndices[wi++] = tl;
-          allWireIndices[wi++] = tr; allWireIndices[wi++] = bl;
+        const size_t vertCount = static_cast<size_t>(lp.cols + 1) * static_cast<size_t>(lp.rows + 1);
+        lp.basePositions.resize(vertCount * 2);
+        lp.deformedPositions.resize(vertCount * 2);
+        lp.uvs.resize(vertCount * 2);
+        lp.texUvs.resize(vertCount * 2);
+
+        lp.baseVertexLocation = static_cast<UINT>(allInitPos.size() >> 1);
+        allInitPos.resize(allInitPos.size() + vertCount * 2);
+        allInitUvs.resize(allInitUvs.size() + vertCount * 2);
+
+        const float invMetaW = meta.bounds.w > 1e-5f ? (1.0f / meta.bounds.w) : 0.0f;
+        const float invMetaH = meta.bounds.h > 1e-5f ? (1.0f / meta.bounds.h) : 0.0f;
+
+        size_t vi = 0;
+        size_t vPosOff = static_cast<size_t>(lp.baseVertexLocation) * 2;
+        for (int r = 0; r <= lp.rows; ++r) {
+          const float tv = lp.vBreaks.empty() ? static_cast<float>(r) / static_cast<float>(lp.rows)
+                                              : lp.vBreaks[static_cast<size_t>(r)];
+          const float py = texRect.y + tv * texRect.h;
+          const float deformV = pl.isCropped ? Clamp01((py - meta.bounds.y) * invMetaH) : tv;
+          for (int c = 0; c <= lp.cols; ++c) {
+            const float tu = lp.uBreaks.empty() ? static_cast<float>(c) / static_cast<float>(lp.cols)
+                                                : lp.uBreaks[static_cast<size_t>(c)];
+            const float px = texRect.x + tu * texRect.w;
+            const float deformU = pl.isCropped ? Clamp01((px - meta.bounds.x) * invMetaW) : tu;
+            lp.basePositions[vi] = px;
+            lp.basePositions[vi + 1] = py;
+            lp.deformedPositions[vi] = px;
+            lp.deformedPositions[vi + 1] = py;
+            lp.uvs[vi] = deformU;
+            lp.uvs[vi + 1] = deformV;
+            lp.texUvs[vi] = tu;
+            lp.texUvs[vi + 1] = tv;
+            allInitPos[vPosOff] = px;
+            allInitPos[vPosOff + 1] = py;
+            allInitUvs[vPosOff] = tu;
+            allInitUvs[vPosOff + 1] = tv;
+            vPosOff += 2;
+            vi += 2;
+          }
+        }
+
+        const size_t partIdxCount = static_cast<size_t>(lp.rows * lp.cols * 6);
+        const size_t partWireCount = static_cast<size_t>(lp.rows * lp.cols * 10);
+        lp.startIndexLocation = static_cast<UINT>(allIndices.size());
+        lp.startWireIndexLocation = static_cast<UINT>(allWireIndices.size());
+        lp.indexCount = static_cast<UINT>(partIdxCount);
+        lp.wireIndexCount = static_cast<UINT>(partWireCount);
+        allIndices.resize(allIndices.size() + partIdxCount);
+        allWireIndices.resize(allWireIndices.size() + partWireCount);
+
+        size_t ii = lp.startIndexLocation;
+        size_t wi = lp.startWireIndexLocation;
+        for (int r = 0; r < lp.rows; ++r) {
+          for (int c = 0; c < lp.cols; ++c) {
+            const uint32_t tl = static_cast<uint32_t>(r * (lp.cols + 1) + c);
+            const uint32_t tr = tl + 1;
+            const uint32_t bl = tl + static_cast<uint32_t>(lp.cols + 1);
+            const uint32_t br = bl + 1;
+            allIndices[ii++] = tl;
+            allIndices[ii++] = bl;
+            allIndices[ii++] = tr;
+            allIndices[ii++] = tr;
+            allIndices[ii++] = bl;
+            allIndices[ii++] = br;
+            allWireIndices[wi++] = tl; allWireIndices[wi++] = tr;
+            allWireIndices[wi++] = tr; allWireIndices[wi++] = br;
+            allWireIndices[wi++] = br; allWireIndices[wi++] = bl;
+            allWireIndices[wi++] = bl; allWireIndices[wi++] = tl;
+            allWireIndices[wi++] = tr; allWireIndices[wi++] = bl;
+          }
         }
       }
 
@@ -1666,7 +1739,10 @@ bool LangRigEngine::LoadModelInternal(
   physicsCfg_ = manifest_.physics.defaults;
   physics_.ConfigureFromSpec(manifest_.physics);
   physics_.Reset();
+  skeleton_.Configure(manifest_.skeleton);
+  lastSkeletonPoseVersion_ = 0;
   BuildDerivedCaches();
+  BindSkeletonToParts();
   BuildCoMovingBakedStacks();
   modelLoaded_ = true;
   return true;
@@ -2018,6 +2094,7 @@ void LangRigEngine::BuildCoMovingBakedStacks() {
     if (!isRoleBakeEligible(p.role)) return false;
     if (p.meta.zShiftByAngleX.has_value() || p.meta.angleOpacity.has_value() || p.meta.grip.has_value()) return false;
     if (p.isGlowOverlay || p.isIrisGlow || p.isTailGlow || p.hasPairedGlowOverlay) return false;
+    if (p.hasLbsSkinning || p.rigidBoneIndex >= 0 || !p.meta.slot.empty() || p.isCustomMesh) return false;
     if (p.alpha.valid()) return false;
     return true;
   };
@@ -2408,6 +2485,9 @@ void LangRigEngine::BuildDerivedCaches() {
         if (p.meta.bounds.y < chestBottomY) m |= kDmShoulderPitch;
       }
     }
+    if (!p.meta.bone.empty() || !p.meta.slot.empty() || p.meta.skinning.has_value()) {
+      m |= (1u << 14);
+    }
     p.motionDomainMask = m;
     p.hasValidDeform = false;
     p.frameDispPx = 999.0f;
@@ -2683,7 +2763,20 @@ void LangRigEngine::RebuildPartPrecompCache() {
       part.neckPrefixVerts = std::min(nVerts, static_cast<size_t>(neckRows) * static_cast<size_t>(stride));
     }
 
-    // Separable cubic Bernstein column/row basis tables for O(cols+rows) warp evaluation
+    // Separable cubic Bernstein column/row basis tables for O(cols+rows) warp evaluation (rectilinear grids only)
+    if (part.isCustomMesh || part.cols <= 0 || part.rows <= 0) {
+      part.colBu0.clear();
+      part.colBu1.clear();
+      part.colBu2.clear();
+      part.colBu3.clear();
+      part.rowBv4.clear();
+      part.h9GrpColBu0.clear();
+      part.h9GrpColBu1.clear();
+      part.h9GrpColBu2.clear();
+      part.h9GrpColBu3.clear();
+      part.h9GrpRowBv4.clear();
+      continue;
+    }
     const size_t colPad = static_cast<size_t>(stride) + 8u;
     part.colBu0.assign(colPad, 0.0f);
     part.colBu1.assign(colPad, 0.0f);
@@ -3220,6 +3313,185 @@ nlohmann::json LangRigEngine::GetPostFxStatusJson() const {
   return postFx_.GetStatusJson();
 }
 
+void LangRigEngine::BindSkeletonToParts() {
+  for (auto& part : parts_) {
+    part.hasLbsSkinning = false;
+    part.rigidBoneIndex = -1;
+    part.skinHybrid = true;
+    part.skinBoneIdx0.clear(); part.skinBoneIdx1.clear(); part.skinBoneIdx2.clear(); part.skinBoneIdx3.clear();
+    part.skinLocalX0.clear(); part.skinLocalY0.clear(); part.skinWeight0.clear();
+    part.skinLocalX1.clear(); part.skinLocalY1.clear(); part.skinWeight1.clear();
+    part.skinLocalX2.clear(); part.skinLocalY2.clear(); part.skinWeight2.clear();
+    part.skinLocalX3.clear(); part.skinLocalY3.clear(); part.skinWeight3.clear();
+
+    if (!skeleton_.HasSkeleton()) continue;
+
+    if (part.meta.skinning.has_value()) {
+      const auto& sk = *part.meta.skinning;
+      part.skinHybrid = sk.hybrid;
+      if (sk.mode == "explicit" && !sk.explicitVerts.empty()) {
+        const size_t n = part.vertCount;
+        const size_t pad = (n + 7u) & ~size_t(7u);
+        part.skinBoneIdx0.assign(pad, 0); part.skinBoneIdx1.assign(pad, 0);
+        part.skinBoneIdx2.assign(pad, 0); part.skinBoneIdx3.assign(pad, 0);
+        part.skinLocalX0.assign(pad, 0.0f); part.skinLocalY0.assign(pad, 0.0f); part.skinWeight0.assign(pad, 0.0f);
+        part.skinLocalX1.assign(pad, 0.0f); part.skinLocalY1.assign(pad, 0.0f); part.skinWeight1.assign(pad, 0.0f);
+        part.skinLocalX2.assign(pad, 0.0f); part.skinLocalY2.assign(pad, 0.0f); part.skinWeight2.assign(pad, 0.0f);
+        part.skinLocalX3.assign(pad, 0.0f); part.skinLocalY3.assign(pad, 0.0f); part.skinWeight3.assign(pad, 0.0f);
+        const size_t count = std::min(n, sk.explicitVerts.size());
+        auto resolveBoneIdx = [&](uint16_t rawIdx) -> uint16_t {
+          if (!sk.bones.empty() && rawIdx < sk.bones.size()) {
+            const int mapped = skeleton_.FindBoneIndex(sk.bones[rawIdx]);
+            if (mapped >= 0) return static_cast<uint16_t>(mapped);
+          }
+          if (rawIdx < manifest_.skeleton.bones.size()) {
+            const int mapped = skeleton_.FindBoneIndex(manifest_.skeleton.bones[rawIdx].id);
+            if (mapped >= 0) return static_cast<uint16_t>(mapped);
+          }
+          return rawIdx < skeleton_.BoneCount() ? rawIdx : 0;
+        };
+        for (size_t v = 0; v < count; ++v) {
+          const auto& inf = sk.explicitVerts[v];
+          part.skinBoneIdx0[v] = resolveBoneIdx(inf.boneIdx[0]); part.skinLocalX0[v] = inf.localX[0]; part.skinLocalY0[v] = inf.localY[0]; part.skinWeight0[v] = inf.weight[0];
+          part.skinBoneIdx1[v] = resolveBoneIdx(inf.boneIdx[1]); part.skinLocalX1[v] = inf.localX[1]; part.skinLocalY1[v] = inf.localY[1]; part.skinWeight1[v] = inf.weight[1];
+          part.skinBoneIdx2[v] = resolveBoneIdx(inf.boneIdx[2]); part.skinLocalX2[v] = inf.localX[2]; part.skinLocalY2[v] = inf.localY[2]; part.skinWeight2[v] = inf.weight[2];
+          part.skinBoneIdx3[v] = resolveBoneIdx(inf.boneIdx[3]); part.skinLocalX3[v] = inf.localX[3]; part.skinLocalY3[v] = inf.localY[3]; part.skinWeight3[v] = inf.weight[3];
+        }
+        part.hasLbsSkinning = true;
+      } else if (sk.mode == "auto-chain" && !sk.bones.empty()) {
+        skeleton_.BuildAutoChainSkinning(
+            sk.bones, sk.falloff, part.baseX.data(), part.baseY.data(), part.vertCount,
+            part.skinBoneIdx0, part.skinBoneIdx1, part.skinBoneIdx2, part.skinBoneIdx3,
+            part.skinLocalX0, part.skinLocalY0, part.skinWeight0,
+            part.skinLocalX1, part.skinLocalY1, part.skinWeight1,
+            part.skinLocalX2, part.skinLocalY2, part.skinWeight2,
+            part.skinLocalX3, part.skinLocalY3, part.skinWeight3);
+        part.hasLbsSkinning = !part.skinWeight0.empty();
+      } else if (sk.mode == "rigid") {
+        const std::string& bName = !sk.bone.empty() ? sk.bone : part.meta.bone;
+        part.rigidBoneIndex = skeleton_.FindBoneIndex(bName);
+      }
+    } else if (!part.meta.bone.empty()) {
+      part.rigidBoneIndex = skeleton_.FindBoneIndex(part.meta.bone);
+      part.skinHybrid = true;
+    }
+
+    if (part.hasLbsSkinning || part.rigidBoneIndex >= 0 || !part.meta.slot.empty()) {
+      part.motionDomainMask |= (1u << 14);
+    }
+  }
+}
+
+nlohmann::json LangRigEngine::GetSkeletonStatusJson() const {
+  nlohmann::json j = skeleton_.GetStatusJson();
+  j["showSkeletonOverlay"] = viewCfg_.showSkeletonOverlay;
+  return j;
+}
+
+bool LangRigEngine::PatchSkeletonJson(const nlohmann::json& patch, std::string* outError) {
+  if (patch.is_object() && patch.contains("showSkeletonOverlay") && patch["showSkeletonOverlay"].is_boolean()) {
+    viewCfg_.showSkeletonOverlay = patch["showSkeletonOverlay"].get<bool>();
+    lastRenderHadDirtyView_ = true;
+    if (patch.size() == 1) return true;
+  }
+  const bool ok = skeleton_.PatchFromJson(patch, outError);
+  if (ok) {
+    forceFullDeform_ = true;
+    lastRenderHadDirtyView_ = true;
+  }
+  return ok;
+}
+
+bool LangRigEngine::ControlClipJson(const nlohmann::json& cmd, std::string* outError) {
+  const bool ok = skeleton_.ControlClipFromJson(cmd, outError);
+  if (ok) {
+    forceFullDeform_ = true;
+    lastRenderHadDirtyView_ = true;
+  }
+  return ok;
+}
+
+void LangRigEngine::DrawSkeletonOverlay() {
+  if (!device_ || !context_ || !skeleton_.HasSkeleton()) return;
+  skeleton_.BuildOverlaySegments(skeletonOverlaySegs_);
+  if (skeletonOverlaySegs_.empty()) return;
+
+  const UINT neededVerts = static_cast<UINT>(skeletonOverlaySegs_.size() * 2u);
+  if (!skeletonOverlayPosVb_ || !skeletonOverlayUvVb_ || skeletonOverlayVertexCap_ < neededVerts) {
+    skeletonOverlayPosVb_.Reset();
+    skeletonOverlayUvVb_.Reset();
+    const UINT cap = std::max<UINT>(neededVerts + 64u, 256u);
+    D3D11_BUFFER_DESC pbd = {};
+    pbd.ByteWidth = cap * 2u * sizeof(float);
+    pbd.Usage = D3D11_USAGE_DYNAMIC;
+    pbd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    pbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    if (FAILED(device_->CreateBuffer(&pbd, nullptr, &skeletonOverlayPosVb_))) return;
+
+    std::vector<float> dummyUv(static_cast<size_t>(cap) * 2u, 0.5f);
+    D3D11_BUFFER_DESC ubd = {};
+    ubd.ByteWidth = cap * 2u * sizeof(float);
+    ubd.Usage = D3D11_USAGE_IMMUTABLE;
+    ubd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    D3D11_SUBRESOURCE_DATA initU = {dummyUv.data(), 0, 0};
+    if (FAILED(device_->CreateBuffer(&ubd, &initU, &skeletonOverlayUvVb_))) return;
+    skeletonOverlayVertexCap_ = cap;
+  }
+
+  D3D11_MAPPED_SUBRESOURCE mapped = {};
+  if (FAILED(context_->Map(skeletonOverlayPosVb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
+  float* dst = static_cast<float*>(mapped.pData);
+  for (const auto& seg : skeletonOverlaySegs_) {
+    *dst++ = seg.x0; *dst++ = seg.y0;
+    *dst++ = seg.x1; *dst++ = seg.y1;
+  }
+  context_->Unmap(skeletonOverlayPosVb_.Get(), 0);
+
+  D3D11_MAPPED_SUBRESOURCE vsM = {};
+  if (SUCCEEDED(context_->Map(vsCb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &vsM))) {
+    VSConstants cb = {};
+    cb.canvasSize[0] = curCanvasW_;
+    cb.canvasSize[1] = curCanvasH_;
+    cb.viewportSize[0] = curViewportW_;
+    cb.viewportSize[1] = curViewportH_;
+    cb.pan[0] = curPanX_;
+    cb.pan[1] = curPanY_;
+    cb.zoom = curZoom_;
+    std::memcpy(vsM.pData, &cb, sizeof(cb));
+    context_->Unmap(vsCb_.Get(), 0);
+    vsCbValid_ = false;
+  }
+  D3D11_MAPPED_SUBRESOURCE psM = {};
+  if (SUCCEEDED(context_->Map(psCb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &psM))) {
+    PSConstants cb = {};
+    cb.opacity = 0.92f;
+    cb.mode = 1;
+    std::memcpy(psM.pData, &cb, sizeof(cb));
+    context_->Unmap(psCb_.Get(), 0);
+    psCbValid_ = false;
+  }
+
+  const float bf[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+  context_->OMSetBlendState(blendWire_.Get(), bf, 0xFFFFFFFF);
+  context_->OMSetDepthStencilState(dsDisabled_.Get(), 0);
+  context_->VSSetShader(vs_.Get(), nullptr, 0);
+  context_->PSSetShader(ps_.Get(), nullptr, 0);
+  ID3D11Buffer* vcb = vsCb_.Get();
+  ID3D11Buffer* pcb = psCb_.Get();
+  context_->VSSetConstantBuffers(0, 1, &vcb);
+  context_->PSSetConstantBuffers(0, 1, &pcb);
+  context_->IASetInputLayout(inputLayout_.Get());
+  ID3D11Buffer* vbs[2] = {skeletonOverlayPosVb_.Get(), skeletonOverlayUvVb_.Get()};
+  const UINT strides[2] = {sizeof(float) * 2u, sizeof(float) * 2u};
+  const UINT offsets[2] = {0u, 0u};
+  context_->IASetVertexBuffers(0, 2, vbs, strides, offsets);
+  context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
+  context_->Draw(neededVerts, 0);
+
+  ID3D11Buffer* mainVbs[2] = {sharedPosBuffer_.Get(), sharedUvBuffer_.Get()};
+  context_->IASetVertexBuffers(0, 2, mainVbs, strides, offsets);
+}
+
 nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
   nlohmann::json exprs = nlohmann::json::array();
   for (const auto& e : manifest_.expressions) exprs.push_back(e.id);
@@ -3271,6 +3543,9 @@ nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
       {"dualOutputShared", lastFrameSharedDualOutput_},
       {"postFxActive", postFx_.IsActive(false)},
       {"postFxPreset", postFx_.GetConfig().preset},
+      {"hasSkeleton", skeleton_.HasSkeleton()},
+      {"boneCount", static_cast<int>(skeleton_.BoneCount())},
+      {"showSkeletonOverlay", viewCfg_.showSkeletonOverlay},
       {"expressions", exprs},
       {"fps", std::round(currentFps * 10.0f) / 10.0f},
   };
@@ -4104,6 +4379,55 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p, bool neck
     // in both 9-axis and pure 3D skull turn modes so head turns always respect depth occlusion.
     opacity *= EvaluateAngleOpacity(*part.meta.angleOpacity, p[ParamId::ParamAngleX], p[ParamId::ParamAngleY], true);
   }
+  if (!part.meta.slot.empty() && !skeleton_.IsPartAttachmentVisible(part.meta.slot, part.meta.attachment)) {
+    opacity = 0.0f;
+  }
+
+  // Pure Spine-mode direct skeletal fast path (skips Live2D skull/body heuristics, runs direct AVX2 LBS/FK!)
+  if (skeleton_.HasSkeleton() && !part.skinHybrid && (part.hasLbsSkinning || part.rigidBoneIndex >= 0)) {
+    const size_t nVerts = part.vertCount;
+    if (opacity <= kMainPassMinOpacity && !part.isReferencedByOther && part.hasValidDeform) {
+      part.liveOpacity = opacity;
+      part.liveLedGlow = ledGlow;
+      part.liveCheekBlush = cheekBlush;
+      part.liveSparkleBoost = sparkleBoost;
+      return;
+    }
+    const size_t padVerts = ((nVerts + 7u) & ~size_t(7u)) + 8u;
+    static thread_local std::vector<float> tlsSpineTmpX;
+    static thread_local std::vector<float> tlsSpineTmpY;
+    if (tlsSpineTmpX.size() < padVerts) {
+      tlsSpineTmpX.resize(padVerts);
+      tlsSpineTmpY.resize(padVerts);
+    }
+    float* tmpX = tlsSpineTmpX.data();
+    float* tmpY = tlsSpineTmpY.data();
+    if (part.hasLbsSkinning) {
+      SkinVerticesLbs4Batch(
+          skeleton_.WorldMatrices(), skeleton_.BoneCount(),
+          part.skinBoneIdx0.data(), part.skinBoneIdx1.data(), part.skinBoneIdx2.data(), part.skinBoneIdx3.data(),
+          part.skinLocalX0.data(), part.skinLocalY0.data(), part.skinWeight0.data(),
+          part.skinLocalX1.data(), part.skinLocalY1.data(), part.skinWeight1.data(),
+          part.skinLocalX2.data(), part.skinLocalY2.data(), part.skinWeight2.data(),
+          part.skinLocalX3.data(), part.skinLocalY3.data(), part.skinWeight3.data(),
+          nullptr, nullptr, tmpX, tmpY, nVerts);
+    } else {
+      std::memcpy(tmpX, part.baseX.data(), nVerts * sizeof(float));
+      std::memcpy(tmpY, part.baseY.data(), nVerts * sizeof(float));
+      TransformRigidBone2DBatch(
+          skeleton_.DeltaMatrices()[static_cast<size_t>(part.rigidBoneIndex)],
+          nullptr, nullptr, tmpX, tmpY, nVerts);
+    }
+    ScatterDeformedPosBatch(
+        tmpX, tmpY, dst.data(),
+        sharedStagingPos_.data() + static_cast<size_t>(part.baseVertexLocation) * 2,
+        nVerts);
+    part.liveOpacity = opacity;
+    part.liveLedGlow = ledGlow;
+    part.liveCheekBlush = cheekBlush;
+    part.liveSparkleBoost = sparkleBoost;
+    return;
+  }
 
   // Zero-opacity unreferenced part skip: skips vertex math on ~15-20 hidden layers once initialized
   if (opacity <= kMainPassMinOpacity && !part.isReferencedByOther && part.hasValidDeform) {
@@ -4636,11 +4960,13 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p, bool neck
         break;
       }
       case PartRole::SKIRT_PLEATED: {
-        ensureInTmp();
-        ApplyRowCubicWarpBatch(
-            part.cols, part.rows,
-            part.colBu0.data(), part.colBu1.data(), part.colBu2.data(), part.colBu3.data(),
-            part.rowBv4.data(), skirtWarpDx_.data(), skirtWarpDy_.data(), tmpX, tmpY);
+        if (!part.isCustomMesh && !part.rowBv4.empty()) {
+          ensureInTmp();
+          ApplyRowCubicWarpBatch(
+              part.cols, part.rows,
+              part.colBu0.data(), part.colBu1.data(), part.colBu2.data(), part.colBu3.data(),
+              part.rowBv4.data(), skirtWarpDx_.data(), skirtWarpDy_.data(), tmpX, tmpY);
+        }
         pass2 = Pass2Kind::BODY;
         bodyDepthParallax = 1.05f; bodyApplyBreathLift = true;
         break;
@@ -4880,7 +5206,7 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p, bool neck
       }
       case PartRole::BACK_HAIR_WARP: {
         ensureInTmp();
-        if (pScale > 0.0f) {
+        if (pScale > 0.0f && !part.isCustomMesh && !part.rowBv4.empty()) {
           if (pScale == 1.0f && !(skull_.active && hairBackFreeMix > 0.0f)) {
             ApplyRowCubicWarpBatch(
                 part.cols, part.rows,
@@ -5040,7 +5366,7 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p, bool neck
         break;
       }
       case PartRole::FACE_BASE: {
-        if (fFaceWarpActive_) {
+        if (fFaceWarpActive_ && !part.isCustomMesh && !part.rowBv4.empty()) {
           ensureInTmp();
           ApplyRowCubicWarpBatch(
               part.cols, part.rows,
@@ -5821,7 +6147,7 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p, bool neck
   }
 
   // Pass 3B: Pre-rotated row-collapsed Head9Axis cubic warps (8-wide AVX2 FMA, 9x fewer FLOPs!)
-  if (hasH9Warp) {
+  if (hasH9Warp && !part.isCustomMesh) {
     if (h9GroupActive && !part.h9GrpRowBv4.empty()) {
       float rotDx[16], rotDy[16];
       for (int k = 0; k < 16; ++k) {
@@ -5835,7 +6161,7 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p, bool neck
           part.h9GrpColBu0.data(), part.h9GrpColBu1.data(), part.h9GrpColBu2.data(), part.h9GrpColBu3.data(),
           part.h9GrpRowBv4.data(), rotDx, rotDy, tmpX, tmpY);
     }
-    if (h9PartActive) {
+    if (h9PartActive && !part.rowBv4.empty()) {
       float rotDx[16], rotDy[16];
       for (int k = 0; k < 16; ++k) {
         const float dx = h9PartDx[k];
@@ -5873,6 +6199,24 @@ void LangRigEngine::DeformPart(LoadedPart& part, const ParamValues& p, bool neck
     d.syBase = 1.0f + d.pz * 0.055f;
     d.sySpan = d.pz * 0.075f;
     ApplyBody6DofBatch(d, tmpX, tmpY, nVerts);
+  }
+
+  // Pass 3C-bis: Hybrid Spine Skeletal Composition (AVX2 4-bone LBS or Rigid Bone additive delta!)
+  if (skeleton_.HasSkeleton() && part.skinHybrid && (part.hasLbsSkinning || part.rigidBoneIndex >= 0)) {
+    if (part.hasLbsSkinning) {
+      SkinVerticesLbs4Batch(
+          skeleton_.WorldMatrices(), skeleton_.BoneCount(),
+          part.skinBoneIdx0.data(), part.skinBoneIdx1.data(), part.skinBoneIdx2.data(), part.skinBoneIdx3.data(),
+          part.skinLocalX0.data(), part.skinLocalY0.data(), part.skinWeight0.data(),
+          part.skinLocalX1.data(), part.skinLocalY1.data(), part.skinWeight1.data(),
+          part.skinLocalX2.data(), part.skinLocalY2.data(), part.skinWeight2.data(),
+          part.skinLocalX3.data(), part.skinLocalY3.data(), part.skinWeight3.data(),
+          part.baseX.data(), part.baseY.data(), tmpX, tmpY, nVerts);
+    } else if (part.rigidBoneIndex >= 0 && static_cast<size_t>(part.rigidBoneIndex) < skeleton_.BoneCount()) {
+      TransformRigidBone2DBatch(
+          skeleton_.DeltaMatrices()[static_cast<size_t>(part.rigidBoneIndex)],
+          part.baseX.data(), part.baseY.data(), tmpX, tmpY, nVerts);
+    }
   }
 
   // Pass 3D: Pure write-only AVX2 scatter into deformedPositions & stream-0 sharedStagingPos_
@@ -6341,7 +6685,8 @@ void LangRigEngine::UpdateFrameDeformation(
   constexpr uint32_t kDmBreath = 1u << 11;
   constexpr uint32_t kDmShoulderPitch = 1u << 12;
   constexpr uint32_t kDmLedGlow = 1u << 13;
-  constexpr uint32_t kDmAll = 0x3FFFu;
+  constexpr uint32_t kDmSkeleton = 1u << 14;
+  constexpr uint32_t kDmAll = 0x7FFFu;
 
   const bool hasSkull3D = manifest_.faceTurn.has_value() && manifest_.kinematics.head.skull3D;
   const int partialTier = std::clamp(viewCfg_.partialDeformTier, 0, 2);
@@ -6497,6 +6842,12 @@ void LangRigEngine::UpdateFrameDeformation(
       if (fastPhysDue) consumedFastPhysSlot = true;
     }
 
+    if (skeleton_.HasSkeleton() &&
+        (skeletonChangedThisFrame_ || skeleton_.PoseVersion() != lastSkeletonPoseVersion_)) {
+      dirtyDomains |= kDmSkeleton;
+      lastSkeletonPoseVersion_ = skeleton_.PoseVersion();
+      skeletonChangedThisFrame_ = false;
+    }
     if (ambientSlotDue && std::fabs(timeSec - lastDeformTimeSec_) >= ambientIntervalSec) {
       dirtyDomains |= kDmTime;
       consumedAmbientSlot = true;
@@ -7381,7 +7732,7 @@ void LangRigEngine::RenderDeformed(
   uint32_t frameSkippedDraws = 0;
   bool usedTier2Path = false;
 
-  if (cacheAuxTargets && view.staticCacheEnabled && !view.showMeshWireframe && drawOrder_.size() >= 4) {
+  if (cacheAuxTargets && view.staticCacheEnabled && !view.showMeshWireframe && !view.showSkeletonOverlay && drawOrder_.size() >= 4) {
     constexpr float kStaticThreshPx = 0.35f;
     const size_t nOrder = drawOrder_.size();
     std::vector<uint8_t> isDyn(nOrder, 0);
@@ -7813,6 +8164,9 @@ void LangRigEngine::RenderDeformed(
       DrawPartMesh(part, 0.45f, 0.0f, 0.0f, 0.0f, 1);
     }
   }
+  if (view.showSkeletonOverlay && skeleton_.HasSkeleton()) {
+    DrawSkeletonOverlay();
+  }
 
   // Unbind SRVs cleanly
   ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
@@ -7837,7 +8191,11 @@ void LangRigEngine::RenderInternal(
     bool cacheAuxTargets) {
   const bool active9Axis = view.head9AxisEnabled && manifest_.head9Axis.present;
   const bool forceExact = !cacheAuxTargets;
-  UpdateFrameDeformation(params, timeSec, active9Axis, forceExact);
+  ParamValues evalParams = params;
+  if (skeleton_.HasSkeleton()) {
+    if (skeleton_.Solve(0.0f, evalParams, true)) skeletonChangedThisFrame_ = true;
+  }
+  UpdateFrameDeformation(evalParams, timeSec, active9Axis, forceExact);
   RenderDeformed(view, targetRtv, width, height, cacheAuxTargets, false);
   if (forceExact) {
     forceFullDeform_ = true;
@@ -7856,6 +8214,7 @@ void LangRigEngine::RenderCleanFeed(
   }
   ViewConfig clean = viewOverride;
   clean.showMeshWireframe = false;
+  clean.showSkeletonOverlay = false;
   RenderDeformed(clean, targetRtv, width, height, true, true);
 }
 
@@ -7893,6 +8252,9 @@ bool LangRigEngine::StepAndDeform(float dt) {
   ParamValues solved;
   // Disable autoBlink when live VTS face tracking is driving the eyes
   physics_.Update(safeDt, input, physicsCfg_, !vtsActive_, solved);
+  if (skeleton_.HasSkeleton()) {
+    if (skeleton_.Solve(safeDt, solved)) skeletonChangedThisFrame_ = true;
+  }
   ::QueryPerformanceCounter(&tP1);
   lastPhysMs_ = static_cast<float>((tP1.QuadPart - tP0.QuadPart) * kQpcToMs);
   const bool active9Axis = viewCfg_.head9AxisEnabled && manifest_.head9Axis.present;
@@ -7909,7 +8271,7 @@ bool LangRigEngine::CanBlitObsToStage(
     uint32_t stageH) const {
   if (!modelLoaded_ || !blitVs_ || !blitPs_ || !blitCb_) return false;
   if (obsW == 0 || obsH == 0 || stageW == 0 || stageH == 0) return false;
-  if (stageView.showMeshWireframe) return false;
+  if (stageView.showMeshWireframe || stageView.showSkeletonOverlay) return false;
   if (obsView.head9AxisEnabled != stageView.head9AxisEnabled) return false;
 
   // Post-FX parity: if Post-FX is active on Stage, OBS must also have it applied

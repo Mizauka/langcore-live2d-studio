@@ -207,6 +207,121 @@ function buildLuniBlock(name) {
   return buf;
 }
 
+function buildLsctBlock(sectionType, blendKey = 'pass') {
+  if (sectionType === 1 || sectionType === 2) {
+    // Open (1) or Closed (2) folder with pass-through blend mode signature
+    const buf = Buffer.alloc(24, 0);
+    buf.write('8BIM', 0, 'latin1');
+    buf.write('lsct', 4, 'latin1');
+    buf.writeUInt32BE(12, 8);
+    buf.writeUInt32BE(sectionType, 12);
+    buf.write('8BIM', 16, 'latin1');
+    buf.write(blendKey, 20, 'latin1');
+    return buf;
+  }
+  // Bounding section divider (3)
+  const buf = Buffer.alloc(16, 0);
+  buf.write('8BIM', 0, 'latin1');
+  buf.write('lsct', 4, 'latin1');
+  buf.writeUInt32BE(4, 8);
+  buf.writeUInt32BE(3, 12);
+  return buf;
+}
+
+function sampleUserMaskAlpha(mask, cx, cy) {
+  if (!mask) return 1.0;
+  const mw = mask.width | 0;
+  const mh = mask.height | 0;
+  const ml = Math.round(mask.left ?? 0);
+  const mt = Math.round(mask.top ?? 0);
+  let val = mask.defaultColor ?? 0;
+  if (mask.data && mw > 0 && mh > 0 && cx >= ml && cx < ml + mw && cy >= mt && cy < mt + mh) {
+    val = mask.data[(cy - mt) * mw + (cx - ml)];
+  }
+  if (mask.invert) val = 255 - val;
+  return val / 255;
+}
+
+/**
+ * Expands a flat bottom-to-top layer list carrying optional `folderPath: string[]`
+ * into Photoshop's bottom-to-top record stream with matching `lsct` bounding dividers (3)
+ * and open folder headers (1), preserving exact pixel draw order.
+ */
+function expandLayersWithFolders(layerList) {
+  const hasAnyFolder = layerList.some((l) => Array.isArray(l?.folderPath) && l.folderPath.length > 0);
+  if (!hasAnyFolder) return layerList;
+
+  const out = [];
+  const openStack = [];
+
+  for (const layer of layerList) {
+    const targetPath = Array.isArray(layer?.folderPath)
+      ? layer.folderPath.map((s) => String(s || '').trim()).filter(Boolean)
+      : [];
+
+    let common = 0;
+    while (
+      common < openStack.length &&
+      common < targetPath.length &&
+      openStack[common] === targetPath[common]
+    ) {
+      common++;
+    }
+
+    // Close folders that are no longer active (emit top folder header lsct=1)
+    while (openStack.length > common) {
+      const folderName = openStack.pop();
+      out.push({
+        name: folderName,
+        left: 0,
+        top: 0,
+        width: 0,
+        height: 0,
+        opacity: 1,
+        visible: true,
+        blendMode: 'normal',
+        _lsctType: 1,
+      });
+    }
+
+    // Open new nested folders (emit bottom bounding divider lsct=3)
+    while (openStack.length < targetPath.length) {
+      const nextFolder = targetPath[openStack.length];
+      out.push({
+        name: '</Layer group>',
+        left: 0,
+        top: 0,
+        width: 0,
+        height: 0,
+        opacity: 1,
+        visible: true,
+        blendMode: 'normal',
+        _lsctType: 3,
+      });
+      openStack.push(nextFolder);
+    }
+
+    out.push(layer);
+  }
+
+  while (openStack.length > 0) {
+    const folderName = openStack.pop();
+    out.push({
+      name: folderName,
+      left: 0,
+      top: 0,
+      width: 0,
+      height: 0,
+      opacity: 1,
+      visible: true,
+      blendMode: 'normal',
+      _lsctType: 1,
+    });
+  }
+
+  return out;
+}
+
 function compositeVisibleLayers(width, height, layers) {
   const total = width * height;
   const outR = new Float32Array(total);
@@ -231,14 +346,19 @@ function compositeVisibleLayers(width, height, layers) {
     const x1 = Math.min(lw, width - left);
     const src = layer.rgba;
 
+    const userMask = layer.userMask || null;
     for (let ly = y0; ly < y1; ly++) {
       const cy = top + ly;
       const dstRow = cy * width;
       const srcRow = ly * lw;
       for (let lx = x0; lx < x1; lx++) {
         const si = (srcRow + lx) * 4;
-        const sa = (src[si + 3] / 255) * layerOpacity;
+        let sa = (src[si + 3] / 255) * layerOpacity;
         if (sa <= 0) continue;
+        if (userMask) {
+          sa *= sampleUserMaskAlpha(userMask, left + lx, cy);
+          if (sa <= 0) continue;
+        }
         const di = dstRow + left + lx;
         const invSa = 1 - sa;
         // Premultiplied source-over accumulation
@@ -282,7 +402,8 @@ function compositeVisibleLayers(width, height, layers) {
 export function writePsdFromLayers({ width, height, layers }) {
   const cw = Math.max(1, Math.round(width));
   const ch = Math.max(1, Math.round(height));
-  const layerList = Array.isArray(layers) ? layers : [];
+  const rawList = Array.isArray(layers) ? layers : [];
+  const layerList = expandLayersWithFolders(rawList);
 
   // 1. Header (26 bytes)
   const header = Buffer.alloc(26, 0);
@@ -300,16 +421,16 @@ export function writePsdFromLayers({ width, height, layers }) {
   // 4. Layer Records & Channel Data
   const layerRecords = [];
   const layerChannels = [];
-  const channelIds = [-1, 0, 1, 2]; // A, R, G, B
 
   for (const layer of layerList) {
-    const lw = Math.max(0, Math.round(layer.width || 0));
-    const lh = Math.max(0, Math.round(layer.height || 0));
-    const left = Math.round(layer.left || 0);
-    const top = Math.round(layer.top || 0);
+    const isFolderRec = layer._lsctType === 1 || layer._lsctType === 2 || layer._lsctType === 3;
+    const lw = isFolderRec ? 0 : Math.max(0, Math.round(layer.width || 0));
+    const lh = isFolderRec ? 0 : Math.max(0, Math.round(layer.height || 0));
+    const left = isFolderRec ? 0 : Math.round(layer.left || 0);
+    const top = isFolderRec ? 0 : Math.round(layer.top || 0);
     const right = left + lw;
     const bottom = top + lh;
-    const rgba = layer.rgba || Buffer.alloc(lw * lh * 4);
+    const rgba = isFolderRec ? Buffer.alloc(0) : layer.rgba || Buffer.alloc(lw * lh * 4);
 
     // Split straight RGBA into planar A, R, G, B
     const pixCount = lw * lh;
@@ -325,6 +446,7 @@ export function writePsdFromLayers({ width, height, layers }) {
       planeA[i] = rgba[si + 3];
     }
 
+    const chIds = [-1, 0, 1, 2]; // A, R, G, B
     const encodedChannels = [
       encodeChannelPackBits(planeA, lw, lh),
       encodeChannelPackBits(planeR, lw, lh),
@@ -332,37 +454,68 @@ export function writePsdFromLayers({ width, height, layers }) {
       encodeChannelPackBits(planeB, lw, lh),
     ];
 
-    const pascalName = buildPascalNamePadded4(layer.name);
-    const luniBlock = buildLuniBlock(layer.name);
-    const extraDataLen = 4 + 4 + pascalName.length + luniBlock.length;
+    // Optional Photoshop Native Layer User Mask (channel ID = -2 + 20-byte Mask Data block)
+    let maskDataBlock = Buffer.alloc(4, 0); // len = 0
+    if (!isFolderRec && layer.userMask && layer.userMask.data) {
+      const um = layer.userMask;
+      const mw = Math.max(0, Math.round(um.width || 0));
+      const mh = Math.max(0, Math.round(um.height || 0));
+      const mLeft = Math.round(um.left || 0);
+      const mTop = Math.round(um.top || 0);
+      const mRight = mLeft + mw;
+      const mBottom = mTop + mh;
+      const mPlane = Buffer.isBuffer(um.data) ? um.data : Buffer.from(um.data);
+      chIds.push(-2);
+      encodedChannels.push(encodeChannelPackBits(mPlane, mw, mh));
 
-    // Layer record fixed part: 16 (rect) + 2 (chCount) + 4*6 (chInfo) + 12 (blend/op/clip/flags/pad) + 4 (extraLen) = 58 bytes
-    const recHead = Buffer.alloc(58, 0);
+      maskDataBlock = Buffer.alloc(24, 0);
+      maskDataBlock.writeUInt32BE(20, 0);
+      maskDataBlock.writeInt32BE(mTop, 4);
+      maskDataBlock.writeInt32BE(mLeft, 8);
+      maskDataBlock.writeInt32BE(mBottom, 12);
+      maskDataBlock.writeInt32BE(mRight, 16);
+      maskDataBlock[20] = Math.max(0, Math.min(255, Math.round(um.defaultColor ?? 0)));
+      maskDataBlock[21] = um.invert ? 0x04 : 0x00; // bit 2 = invert mask
+      // bytes 22..23 = 0 padding
+    }
+
+    const blendRangesBlock = Buffer.alloc(4, 0); // len = 0
+    const pascalName = buildPascalNamePadded4(layer.name);
+    const taggedBlocks = [buildLuniBlock(layer.name)];
+    if (isFolderRec) {
+      taggedBlocks.push(buildLsctBlock(layer._lsctType, 'pass'));
+    }
+    const taggedBuf = Buffer.concat(taggedBlocks);
+    const extraDataLen =
+      maskDataBlock.length + blendRangesBlock.length + pascalName.length + taggedBuf.length;
+
+    const numCh = chIds.length;
+    // Layer record fixed part: 16 (rect) + 2 (chCount) + numCh*6 (chInfo) + 12 (blend/op/clip/flags/pad) + 4 (extraLen)
+    const recHead = Buffer.alloc(34 + numCh * 6, 0);
     recHead.writeInt32BE(top, 0);
     recHead.writeInt32BE(left, 4);
     recHead.writeInt32BE(bottom, 8);
     recHead.writeInt32BE(right, 12);
-    recHead.writeUInt16BE(4, 16);
+    recHead.writeUInt16BE(numCh, 16);
     let chOff = 18;
-    for (let c = 0; c < 4; c++) {
-      recHead.writeInt16BE(channelIds[c], chOff);
+    for (let c = 0; c < numCh; c++) {
+      recHead.writeInt16BE(chIds[c], chOff);
       recHead.writeUInt32BE(encodedChannels[c].length, chOff + 2);
       chOff += 6;
     }
-    recHead.write('8BIM', 42, 'latin1');
-    recHead.write(blendModeToPsdKey(layer.blendMode), 46, 'latin1');
+    recHead.write('8BIM', chOff, 'latin1');
+    recHead.write(isFolderRec && layer._lsctType !== 3 ? 'pass' : blendModeToPsdKey(layer.blendMode), chOff + 4, 'latin1');
     const opacityByte = Math.min(
       255,
       Math.max(0, Math.round((typeof layer.opacity === 'number' ? layer.opacity : 1) * 255))
     );
-    recHead[50] = opacityByte;
-    recHead[51] = 0; // clipping = base
-    recHead[52] = layer.visible === false ? 0x02 : 0x00; // bit 1 = hidden
-    recHead[53] = 0; // filler
-    recHead.writeUInt32BE(extraDataLen, 54);
+    recHead[chOff + 8] = opacityByte;
+    recHead[chOff + 9] = 0; // clipping = base
+    recHead[chOff + 10] = layer.visible === false ? 0x02 : 0x00; // bit 1 = hidden
+    recHead[chOff + 11] = 0; // filler
+    recHead.writeUInt32BE(extraDataLen, chOff + 12);
 
-    const maskAndBlend = Buffer.alloc(8, 0); // mask len=0, blend ranges len=0
-    layerRecords.push(Buffer.concat([recHead, maskAndBlend, pascalName, luniBlock]));
+    layerRecords.push(Buffer.concat([recHead, maskDataBlock, blendRangesBlock, pascalName, taggedBuf]));
     layerChannels.push(...encodedChannels);
   }
 
@@ -387,7 +540,7 @@ export function writePsdFromLayers({ width, height, layers }) {
   layerAndMaskLenBuf.writeUInt32BE(layerAndMaskBody.length, 0);
 
   // 5. Image Data Section (flattened RGBA preview, PackBits RLE)
-  const compositePlanes = compositeVisibleLayers(cw, ch, layerList);
+  const compositePlanes = compositeVisibleLayers(cw, ch, rawList);
   const compRows = [];
   const compRowLengths = Buffer.alloc(4 * ch * 2);
   let rowLenOff = 0;
@@ -572,6 +725,25 @@ export function readPsdLayers(buffer) {
 
     // Mask data
     const maskLen = buf.readUInt32BE(off);
+    let userMaskMeta = null;
+    if (maskLen >= 20 && off + 4 + 20 <= extraEnd) {
+      const mTop = buf.readInt32BE(off + 4);
+      const mLeft = buf.readInt32BE(off + 8);
+      const mBottom = buf.readInt32BE(off + 12);
+      const mRight = buf.readInt32BE(off + 16);
+      const defaultColor = buf[off + 20];
+      const mFlags = buf[off + 21];
+      userMaskMeta = {
+        top: mTop,
+        left: mLeft,
+        bottom: mBottom,
+        right: mRight,
+        width: Math.max(0, mRight - mLeft),
+        height: Math.max(0, mBottom - mTop),
+        defaultColor,
+        invert: (mFlags & 0x04) !== 0,
+      };
+    }
     off += 4 + maskLen;
     // Blending ranges
     const blendLen = buf.readUInt32BE(off);
@@ -584,6 +756,7 @@ export function readPsdLayers(buffer) {
 
     let unicodeName = null;
     let isGroupDivider = false;
+    let sectionType = 0;
 
     // Additional Layer Information tagged blocks
     while (off + 12 <= extraEnd) {
@@ -608,7 +781,7 @@ export function readPsdLayers(buffer) {
         }
         unicodeName = String.fromCharCode(...chars).replace(/\0+$/, '');
       } else if ((key === 'lsct' || key === 'lsdk') && blockLen >= 4 && blockStart + 4 <= extraEnd) {
-        const sectionType = buf.readUInt32BE(blockStart);
+        sectionType = buf.readUInt32BE(blockStart);
         // 1 = open folder, 2 = closed folder, 3 = bounding section divider
         if (sectionType === 1 || sectionType === 2 || sectionType === 3) {
           isGroupDivider = true;
@@ -637,17 +810,37 @@ export function readPsdLayers(buffer) {
       blendMode,
       blendKey,
       isGroupDivider,
+      sectionType,
+      userMaskMeta,
       channels,
     });
   }
 
+  // Reconstruct folderPath top-to-bottom (records are stored bottom-to-top)
+  const folderPaths = new Array(records.length);
+  const folderStack = [];
+  for (let i = records.length - 1; i >= 0; i--) {
+    const rec = records[i];
+    if (rec.sectionType === 1 || rec.sectionType === 2) {
+      folderPaths[i] = [...folderStack];
+      folderStack.push(rec.name);
+    } else if (rec.sectionType === 3) {
+      if (folderStack.length > 0) folderStack.pop();
+      folderPaths[i] = [...folderStack];
+    } else {
+      folderPaths[i] = [...folderStack];
+    }
+  }
+
   // Decode channel pixel planes
   const layers = [];
-  for (const rec of records) {
+  for (let rIdx = 0; rIdx < records.length; rIdx++) {
+    const rec = records[rIdx];
     let planeR = null;
     let planeG = null;
     let planeB = null;
     let planeA = null;
+    let planeMask = null;
 
     for (const ch of rec.channels) {
       if (off + ch.dataLen > lmEnd + 4) {
@@ -659,6 +852,16 @@ export function readPsdLayers(buffer) {
         else if (ch.id === 1) planeG = decoded;
         else if (ch.id === 2) planeB = decoded;
         else if (ch.id === -1) planeA = decoded;
+      } else if (!rec.isGroupDivider && ch.id === -2 && rec.userMaskMeta) {
+        planeMask = decodeChannelPlane(
+          buf,
+          off,
+          ch.dataLen,
+          rec.userMaskMeta.width,
+          rec.userMaskMeta.height,
+          depth,
+          isPsb
+        );
       }
       off += ch.dataLen;
     }
@@ -688,6 +891,11 @@ export function readPsdLayers(buffer) {
       blendMode: rec.blendMode,
       blendKey: rec.blendKey,
       isGroupDivider: rec.isGroupDivider,
+      sectionType: rec.sectionType,
+      folderPath: folderPaths[rIdx],
+      ...(rec.userMaskMeta && planeMask
+        ? { userMask: { ...rec.userMaskMeta, data: planeMask } }
+        : {}),
       rgba,
     });
   }

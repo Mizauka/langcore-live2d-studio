@@ -790,6 +790,7 @@ struct LangRigFlutterBridge::Impl {
   langrig::ViewConfig BuildObsViewConfigLocked() const {
     langrig::ViewConfig cfg = view_cfg;
     cfg.showMeshWireframe = false;
+    cfg.showSkeletonOverlay = false;
     cfg.renderPaused = false;
     if (!obs_cfg.followStudioView) {
       cfg.zoom = obs_cfg.zoom;
@@ -983,6 +984,7 @@ struct LangRigFlutterBridge::Impl {
         {"renderMs", rounded_ms},
         {"obs", BuildObsStatusJsonLocked()},
         {"postFx", rig.GetPostFxStatusJson()},
+        {"skeleton", rig.GetSkeletonStatusJson()},
         {"vram", vram_json},
         {"perf", perf_json},
     };
@@ -1981,6 +1983,8 @@ struct LangRigFlutterBridge::Impl {
         view_cfg.transparentBg = j.value("transparent", view_cfg.transparentBg);
         view_cfg.showMeshWireframe =
             j.value("showMeshWireframe", view_cfg.showMeshWireframe);
+        view_cfg.showSkeletonOverlay =
+            j.value("showSkeletonOverlay", view_cfg.showSkeletonOverlay);
         view_cfg.head9AxisEnabled =
             j.value("head9AxisEnabled", view_cfg.head9AxisEnabled);
         view_cfg.renderPaused = j.value("renderPaused", view_cfg.renderPaused);
@@ -2052,6 +2056,44 @@ struct LangRigFlutterBridge::Impl {
     if (method == "getPostFxStatus") {
       std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       result->Success(flutter::EncodableValue(rig.GetPostFxStatusJson().dump()));
+      return;
+    }
+
+    if (method == "getSkeleton") {
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+      result->Success(flutter::EncodableValue(rig.GetSkeletonStatusJson().dump()));
+      return;
+    }
+
+    if (method == "patchSkeleton") {
+      const std::string patch_str = GetMapString(args, "patchJson", "{}");
+      json j = json::parse(patch_str, nullptr, false);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+      std::string err;
+      const bool ok = j.is_object() ? rig.PatchSkeletonJson(j, &err) : false;
+      if (ok) stage_force_present = true;
+      json res = {
+          {"ok", ok},
+          {"error", err},
+          {"skeleton", rig.GetSkeletonStatusJson()},
+      };
+      result->Success(flutter::EncodableValue(res.dump()));
+      return;
+    }
+
+    if (method == "controlClip") {
+      const std::string clip_str = GetMapString(args, "clipJson", "{}");
+      json j = json::parse(clip_str, nullptr, false);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+      std::string err;
+      const bool ok = j.is_object() ? rig.ControlClipJson(j, &err) : false;
+      if (ok) stage_force_present = true;
+      json res = {
+          {"ok", ok},
+          {"error", err},
+          {"skeleton", rig.GetSkeletonStatusJson()},
+      };
+      result->Success(flutter::EncodableValue(res.dump()));
       return;
     }
 
@@ -2300,6 +2342,12 @@ struct LangRigFlutterBridge::Impl {
       ov.panX = static_cast<float>(GetMapDouble(args, "panX", view_cfg.panX));
       ov.panY = static_cast<float>(GetMapDouble(args, "panY", view_cfg.panY));
       ov.transparentBg = transparent;
+      if (args && args->find(flutter::EncodableValue("showSkeletonOverlay")) != args->end()) {
+        ov.showSkeletonOverlay = GetMapBool(args, "showSkeletonOverlay", ov.showSkeletonOverlay);
+      }
+      if (args && args->find(flutter::EncodableValue("showMeshWireframe")) != args->end()) {
+        ov.showMeshWireframe = GetMapBool(args, "showMeshWireframe", ov.showMeshWireframe);
+      }
       if (!bg_hex.empty()) {
         ParseHexColorRgb(bg_hex, ov.bgR, ov.bgG, ov.bgB);
       }

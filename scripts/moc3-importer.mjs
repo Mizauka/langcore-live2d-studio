@@ -1551,19 +1551,121 @@ export function buildLangRigFromExtract(extractData, options = {}) {
     parts: classified.parts,
   };
 
-  // Build bottom-to-top PSD layer array
+  // Build bottom-to-top PSD layer array with Cubism Part folder hierarchy + native Photoshop Layer User Masks
+  const allDrawableById = new Map(extractedOnly.map((d) => [d.id, d]));
+  const rgbaCache = new Map();
+  const getDrawableRgba = (d) => {
+    if (!d) return null;
+    if (mergedBuffers.has(d.id)) return mergedBuffers.get(d.id);
+    if (rgbaCache.has(d.id)) return rgbaCache.get(d.id);
+    const buf = typeof loadRgbaFn === 'function' ? loadRgbaFn(d) : null;
+    rgbaCache.set(d.id, buf);
+    return buf;
+  };
+
+  // Detect redundant root folder shared by almost all drawables (e.g. "Core" / "PartCore")
+  const topRootCounts = new Map();
+  for (const item of classified.assigned) {
+    const d = item.drawable;
+    const rawAnc =
+      Array.isArray(d.ancestorPartNames) && d.ancestorPartNames.length > 0
+        ? d.ancestorPartNames
+        : Array.isArray(d.ancestorPartIds)
+          ? d.ancestorPartIds
+          : [];
+    const outer = rawAnc.length > 0 ? String(rawAnc[rawAnc.length - 1] || '').trim() : '';
+    if (outer) topRootCounts.set(outer, (topRootCounts.get(outer) || 0) + 1);
+  }
+  const redundantRoots = new Set();
+  for (const [name, cnt] of topRootCounts.entries()) {
+    if (cnt >= classified.assigned.length * 0.85 && /^(part_?)?core|root|model/i.test(name)) {
+      redundantRoots.add(name);
+    }
+  }
+
+  const groupFallbackFolder = {
+    hair: 'Hair',
+    head: 'Head',
+    face: 'Face',
+    accessory: 'Accessory',
+    body: 'Body',
+  };
+
+  let userMaskCount = 0;
+  const folderSet = new Set();
+
   const psdLayers = classified.assigned.map((item, idx) => {
     const d = item.drawable;
     const part = classified.parts[idx];
-    let rgba = mergedBuffers.get(d.id) || null;
-    if (!rgba && typeof loadRgbaFn === 'function') {
-      rgba = loadRgbaFn(d);
-    }
+    let rgba = getDrawableRgba(d);
     if (!rgba) {
       rgba = new Uint8Array(part.bounds.w * part.bounds.h * 4);
     }
+
+    // Derive artist-friendly Photoshop folder hierarchy from Cubism Part ancestor chain (outer -> inner)
+    const ancNames = Array.isArray(d.ancestorPartNames) ? d.ancestorPartNames : [];
+    const ancIds = Array.isArray(d.ancestorPartIds) ? d.ancestorPartIds : [];
+    const chainLen = Math.max(ancNames.length, ancIds.length);
+    const folderPath = [];
+    for (let k = chainLen - 1; k >= 0; k--) {
+      const label = String((ancNames[k] || ancIds[k] || '')).trim();
+      if (!label || redundantRoots.has(label)) continue;
+      if (folderPath[folderPath.length - 1] !== label) folderPath.push(label);
+    }
+    if (folderPath.length === 0) {
+      folderPath.push(groupFallbackFolder[part.group] || 'Body');
+    }
+    folderSet.add(folderPath.join('/'));
+
+    // Build Photoshop Native Layer User Mask (channel -2) for inverted masks or multi-mask layers
+    let userMask = undefined;
+    if (Array.isArray(d.masks) && d.masks.length > 0 && (d.invertedMask || d.masks.length >= 2)) {
+      const mw = part.bounds.w;
+      const mh = part.bounds.h;
+      const mLeft = part.bounds.x;
+      const mTop = part.bounds.y;
+      const maskPlane = new Uint8Array(mw * mh);
+      let anyMaskPixel = false;
+
+      for (const maskCubismId of d.masks) {
+        const md = allDrawableById.get(maskCubismId);
+        if (!md || !md.bounds) continue;
+        const mRgba = getDrawableRgba(md);
+        if (!mRgba || mRgba.length < md.bounds.w * md.bounds.h * 4) continue;
+        const x0 = Math.max(mLeft, md.bounds.x);
+        const y0 = Math.max(mTop, md.bounds.y);
+        const x1 = Math.min(mLeft + mw, md.bounds.x + md.bounds.w);
+        const y1 = Math.min(mTop + mh, md.bounds.y + md.bounds.h);
+        for (let cy = y0; cy < y1; cy++) {
+          const sRow = (cy - md.bounds.y) * md.bounds.w;
+          const dRow = (cy - mTop) * mw;
+          for (let cx = x0; cx < x1; cx++) {
+            const a = mRgba[(sRow + (cx - md.bounds.x)) * 4 + 3];
+            if (a > maskPlane[dRow + (cx - mLeft)]) {
+              maskPlane[dRow + (cx - mLeft)] = a;
+              if (a > 0) anyMaskPixel = true;
+            }
+          }
+        }
+      }
+
+      if (anyMaskPixel) {
+        userMask = {
+          left: mLeft,
+          top: mTop,
+          width: mw,
+          height: mh,
+          defaultColor: d.invertedMask ? 255 : 0,
+          invert: Boolean(d.invertedMask),
+          data: maskPlane,
+        };
+        userMaskCount++;
+      }
+    }
+
     return {
       name: part.layer,
+      folderPath,
       left: part.bounds.x,
       top: part.bounds.y,
       width: part.bounds.w,
@@ -1571,15 +1673,17 @@ export function buildLangRigFromExtract(extractData, options = {}) {
       opacity: item.psdVisible ? clamp(d.defaultOpacity, 0, 1) : 1.0,
       visible: item.psdVisible,
       blendMode: part.blendMode || 'normal',
+      ...(userMask ? { userMask } : {}),
       rgba,
     };
   });
 
   const migrationReport = {
     tool: 'moc3-to-langrig',
-    version: '1.0.0',
+    version: '1.1.0',
     source: {
       inputPath: extractData.inputPath || null,
+      extractorBackend: extractData.backend || 'native',
       mocVersion: extractData.mocVersion ?? null,
       cubismCoreVersion: extractData.cubismCoreVersion ?? null,
       rawCanvas: extractData.rawCanvas,
@@ -1592,6 +1696,8 @@ export function buildLangRigFromExtract(extractData, options = {}) {
       mergedSkinningGroups: mergeNotes.length,
       deduplicatedOverBangsOverlays: skippedDuplicates.length,
       finalLangRigParts: classified.parts.length,
+      psdFolderGroups: folderSet.size,
+      psdUserMasks: userMaskCount,
       expressionsImported: langRig.expressions.length,
       warningCount: classified.warnings.length,
       averageConfidence: round2(
@@ -1629,12 +1735,21 @@ export function importMoc3Model(options) {
     );
   }
 
-  const cubismCorePath = discoverCubismCoreDll(options.cubismCorePath);
-  if (!cubismCorePath) {
-    throw new Error(
-      'Live2DCubismCore.dll not found. Download the official Live2D Cubism SDK for Native and pass ' +
-        '--cubism-core <path/to/Live2DCubismCore.dll> or set environment variable CUBISM_CORE_DLL.'
-    );
+  const backend = options.backend || 'auto';
+  if (!['auto', 'native', 'cubism-core'].includes(backend)) {
+    throw new Error(`Invalid moc3 backend "${backend}" (expected auto, native, or cubism-core).`);
+  }
+
+  const wantsCubismCore = backend === 'cubism-core' || (backend === 'auto' && Boolean(options.cubismCorePath));
+  let cubismCorePath = null;
+  if (wantsCubismCore) {
+    cubismCorePath = discoverCubismCoreDll(options.cubismCorePath);
+    if (!cubismCorePath) {
+      throw new Error(
+        'Live2DCubismCore.dll not found for --backend cubism-core. Pass --cubism-core <path/to/Live2DCubismCore.dll>, ' +
+          'set CUBISM_CORE_DLL, or omit --backend to use the zero-DLL native parser.'
+      );
+    }
   }
 
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'langrig-moc3-'));
@@ -1642,9 +1757,12 @@ export function importMoc3Model(options) {
     const extArgs = [
       '--input', inputPath,
       '--out-dir', tempDir,
-      '--cubism-core', cubismCorePath,
+      '--backend', backend,
       '--height', String(options.height || 1328),
     ];
+    if (cubismCorePath) {
+      extArgs.push('--cubism-core', cubismCorePath);
+    }
     if (options.nativeCanvas) extArgs.push('--native-canvas');
     if (options.includeHidden) extArgs.push('--include-hidden');
 
@@ -1694,6 +1812,7 @@ export function importMoc3Model(options) {
 
     return {
       ok: true,
+      backend: extractData.backend || 'native',
       modelId,
       rigPath,
       psdPath,

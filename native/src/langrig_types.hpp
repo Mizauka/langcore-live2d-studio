@@ -534,6 +534,191 @@ struct PartGrip {
   float atY = 0.0f;
 };
 
+// ---------------------------------------------------------------------------
+// Unified Spine-Compatible Skeleton, IK, Transform Constraints, Slots & Clips
+// ---------------------------------------------------------------------------
+
+enum class BoneInheritMode : uint8_t {
+  Normal = 0,
+  OnlyTranslation = 1,
+  NoRotationOrReflection = 2,
+  NoScale = 3,
+  NoScaleOrReflection = 4,
+};
+
+enum class BoneChannel : uint8_t {
+  X = 0,
+  Y = 1,
+  Rotation = 2,
+  ScaleX = 3,
+  ScaleY = 4,
+  ShearX = 5,
+  ShearY = 6,
+};
+
+struct BoneParamBinding {
+  ParamId param = ParamId::ParamAngleX;
+  BoneChannel channel = BoneChannel::Rotation;
+  float scale = 1.0f;
+  float offset = 0.0f;
+  float minVal = -1e6f;
+  float maxVal = 1e6f;
+  bool clamp = false;
+};
+
+struct BoneDef {
+  std::string id;
+  std::string parent;
+  int parentIndex = -1;
+  float x = 0.0f;
+  float y = 0.0f;
+  float rotation = 0.0f;  // degrees (canvas Y-down: +CW)
+  float scaleX = 1.0f;
+  float scaleY = 1.0f;
+  float shearX = 0.0f;
+  float shearY = 0.0f;
+  float length = 0.0f;
+  BoneInheritMode inherit = BoneInheritMode::Normal;
+  std::vector<BoneParamBinding> paramBindings;
+};
+
+struct IkConstraintDef {
+  std::string id;
+  std::vector<std::string> bones;  // 1 or 2 bone IDs
+  std::vector<int> boneIndices;
+  std::string target;
+  int targetIndex = -1;
+  int bendDirection = 1;  // +1 or -1
+  float mix = 1.0f;
+  float softness = 0.0f;
+  bool compress = false;
+  bool stretch = false;
+  bool uniform = false;
+  int order = 0;
+};
+
+struct TransformConstraintDef {
+  std::string id;
+  std::vector<std::string> bones;
+  std::vector<int> boneIndices;
+  std::string target;
+  int targetIndex = -1;
+  float rotateMix = 0.0f;
+  float translateMix = 0.0f;
+  float scaleMix = 0.0f;
+  float shearMix = 0.0f;
+  float offsetRotation = 0.0f;
+  float offsetX = 0.0f;
+  float offsetY = 0.0f;
+  float offsetScaleX = 0.0f;
+  float offsetScaleY = 0.0f;
+  float offsetShearY = 0.0f;
+  bool local = false;
+  bool relative = false;
+  int order = 0;
+};
+
+struct SlotDef {
+  std::string id;
+  std::string bone;
+  int boneIndex = -1;
+  std::string defaultAttachment;
+  std::vector<std::string> attachments;
+};
+
+struct SkinDef {
+  std::string id;
+  std::string name;
+  std::unordered_map<std::string, std::string> slotAttachments;
+};
+
+enum class KeyCurveType : uint8_t {
+  Linear = 0,
+  Stepped = 1,
+  EaseInOut = 2,
+  Bezier = 3,
+};
+
+struct ScalarKeyframe {
+  float t = 0.0f;
+  float v = 0.0f;
+  KeyCurveType curve = KeyCurveType::Linear;
+  float cx1 = 0.25f;
+  float cy1 = 0.0f;
+  float cx2 = 0.75f;
+  float cy2 = 1.0f;
+};
+
+struct SlotKeyframe {
+  float t = 0.0f;
+  std::string attachment;
+};
+
+struct BoneClipTrack {
+  std::string boneId;
+  int boneIndex = -1;
+  std::vector<ScalarKeyframe> rotate;
+  std::vector<ScalarKeyframe> translateX;
+  std::vector<ScalarKeyframe> translateY;
+  std::vector<ScalarKeyframe> scaleX;
+  std::vector<ScalarKeyframe> scaleY;
+  std::vector<ScalarKeyframe> shearX;
+  std::vector<ScalarKeyframe> shearY;
+};
+
+struct SlotClipTrack {
+  std::string slotId;
+  std::vector<SlotKeyframe> frames;
+};
+
+struct ParamClipTrack {
+  ParamId param = ParamId::ParamAngleX;
+  std::vector<ScalarKeyframe> frames;
+};
+
+struct SkeletonClipDef {
+  std::string id;
+  std::string name;
+  float duration = 1.0f;
+  bool loop = true;
+  std::vector<BoneClipTrack> boneTracks;
+  std::vector<SlotClipTrack> slotTracks;
+  std::vector<ParamClipTrack> paramTracks;
+};
+
+struct RigSkeletonSpec {
+  bool present = false;
+  std::vector<BoneDef> bones;
+  std::vector<IkConstraintDef> ikConstraints;
+  std::vector<TransformConstraintDef> transformConstraints;
+  std::vector<SlotDef> slots;
+  std::vector<SkinDef> skins;
+  std::string defaultSkin;
+  std::vector<SkeletonClipDef> clips;
+};
+
+struct PartCustomMesh {
+  std::vector<float> xy;        // canvas-space vertex positions (2 * vertCount)
+  std::vector<float> uv;        // [0..1] texture UV coords over cropped layer (2 * vertCount)
+  std::vector<uint32_t> indices;  // triangle list indices (3 * triCount)
+};
+
+struct VertexSkinInfluence4 {
+  std::array<uint16_t, 4> boneIdx = {0, 0, 0, 0};
+  std::array<float, 4> localX = {0.0f, 0.0f, 0.0f, 0.0f};
+  std::array<float, 4> localY = {0.0f, 0.0f, 0.0f, 0.0f};
+  std::array<float, 4> weight = {0.0f, 0.0f, 0.0f, 0.0f};
+};
+
+struct PartSkinningSpec {
+  std::string mode;  // "" | "rigid" | "auto-chain" | "explicit"
+  std::string bone;
+  std::vector<std::string> bones;
+  float falloff = 1.25f;
+  bool hybrid = true;  // true: compose bone delta over Live2D deform; false: direct Spine LBS world pose
+  std::vector<VertexSkinInfluence4> explicitVerts;
+};
+
 struct Head9AxisGridPose {
   bool present = false;
   std::array<float, 16> dx{};
@@ -592,6 +777,12 @@ struct PartMeta {
   bool overBangs = true;
   bool glowOverlay = false;
   float glowPhase = 0.0f;
+  // Optional Spine-compatible skeletal attachment, slot/skin membership, skinning & custom polygon mesh
+  std::string bone;
+  std::string slot;
+  std::string attachment;
+  std::optional<PartSkinningSpec> skinning;
+  std::optional<PartCustomMesh> customMesh;
 };
 
 struct ExpressionPreset {
@@ -681,6 +872,7 @@ struct RigManifest {
   RigHead9AxisConfig head9Axis;
   std::string head9AxisRef;
   std::string sourcePsd;
+  RigSkeletonSpec skeleton;
   std::vector<ExpressionPreset> expressions;
   std::vector<PartMeta> parts;
 };
@@ -693,6 +885,7 @@ struct ViewConfig {
   bool checkerboardBg = false;  // Render opaque Valance checkerboard onto targetRtv (for native FLIP_DISCARD stage)
   bool checkerboardDark = false;
   bool showMeshWireframe = false;
+  bool showSkeletonOverlay = false;
   bool head9AxisEnabled = true;
   bool renderPaused = false;
   bool bakeCoMovingStacks = true;

@@ -28,6 +28,9 @@ abstract class StudioControlDelegate {
   Future<void> triggerEarTwitch(String side, {double strength = 1.0});
   Future<void> triggerTailWag({double strength = 1.0});
   Future<void> applyPartsPatch(Map<String, Map<String, dynamic>> parts);
+  Future<Map<String, dynamic>> getSkeletonStatus();
+  Future<Map<String, dynamic>> applySkeletonPatch(Map<String, dynamic> body);
+  Future<Map<String, dynamic>> controlSkeletonClip(Map<String, dynamic> body);
   Future<void> applyPhysicsPatch(
     Map<String, dynamic> patch, {
     bool reset = false,
@@ -395,6 +398,18 @@ class StudioControlServer {
         await delegate.applyPartsPatch(parts);
         responseBody = {'ok': true, 'count': parts.length};
         summary = 'parts (${parts.length})';
+      } else if (method == 'GET' && path == '/api/rig/skeleton') {
+        final sk = await delegate.getSkeletonStatus();
+        responseBody = {'ok': true, 'skeleton': sk};
+        summary = 'skeleton status';
+      } else if (method == 'POST' && path == '/api/rig/skeleton') {
+        responseBody = await delegate.applySkeletonPatch(body);
+        if (responseBody['ok'] != true) statusCode = 400;
+        summary = 'skeleton patch';
+      } else if (method == 'POST' && path == '/api/rig/clip') {
+        responseBody = await delegate.controlSkeletonClip(body);
+        if (responseBody['ok'] != true) statusCode = 400;
+        summary = 'clip ${body['action'] ?? (body['name'] ?? 'control')}';
       } else if (method == 'POST' && path == '/api/rig/physics') {
         await delegate.applyPhysicsPatch(
           body,

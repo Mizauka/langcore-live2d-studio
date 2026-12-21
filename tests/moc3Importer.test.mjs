@@ -340,14 +340,82 @@ test('buildLangRigFromExtract produces schema-valid .l2rig.json and round-trip r
     const parsedPsd = readPsdLayers(psdBuf);
     assert.equal(parsedPsd.width, 500);
     assert.equal(parsedPsd.height, 1000);
-    assert.equal(parsedPsd.layers.length, langRig.parts.length);
+    const pixelLayers = parsedPsd.layers.filter((l) => !l.isGroupDivider);
+    const folderDividers = parsedPsd.layers.filter((l) => l.isGroupDivider);
+    assert.equal(pixelLayers.length, langRig.parts.length);
+    assert.ok(folderDividers.length >= 2, 'Expected Photoshop lsct folder hierarchy records');
+    assert.ok(migrationReport.summary.psdFolderGroups >= 2);
+    // Inverted mask on bangs (ArtMeshBangs1 masked by ArtMeshEyeWL) emits native Photoshop Layer User Mask (channel -2)
+    assert.ok(migrationReport.summary.psdUserMasks >= 1);
+    const bangsLayer = pixelLayers.find((l) => l.name === 'hair_bangs');
+    assert.ok(bangsLayer?.userMask, 'Expected native Photoshop userMask on inverted-mask bangs layer');
+    assert.equal(bangsLayer.userMask.invert, true);
+    assert.equal(bangsLayer.userMask.defaultColor, 255);
+    assert.equal(bangsLayer.userMask.width, 60);
+    assert.equal(bangsLayer.userMask.height, 120);
+    assert.ok(bangsLayer.folderPath.length >= 1);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
-test('MCP server exposes rig_import_moc3 tool schema', () => {
-  const tool = TOOLS.find((t) => t.name === 'rig_import_moc3');
-  assert.ok(tool, 'rig_import_moc3 missing from MCP TOOLS');
-  assert.deepEqual(tool.inputSchema.required, ['inputPath', 'outDir']);
+test('writePsdFromLayers & readPsdLayers round-trip nested Photoshop folders and native user masks', () => {
+  const maskPlane = new Uint8Array(16 * 16);
+  for (let y = 4; y < 12; y++) {
+    for (let x = 4; x < 12; x++) maskPlane[y * 16 + x] = 255;
+  }
+  const psdBuf = writePsdFromLayers({
+    width: 32,
+    height: 32,
+    layers: [
+      {
+        name: 'base',
+        folderPath: ['Character', 'Body'],
+        left: 0,
+        top: 0,
+        width: 16,
+        height: 16,
+        opacity: 1,
+        visible: true,
+        rgba: makeSolidRgba(16, 16, 40, 80, 120, 255),
+      },
+      {
+        name: 'accent',
+        folderPath: ['Character', 'Face', 'Eyes'],
+        left: 4,
+        top: 4,
+        width: 16,
+        height: 16,
+        opacity: 0.85,
+        visible: true,
+        blendMode: 'multiply',
+        userMask: { left: 4, top: 4, width: 16, height: 16, defaultColor: 0, invert: false, data: maskPlane },
+        rgba: makeSolidRgba(16, 16, 255, 128, 64, 255),
+      },
+    ],
+  });
+  const parsed = readPsdLayers(psdBuf);
+  const px = parsed.layers.filter((l) => !l.isGroupDivider);
+  assert.equal(px.length, 2);
+  assert.deepEqual(px[0].folderPath, ['Character', 'Body']);
+  assert.deepEqual(px[1].folderPath, ['Character', 'Face', 'Eyes']);
+  assert.equal(px[1].blendMode, 'multiply');
+  assert.ok(px[1].userMask);
+  assert.equal(px[1].userMask.invert, false);
+  assert.equal(px[1].userMask.defaultColor, 0);
+  assert.deepEqual(px[1].userMask.data, maskPlane);
+});
+
+test('MCP server exposes rig_import_moc3 (with Zero-DLL backend option) and Phase D skeleton tools', () => {
+  const moc3Tool = TOOLS.find((t) => t.name === 'rig_import_moc3');
+  assert.ok(moc3Tool, 'rig_import_moc3 missing from MCP TOOLS');
+  assert.deepEqual(moc3Tool.inputSchema.required, ['inputPath', 'outDir']);
+  assert.deepEqual(moc3Tool.inputSchema.properties.backend.enum, ['auto', 'native', 'cubism-core']);
+
+  const spineTool = TOOLS.find((t) => t.name === 'rig_import_spine');
+  assert.ok(spineTool, 'rig_import_spine missing from MCP TOOLS');
+  assert.deepEqual(spineTool.inputSchema.required, ['inputPath', 'outDir']);
+
+  assert.ok(TOOLS.find((t) => t.name === 'rig_set_skeleton'), 'rig_set_skeleton missing from MCP TOOLS');
+  assert.ok(TOOLS.find((t) => t.name === 'rig_play_clip'), 'rig_play_clip missing from MCP TOOLS');
 });

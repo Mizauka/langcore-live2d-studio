@@ -1002,4 +1002,134 @@ void ScatterDeformedPosBatch_AVX2(
   }
 }
 
+void TransformRigidBone2DBatch_AVX2(
+    const SkinBoneMatrix2D& mat,
+    const float* baseX,
+    const float* baseY,
+    float* ioX,
+    float* ioY,
+    size_t count) {
+  const __m256 va = _mm256_set1_ps(mat.a);
+  const __m256 vb = _mm256_set1_ps(mat.b);
+  const __m256 vtx = _mm256_set1_ps(mat.tx);
+  const __m256 vc = _mm256_set1_ps(mat.c);
+  const __m256 vd = _mm256_set1_ps(mat.d);
+  const __m256 vty = _mm256_set1_ps(mat.ty);
+
+  size_t i = 0;
+  if (baseX && baseY) {
+    for (; i + 8 <= count; i += 8) {
+      const __m256 bx = _mm256_loadu_ps(baseX + i);
+      const __m256 by = _mm256_loadu_ps(baseY + i);
+      const __m256 wx = _mm256_fmadd_ps(va, bx, _mm256_fmadd_ps(vb, by, vtx));
+      const __m256 wy = _mm256_fmadd_ps(vc, bx, _mm256_fmadd_ps(vd, by, vty));
+      const __m256 ox = _mm256_add_ps(_mm256_loadu_ps(ioX + i), _mm256_sub_ps(wx, bx));
+      const __m256 oy = _mm256_add_ps(_mm256_loadu_ps(ioY + i), _mm256_sub_ps(wy, by));
+      _mm256_storeu_ps(ioX + i, ox);
+      _mm256_storeu_ps(ioY + i, oy);
+    }
+    for (; i < count; ++i) {
+      const float bx = baseX[i], by = baseY[i];
+      ioX[i] += (mat.a * bx + mat.b * by + mat.tx) - bx;
+      ioY[i] += (mat.c * bx + mat.d * by + mat.ty) - by;
+    }
+  } else {
+    for (; i + 8 <= count; i += 8) {
+      const __m256 x = _mm256_loadu_ps(ioX + i);
+      const __m256 y = _mm256_loadu_ps(ioY + i);
+      _mm256_storeu_ps(ioX + i, _mm256_fmadd_ps(va, x, _mm256_fmadd_ps(vb, y, vtx)));
+      _mm256_storeu_ps(ioY + i, _mm256_fmadd_ps(vc, x, _mm256_fmadd_ps(vd, y, vty)));
+    }
+    for (; i < count; ++i) {
+      const float x = ioX[i], y = ioY[i];
+      ioX[i] = mat.a * x + mat.b * y + mat.tx;
+      ioY[i] = mat.c * x + mat.d * y + mat.ty;
+    }
+  }
+}
+
+void SkinVerticesLbs4Batch_AVX2(
+    const SkinBoneMatrix2D* boneMats,
+    size_t boneCount,
+    const uint16_t* bIdx0, const uint16_t* bIdx1, const uint16_t* bIdx2, const uint16_t* bIdx3,
+    const float* lx0, const float* ly0, const float* w0,
+    const float* lx1, const float* ly1, const float* w1,
+    const float* lx2, const float* ly2, const float* w2,
+    const float* lx3, const float* ly3, const float* w3,
+    const float* baseX,
+    const float* baseY,
+    float* ioX,
+    float* ioY,
+    size_t count) {
+  auto accumInfluence8 = [&](const uint16_t* bi, const float* lx, const float* ly, const float* wt,
+                             size_t i, __m256& sumX, __m256& sumY) {
+    const __m256 vw = _mm256_loadu_ps(wt + i);
+    // Fast skip when all 8 weights in this influence lane are zero (common for 1/2-bone regions!)
+    if (_mm256_movemask_ps(_mm256_cmp_ps(vw, _mm256_setzero_ps(), _CMP_NEQ_OQ)) == 0) return;
+
+    const auto& m0 = boneMats[bi[i + 0] < boneCount ? bi[i + 0] : 0];
+    const auto& m1 = boneMats[bi[i + 1] < boneCount ? bi[i + 1] : 0];
+    const auto& m2 = boneMats[bi[i + 2] < boneCount ? bi[i + 2] : 0];
+    const auto& m3 = boneMats[bi[i + 3] < boneCount ? bi[i + 3] : 0];
+    const auto& m4 = boneMats[bi[i + 4] < boneCount ? bi[i + 4] : 0];
+    const auto& m5 = boneMats[bi[i + 5] < boneCount ? bi[i + 5] : 0];
+    const auto& m6 = boneMats[bi[i + 6] < boneCount ? bi[i + 6] : 0];
+    const auto& m7 = boneMats[bi[i + 7] < boneCount ? bi[i + 7] : 0];
+
+    const __m256 va = _mm256_setr_ps(m0.a, m1.a, m2.a, m3.a, m4.a, m5.a, m6.a, m7.a);
+    const __m256 vb = _mm256_setr_ps(m0.b, m1.b, m2.b, m3.b, m4.b, m5.b, m6.b, m7.b);
+    const __m256 vtx = _mm256_setr_ps(m0.tx, m1.tx, m2.tx, m3.tx, m4.tx, m5.tx, m6.tx, m7.tx);
+    const __m256 vc = _mm256_setr_ps(m0.c, m1.c, m2.c, m3.c, m4.c, m5.c, m6.c, m7.c);
+    const __m256 vd = _mm256_setr_ps(m0.d, m1.d, m2.d, m3.d, m4.d, m5.d, m6.d, m7.d);
+    const __m256 vty = _mm256_setr_ps(m0.ty, m1.ty, m2.ty, m3.ty, m4.ty, m5.ty, m6.ty, m7.ty);
+
+    const __m256 vlx = _mm256_loadu_ps(lx + i);
+    const __m256 vly = _mm256_loadu_ps(ly + i);
+    const __m256 wx = _mm256_fmadd_ps(va, vlx, _mm256_fmadd_ps(vb, vly, vtx));
+    const __m256 wy = _mm256_fmadd_ps(vc, vlx, _mm256_fmadd_ps(vd, vly, vty));
+    sumX = _mm256_fmadd_ps(vw, wx, sumX);
+    sumY = _mm256_fmadd_ps(vw, wy, sumY);
+  };
+
+  const bool additive = (baseX != nullptr && baseY != nullptr);
+  size_t i = 0;
+  for (; i + 8 <= count; i += 8) {
+    __m256 sx = _mm256_setzero_ps();
+    __m256 sy = _mm256_setzero_ps();
+    accumInfluence8(bIdx0, lx0, ly0, w0, i, sx, sy);
+    accumInfluence8(bIdx1, lx1, ly1, w1, i, sx, sy);
+    accumInfluence8(bIdx2, lx2, ly2, w2, i, sx, sy);
+    accumInfluence8(bIdx3, lx3, ly3, w3, i, sx, sy);
+    if (additive) {
+      sx = _mm256_add_ps(_mm256_loadu_ps(ioX + i), _mm256_sub_ps(sx, _mm256_loadu_ps(baseX + i)));
+      sy = _mm256_add_ps(_mm256_loadu_ps(ioY + i), _mm256_sub_ps(sy, _mm256_loadu_ps(baseY + i)));
+    }
+    _mm256_storeu_ps(ioX + i, sx);
+    _mm256_storeu_ps(ioY + i, sy);
+  }
+  for (; i < count; ++i) {
+    const auto& m0 = boneMats[bIdx0[i] < boneCount ? bIdx0[i] : 0];
+    const auto& m1 = boneMats[bIdx1[i] < boneCount ? bIdx1[i] : 0];
+    const auto& m2 = boneMats[bIdx2[i] < boneCount ? bIdx2[i] : 0];
+    const auto& m3 = boneMats[bIdx3[i] < boneCount ? bIdx3[i] : 0];
+    const float sx =
+        w0[i] * (m0.a * lx0[i] + m0.b * ly0[i] + m0.tx) +
+        w1[i] * (m1.a * lx1[i] + m1.b * ly1[i] + m1.tx) +
+        w2[i] * (m2.a * lx2[i] + m2.b * ly2[i] + m2.tx) +
+        w3[i] * (m3.a * lx3[i] + m3.b * ly3[i] + m3.tx);
+    const float sy =
+        w0[i] * (m0.c * lx0[i] + m0.d * ly0[i] + m0.ty) +
+        w1[i] * (m1.c * lx1[i] + m1.d * ly1[i] + m1.ty) +
+        w2[i] * (m2.c * lx2[i] + m2.d * ly2[i] + m2.ty) +
+        w3[i] * (m3.c * lx3[i] + m3.d * ly3[i] + m3.ty);
+    if (additive) {
+      ioX[i] += (sx - baseX[i]);
+      ioY[i] += (sy - baseY[i]);
+    } else {
+      ioX[i] = sx;
+      ioY[i] = sy;
+    }
+  }
+}
+
 }  // namespace langrig::simd_avx2

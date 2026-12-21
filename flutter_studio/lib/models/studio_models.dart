@@ -695,6 +695,7 @@ class ViewSettings {
     this.panY = 0.0,
     this.backdrop = BackdropMode.valance,
     this.showMeshWireframe = false,
+    this.showSkeletonOverlay = false,
     this.head9AxisEnabled = true,
     this.gazeFollowCursor = true,
     this.renderPaused = false,
@@ -718,6 +719,7 @@ class ViewSettings {
   double panY;
   BackdropMode backdrop;
   bool showMeshWireframe;
+  bool showSkeletonOverlay;
   bool head9AxisEnabled;
   bool gazeFollowCursor;
   bool renderPaused;
@@ -798,6 +800,7 @@ class ViewSettings {
       'bgHex': bgHex,
       'transparent': transparent,
       'showMeshWireframe': showMeshWireframe,
+      'showSkeletonOverlay': showSkeletonOverlay,
       'head9AxisEnabled': head9AxisEnabled,
       'renderPaused': renderPaused,
       'bakeCoMovingStacks': bakeCoMovingStacks,
@@ -822,6 +825,7 @@ class ViewSettings {
     'panY': double.parse(panY.toStringAsFixed(3)),
     'backdrop': backdrop.name,
     'showMeshWireframe': showMeshWireframe,
+    'showSkeletonOverlay': showSkeletonOverlay,
     'head9AxisEnabled': head9AxisEnabled,
     'gazeFollowCursor': gazeFollowCursor,
     'renderPaused': renderPaused,

@@ -207,6 +207,25 @@ class LangRigBridge {
     return _tryDecodeMap(raw) ?? const {};
   }
 
+  Future<Map<String, dynamic>> getSkeleton() async {
+    final raw = await _safeInvokeString('getSkeleton');
+    return _tryDecodeMap(raw) ?? const {'hasSkeleton': false};
+  }
+
+  Future<Map<String, dynamic>> patchSkeleton(Map<String, dynamic> patch) async {
+    final raw = await _safeInvokeString('patchSkeleton', {
+      'patchJson': jsonEncode(patch),
+    });
+    return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
+  }
+
+  Future<Map<String, dynamic>> controlClip(Map<String, dynamic> clip) async {
+    final raw = await _safeInvokeString('controlClip', {
+      'clipJson': jsonEncode(clip),
+    });
+    return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
+  }
+
   Future<Map<String, dynamic>> setPostFxConfig(Map<String, dynamic> config) async {
     final raw = await _safeInvokeString('setPostFxConfig', {
       'configJson': jsonEncode(config),
@@ -288,6 +307,8 @@ class LangRigBridge {
     double? panY,
     String? bgHex,
     bool transparent = false,
+    bool? showSkeletonOverlay,
+    bool? showMeshWireframe,
     String? outPath,
   }) async {
     final args = <String, dynamic>{
@@ -299,6 +320,8 @@ class LangRigBridge {
       'panX': ?panX,
       'panY': ?panY,
       'bgHex': ?bgHex,
+      'showSkeletonOverlay': ?showSkeletonOverlay,
+      'showMeshWireframe': ?showMeshWireframe,
       if (outPath != null && outPath.isNotEmpty) 'outPath': outPath,
     };
     final raw = await _safeInvokeString('renderPoseToPng', args);

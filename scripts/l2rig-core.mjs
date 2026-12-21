@@ -343,6 +343,97 @@ export function validateLangRig(langRig, options = {}) {
       if (p.grip?.part && !idSet.has(p.grip.part)) {
         errors.push(`part "${p.id}": grip.part "${p.grip.part}" not found`);
       }
+      if (p.customMesh !== undefined) {
+        const cm = p.customMesh;
+        if (
+          !cm ||
+          typeof cm !== 'object' ||
+          !Array.isArray(cm.vertices) ||
+          cm.vertices.length < 3 ||
+          !Array.isArray(cm.indices) ||
+          cm.indices.length < 3 ||
+          cm.indices.length % 3 !== 0
+        ) {
+          errors.push(`part "${p.id}": customMesh requires vertices (>=3) and triangle indices (multiple of 3)`);
+        }
+      }
+      if (p.skinning !== undefined) {
+        const sk = p.skinning;
+        const validModes = new Set(['rigid', 'auto-chain', 'explicit']);
+        if (!sk || typeof sk !== 'object' || !validModes.has(sk.mode)) {
+          errors.push(`part "${p.id}": skinning.mode must be "rigid", "auto-chain", or "explicit"`);
+        }
+      }
+    }
+  }
+
+  // Validate optional Spine-compatible skeleton
+  if (langRig.skeleton !== undefined) {
+    const sk = langRig.skeleton;
+    if (!sk || typeof sk !== 'object') {
+      errors.push('skeleton must be an object');
+    } else {
+      const boneIds = new Set();
+      if (Array.isArray(sk.bones)) {
+        for (let i = 0; i < sk.bones.length; i++) {
+          const b = sk.bones[i];
+          if (!b || typeof b.id !== 'string' || !b.id) {
+            errors.push(`skeleton.bones[${i}]: missing id`);
+            continue;
+          }
+          if (boneIds.has(b.id)) errors.push(`skeleton.bones[${i}]: duplicate bone id "${b.id}"`);
+          boneIds.add(b.id);
+        }
+        for (const b of sk.bones) {
+          if (b?.parent && !boneIds.has(b.parent)) {
+            errors.push(`skeleton.bones("${b.id}"): parent "${b.parent}" not found`);
+          }
+        }
+      }
+      if (Array.isArray(sk.ikConstraints)) {
+        for (let i = 0; i < sk.ikConstraints.length; i++) {
+          const ik = sk.ikConstraints[i];
+          if (!ik || !Array.isArray(ik.bones) || ik.bones.length === 0 || ik.bones.length > 2) {
+            errors.push(`skeleton.ikConstraints[${i}]: bones must contain 1 or 2 bone ids`);
+          } else {
+            for (const bid of ik.bones) {
+              if (!boneIds.has(bid)) errors.push(`skeleton.ikConstraints[${i}]: unknown bone "${bid}"`);
+            }
+          }
+          if (!ik?.target || !boneIds.has(ik.target)) {
+            errors.push(`skeleton.ikConstraints[${i}]: unknown target bone "${ik?.target}"`);
+          }
+        }
+      }
+      if (Array.isArray(sk.transformConstraints)) {
+        for (let i = 0; i < sk.transformConstraints.length; i++) {
+          const tc = sk.transformConstraints[i];
+          if (!tc?.target || !boneIds.has(tc.target)) {
+            errors.push(`skeleton.transformConstraints[${i}]: unknown target bone "${tc?.target}"`);
+          }
+        }
+      }
+      if (Array.isArray(sk.slots)) {
+        for (let i = 0; i < sk.slots.length; i++) {
+          const sl = sk.slots[i];
+          if (!sl?.id) errors.push(`skeleton.slots[${i}]: missing id`);
+          if (sl?.bone && !boneIds.has(sl.bone)) {
+            errors.push(`skeleton.slots("${sl.id}"): unknown bone "${sl.bone}"`);
+          }
+        }
+      }
+      if (Array.isArray(langRig.parts)) {
+        for (const p of langRig.parts) {
+          if (p.bone && !boneIds.has(p.bone)) {
+            errors.push(`part "${p.id}": unknown bone "${p.bone}"`);
+          }
+          if (p.skinning?.mode === 'auto-chain' && Array.isArray(p.skinning.bones)) {
+            for (const bid of p.skinning.bones) {
+              if (!boneIds.has(bid)) errors.push(`part "${p.id}": skinning.bones unknown bone "${bid}"`);
+            }
+          }
+        }
+      }
     }
   }
 

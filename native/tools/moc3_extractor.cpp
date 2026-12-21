@@ -1,9 +1,11 @@
-// Standalone zero-SDK-header Live2D Cubism .moc3 extractor for LangRig v1.
-// Dynamically loads official Live2DCubismCore.dll at runtime via LoadLibraryW so
-// this repository builds cleanly on any machine without proprietary Cubism headers.
+// Standalone Zero-DLL Live2D Cubism .moc3 extractor for LangRig v1.
+// Default backend ("native") parses & evaluates .moc3 v1..v6 directly in pure C++20
+// with ZERO proprietary DLLs or headers required. Optionally supports dynamically
+// loading official Live2DCubismCore.dll via `--backend cubism-core`.
 //
 // Usage:
 //   moc3_extractor.exe --input <model.model3.json> --out-dir <dir>
+//                      [--backend auto|native|cubism-core]
 //                      [--cubism-core <Live2DCubismCore.dll>]
 //                      [--height 1328] [--native-canvas] [--include-hidden]
 
@@ -36,7 +38,9 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <nlohmann/json.hpp>
+#include "moc3_native_parser.hpp"
 #include <optional>
 #include <set>
 #include <sstream>
@@ -667,6 +671,227 @@ std::optional<fs::path> DiscoverCubismCoreDll(const std::string& explicitPath) {
 }
 
 // ---------------------------------------------------------------------------
+// Unified Model Evaluation Backend Interface (Zero-DLL Native vs CubismCore DLL)
+// ---------------------------------------------------------------------------
+
+struct IMoc3Backend {
+  virtual ~IMoc3Backend() = default;
+  virtual std::string BackendName() const = 0;
+  virtual uint32_t MocVersion() const = 0;
+  virtual uint32_t CoreVersion() const = 0;
+  virtual void ReadCanvasInfo(csmVector2* outSize, csmVector2* outOrigin, float* outPpu) const = 0;
+
+  virtual int ParameterCount() const = 0;
+  virtual const char* ParameterId(int i) const = 0;
+  virtual float ParameterMin(int i) const = 0;
+  virtual float ParameterMax(int i) const = 0;
+  virtual float ParameterDefault(int i) const = 0;
+  virtual float* ParameterValues() = 0;
+
+  virtual int PartCount() const = 0;
+  virtual const char* PartId(int i) const = 0;
+  virtual int PartParentIndex(int i) const = 0;
+  virtual float* PartOpacities() = 0;
+
+  virtual int DrawableCount() const = 0;
+  virtual const char* DrawableId(int i) const = 0;
+  virtual unsigned char DrawableConstantFlag(int i) const = 0;
+  virtual unsigned char DrawableDynamicFlag(int i) const = 0;
+  virtual int DrawableTextureIndex(int i) const = 0;
+  virtual int DrawableDrawOrder(int i) const = 0;
+  virtual int DrawableRenderOrder(int i) const = 0;
+  virtual float DrawableOpacity(int i) const = 0;
+  virtual int DrawableParentPartIndex(int i) const = 0;
+  virtual int DrawableBlendMode(int i) const = 0;
+  virtual csmVector4 DrawableMultiplyColor(int i) const = 0;
+  virtual csmVector4 DrawableScreenColor(int i) const = 0;
+  virtual int DrawableMaskCount(int i) const = 0;
+  virtual const int* DrawableMasks(int i) const = 0;
+  virtual int DrawableVertexCount(int i) const = 0;
+  virtual const csmVector2* DrawableVertexPositions(int i) const = 0;
+  virtual const csmVector2* DrawableVertexUvs(int i) const = 0;
+  virtual int DrawableIndexCount(int i) const = 0;
+  virtual const unsigned short* DrawableIndices(int i) const = 0;
+
+  virtual void ResetDynamicFlags() = 0;
+  virtual void Update() = 0;
+};
+
+static_assert(sizeof(moc3_native::Vec2) == sizeof(csmVector2) &&
+              offsetof(moc3_native::Vec2, X) == offsetof(csmVector2, X) &&
+              offsetof(moc3_native::Vec2, Y) == offsetof(csmVector2, Y));
+
+class NativeMoc3Backend final : public IMoc3Backend {
+ public:
+  bool Load(const std::vector<uint8_t>& bytes, std::string& err) {
+    return model_.LoadFromMemory(bytes.data(), bytes.size(), err);
+  }
+  std::string BackendName() const override { return "native"; }
+  uint32_t MocVersion() const override { return model_.GetMocVersion(); }
+  uint32_t CoreVersion() const override { return 0; }
+  void ReadCanvasInfo(csmVector2* outSize, csmVector2* outOrigin, float* outPpu) const override {
+    moc3_native::Vec2 sz{}, orig{};
+    model_.ReadCanvasInfo(sz, orig, *outPpu);
+    *outSize = {sz.X, sz.Y};
+    *outOrigin = {orig.X, orig.Y};
+  }
+  int ParameterCount() const override { return model_.GetParameterCount(); }
+  const char* ParameterId(int i) const override { return model_.GetParameterId(i); }
+  float ParameterMin(int i) const override { return model_.GetParameterMin(i); }
+  float ParameterMax(int i) const override { return model_.GetParameterMax(i); }
+  float ParameterDefault(int i) const override { return model_.GetParameterDefault(i); }
+  float* ParameterValues() override { return model_.GetParameterValues(); }
+  int PartCount() const override { return model_.GetPartCount(); }
+  const char* PartId(int i) const override { return model_.GetPartId(i); }
+  int PartParentIndex(int i) const override { return model_.GetPartParentIndex(i); }
+  float* PartOpacities() override { return model_.GetPartOpacities(); }
+  int DrawableCount() const override { return model_.GetDrawableCount(); }
+  const char* DrawableId(int i) const override { return model_.GetDrawableId(i); }
+  unsigned char DrawableConstantFlag(int i) const override { return model_.GetDrawableConstantFlag(i); }
+  unsigned char DrawableDynamicFlag(int i) const override { return model_.GetDrawableDynamicFlag(i); }
+  int DrawableTextureIndex(int i) const override { return model_.GetDrawableTextureIndex(i); }
+  int DrawableDrawOrder(int i) const override { return model_.GetDrawableDrawOrder(i); }
+  int DrawableRenderOrder(int i) const override { return model_.GetDrawableRenderOrder(i); }
+  float DrawableOpacity(int i) const override { return model_.GetDrawableOpacity(i); }
+  int DrawableParentPartIndex(int i) const override { return model_.GetDrawableParentPartIndex(i); }
+  int DrawableBlendMode(int i) const override { return model_.GetDrawableBlendMode(i); }
+  csmVector4 DrawableMultiplyColor(int i) const override {
+    const auto c = model_.GetDrawableMultiplyColor(i);
+    return {c.X, c.Y, c.Z, c.W};
+  }
+  csmVector4 DrawableScreenColor(int i) const override {
+    const auto c = model_.GetDrawableScreenColor(i);
+    return {c.X, c.Y, c.Z, c.W};
+  }
+  int DrawableMaskCount(int i) const override { return model_.GetDrawableMaskCount(i); }
+  const int* DrawableMasks(int i) const override { return model_.GetDrawableMasks(i); }
+  int DrawableVertexCount(int i) const override { return model_.GetDrawableVertexCount(i); }
+  const csmVector2* DrawableVertexPositions(int i) const override {
+    return reinterpret_cast<const csmVector2*>(model_.GetDrawableVertexPositions(i));
+  }
+  const csmVector2* DrawableVertexUvs(int i) const override {
+    return reinterpret_cast<const csmVector2*>(model_.GetDrawableVertexUvs(i));
+  }
+  int DrawableIndexCount(int i) const override { return model_.GetDrawableIndexCount(i); }
+  const unsigned short* DrawableIndices(int i) const override { return model_.GetDrawableIndices(i); }
+  void ResetDynamicFlags() override { model_.ResetDynamicFlags(); }
+  void Update() override { model_.Update(); }
+
+ private:
+  moc3_native::NativeMoc3Model model_;
+};
+
+class CubismCoreBackend final : public IMoc3Backend {
+ public:
+  ~CubismCoreBackend() override {
+    if (modelMem_) _aligned_free(modelMem_);
+    if (mocMem_) _aligned_free(mocMem_);
+  }
+
+  bool Load(const fs::path& dllPath, const std::vector<uint8_t>& bytes, std::string& err) {
+    if (!api_.Load(dllPath, err)) return false;
+
+    mocMem_ = _aligned_malloc(bytes.size(), kCsmAlignofMoc);
+    if (!mocMem_) {
+      err = "Out of memory allocating aligned moc3 buffer.";
+      return false;
+    }
+    std::memcpy(mocMem_, bytes.data(), bytes.size());
+
+    mocVersion_ = api_.getMocVersion(mocMem_, static_cast<unsigned int>(bytes.size()));
+    const unsigned int latest = api_.getLatestMocVersion();
+    if (mocVersion_ > latest) {
+      err = ".moc3 version " + std::to_string(mocVersion_) +
+            " is newer than Live2DCubismCore.dll supported version " + std::to_string(latest) + ".";
+      return false;
+    }
+    if (api_.hasMocConsistency && !api_.hasMocConsistency(mocMem_, static_cast<unsigned int>(bytes.size()))) {
+      err = ".moc3 failed Cubism Core consistency check.";
+      return false;
+    }
+    csmMoc* moc = api_.reviveMocInPlace(mocMem_, static_cast<unsigned int>(bytes.size()));
+    if (!moc) {
+      err = "csmReviveMocInPlace returned null.";
+      return false;
+    }
+    const unsigned int modelSize = api_.getSizeofModel(moc);
+    modelMem_ = _aligned_malloc(modelSize, kCsmAlignofModel);
+    if (!modelMem_) {
+      err = "Out of memory allocating Cubism model.";
+      return false;
+    }
+    model_ = api_.initializeModelInPlace(moc, modelMem_, modelSize);
+    if (!model_) {
+      err = "csmInitializeModelInPlace returned null.";
+      return false;
+    }
+    return true;
+  }
+
+  std::string BackendName() const override { return "cubism-core"; }
+  uint32_t MocVersion() const override { return mocVersion_; }
+  uint32_t CoreVersion() const override { return api_.getVersion(); }
+  void ReadCanvasInfo(csmVector2* outSize, csmVector2* outOrigin, float* outPpu) const override {
+    api_.readCanvasInfo(model_, outSize, outOrigin, outPpu);
+  }
+  int ParameterCount() const override { return api_.getParameterCount(model_); }
+  const char* ParameterId(int i) const override { return api_.getParameterIds(model_)[i]; }
+  float ParameterMin(int i) const override { return api_.getParameterMinimumValues(model_)[i]; }
+  float ParameterMax(int i) const override { return api_.getParameterMaximumValues(model_)[i]; }
+  float ParameterDefault(int i) const override { return api_.getParameterDefaultValues(model_)[i]; }
+  float* ParameterValues() override { return api_.getParameterValues(model_); }
+  int PartCount() const override { return api_.getPartCount(model_); }
+  const char* PartId(int i) const override { return api_.getPartIds(model_)[i]; }
+  int PartParentIndex(int i) const override {
+    return api_.getPartParentPartIndices ? api_.getPartParentPartIndices(model_)[i] : -1;
+  }
+  float* PartOpacities() override { return api_.getPartOpacities(model_); }
+  int DrawableCount() const override { return api_.getDrawableCount(model_); }
+  const char* DrawableId(int i) const override { return api_.getDrawableIds(model_)[i]; }
+  unsigned char DrawableConstantFlag(int i) const override { return api_.getDrawableConstantFlags(model_)[i]; }
+  unsigned char DrawableDynamicFlag(int i) const override { return api_.getDrawableDynamicFlags(model_)[i]; }
+  int DrawableTextureIndex(int i) const override { return api_.getDrawableTextureIndices(model_)[i]; }
+  int DrawableDrawOrder(int i) const override { return api_.getDrawableDrawOrders(model_)[i]; }
+  int DrawableRenderOrder(int i) const override {
+    return api_.getDrawableRenderOrders ? api_.getDrawableRenderOrders(model_)[i]
+                                        : api_.getDrawableDrawOrders(model_)[i];
+  }
+  float DrawableOpacity(int i) const override { return api_.getDrawableOpacities(model_)[i]; }
+  int DrawableParentPartIndex(int i) const override {
+    return api_.getDrawableParentPartIndices ? api_.getDrawableParentPartIndices(model_)[i] : -1;
+  }
+  int DrawableBlendMode(int i) const override {
+    return api_.getDrawableBlendModes ? api_.getDrawableBlendModes(model_)[i] : -1;
+  }
+  csmVector4 DrawableMultiplyColor(int i) const override {
+    return api_.getDrawableMultiplyColors ? api_.getDrawableMultiplyColors(model_)[i] : csmVector4{1, 1, 1, 1};
+  }
+  csmVector4 DrawableScreenColor(int i) const override {
+    return api_.getDrawableScreenColors ? api_.getDrawableScreenColors(model_)[i] : csmVector4{0, 0, 0, 0};
+  }
+  int DrawableMaskCount(int i) const override { return api_.getDrawableMaskCounts(model_)[i]; }
+  const int* DrawableMasks(int i) const override { return api_.getDrawableMasks(model_)[i]; }
+  int DrawableVertexCount(int i) const override { return api_.getDrawableVertexCounts(model_)[i]; }
+  const csmVector2* DrawableVertexPositions(int i) const override {
+    return api_.getDrawableVertexPositions(model_)[i];
+  }
+  const csmVector2* DrawableVertexUvs(int i) const override {
+    return api_.getDrawableVertexUvs(model_)[i];
+  }
+  int DrawableIndexCount(int i) const override { return api_.getDrawableIndexCounts(model_)[i]; }
+  const unsigned short* DrawableIndices(int i) const override { return api_.getDrawableIndices(model_)[i]; }
+  void ResetDynamicFlags() override { api_.resetDrawableDynamicFlags(model_); }
+  void Update() override { api_.updateModel(model_); }
+
+ private:
+  CubismCoreApi api_;
+  void* mocMem_ = nullptr;
+  void* modelMem_ = nullptr;
+  csmModel* model_ = nullptr;
+  uint32_t mocVersion_ = 0;
+};
+
+// ---------------------------------------------------------------------------
 // Probe Helpers
 // ---------------------------------------------------------------------------
 
@@ -686,17 +911,16 @@ struct DrawableGeometryStats {
 };
 
 DrawableGeometryStats CaptureDrawableStats(
-    const CubismCoreApi& api,
-    const csmModel* model,
+    const IMoc3Backend& backend,
     int dIdx,
     float originX,
     float originY,
     float ppu) {
   DrawableGeometryStats st;
-  const int vCount = api.getDrawableVertexCounts(model)[dIdx];
-  const csmVector2* vPos = api.getDrawableVertexPositions(model)[dIdx];
-  const float op = api.getDrawableOpacities(model)[dIdx];
-  const unsigned char dFlags = api.getDrawableDynamicFlags(model)[dIdx];
+  const int vCount = backend.DrawableVertexCount(dIdx);
+  const csmVector2* vPos = backend.DrawableVertexPositions(dIdx);
+  const float op = backend.DrawableOpacity(dIdx);
+  const unsigned char dFlags = backend.DrawableDynamicFlag(dIdx);
 
   st.opacity = op;
   st.visible = (dFlags & kCsmIsVisible) != 0 && op > 1e-4f;
@@ -739,16 +963,19 @@ struct ProbeDef {
 };
 
 void ApplyDefaultsAndPose(
-    const CubismCoreApi& api,
-    csmModel* model,
+    IMoc3Backend& backend,
     const std::vector<float>& defaultParams,
     const std::vector<float>& defaultPartOpacities) {
-  float* pVals = api.getParameterValues(model);
-  std::memcpy(pVals, defaultParams.data(), defaultParams.size() * sizeof(float));
-  float* partOps = api.getPartOpacities(model);
-  std::memcpy(partOps, defaultPartOpacities.data(), defaultPartOpacities.size() * sizeof(float));
-  api.resetDrawableDynamicFlags(model);
-  api.updateModel(model);
+  float* pVals = backend.ParameterValues();
+  if (pVals && !defaultParams.empty()) {
+    std::memcpy(pVals, defaultParams.data(), defaultParams.size() * sizeof(float));
+  }
+  float* partOps = backend.PartOpacities();
+  if (partOps && !defaultPartOpacities.empty()) {
+    std::memcpy(partOps, defaultPartOpacities.data(), defaultPartOpacities.size() * sizeof(float));
+  }
+  backend.ResetDynamicFlags();
+  backend.Update();
 }
 
 // Least-squares rigid 2D rotation center solver from vertex pairs (p0 -> p1) under angleZ probe:
@@ -798,6 +1025,7 @@ int main(int argc, char** argv) {
 
   std::string inputArg;
   std::string outDirArg;
+  std::string backendArg = "auto";  // auto | native | cubism-core
   std::string coreDllArg;
   int targetHeight = 1328;
   bool nativeCanvas = false;
@@ -809,6 +1037,8 @@ int main(int argc, char** argv) {
       inputArg = argv[++i];
     } else if ((a == "--out-dir" || a == "-o") && i + 1 < argc) {
       outDirArg = argv[++i];
+    } else if (a == "--backend" && i + 1 < argc) {
+      backendArg = argv[++i];
     } else if (a == "--cubism-core" && i + 1 < argc) {
       coreDllArg = argv[++i];
     } else if (a == "--height" && i + 1 < argc) {
@@ -818,8 +1048,9 @@ int main(int argc, char** argv) {
     } else if (a == "--include-hidden") {
       includeHidden = true;
     } else if (a == "--help" || a == "-h") {
-      std::cout << "Usage: moc3_extractor --input <model.model3.json> --out-dir <dir> "
-                   "[--cubism-core <Live2DCubismCore.dll>] [--height 1328] [--native-canvas] [--include-hidden]\n";
+      std::cout << "Usage: moc3_extractor --input <model.model3.json|.moc3> --out-dir <dir> "
+                   "[--backend auto|native|cubism-core] [--cubism-core <Live2DCubismCore.dll>] "
+                   "[--height 1328] [--native-canvas] [--include-hidden]\n";
       return 0;
     }
   }
@@ -836,18 +1067,23 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  // 1. Locate and load Live2DCubismCore.dll
-  auto coreDllOpt = DiscoverCubismCoreDll(coreDllArg);
-  if (!coreDllOpt.has_value()) {
-    std::cerr << "Error: Live2DCubismCore.dll not found. Pass --cubism-core <path> or set CUBISM_CORE_DLL.\n";
-    return 2;
+  std::string err;
+  const bool useCubismCore =
+      (backendArg == "cubism-core") || (backendArg == "auto" && !coreDllArg.empty());
+  if (backendArg != "auto" && backendArg != "native" && backendArg != "cubism-core") {
+    std::cerr << "Error: Unknown --backend \"" << backendArg
+              << "\" (expected auto, native, or cubism-core).\n";
+    return 1;
   }
 
-  CubismCoreApi api;
-  std::string err;
-  if (!api.Load(*coreDllOpt, err)) {
-    std::cerr << "Error: " << err << "\n";
-    return 2;
+  std::optional<fs::path> coreDllOpt;
+  if (useCubismCore) {
+    coreDllOpt = DiscoverCubismCoreDll(coreDllArg);
+    if (!coreDllOpt.has_value()) {
+      std::cerr << "Error: Live2DCubismCore.dll not found. Pass --cubism-core <path>, set CUBISM_CORE_DLL, "
+                   "or use --backend native (zero-DLL built-in parser).\n";
+      return 2;
+    }
   }
 
   // 2. Parse .model3.json (or find sibling .model3.json if given .moc3)
@@ -1036,7 +1272,7 @@ int main(int argc, char** argv) {
     }
   }
 
-  // 7. Read .moc3 binary into 64-byte aligned buffer and revive Cubism model
+  // 7. Read .moc3 binary and initialize selected backend (Zero-DLL native by default, or CubismCore DLL)
   std::ifstream mocStream(mocPath, std::ios::binary | std::ios::ate);
   if (!mocStream) {
     std::cerr << "Error: Cannot open .moc3 file.\n";
@@ -1044,49 +1280,26 @@ int main(int argc, char** argv) {
   }
   const size_t mocSize = static_cast<size_t>(mocStream.tellg());
   mocStream.seekg(0);
+  std::vector<uint8_t> mocBytes(mocSize);
+  mocStream.read(reinterpret_cast<char*>(mocBytes.data()), static_cast<std::streamsize>(mocSize));
 
-  void* mocMem = _aligned_malloc(mocSize, kCsmAlignofMoc);
-  if (!mocMem) {
-    std::cerr << "Error: Out of memory allocating moc3 buffer.\n";
-    return 4;
+  std::unique_ptr<IMoc3Backend> backend;
+  if (useCubismCore) {
+    auto cb = std::make_unique<CubismCoreBackend>();
+    if (!cb->Load(*coreDllOpt, mocBytes, err)) {
+      std::cerr << "Error: " << err << "\n";
+      return 4;
+    }
+    backend = std::move(cb);
+  } else {
+    auto nb = std::make_unique<NativeMoc3Backend>();
+    if (!nb->Load(mocBytes, err)) {
+      std::cerr << "Error: " << err << "\n";
+      return 4;
+    }
+    backend = std::move(nb);
   }
-  mocStream.read(reinterpret_cast<char*>(mocMem), static_cast<std::streamsize>(mocSize));
-
-  const unsigned int mocVersion = api.getMocVersion(mocMem, static_cast<unsigned int>(mocSize));
-  const unsigned int latestMocVersion = api.getLatestMocVersion();
-  if (mocVersion > latestMocVersion) {
-    _aligned_free(mocMem);
-    std::cerr << "Error: .moc3 version " << mocVersion
-              << " is newer than Live2DCubismCore.dll supported version " << latestMocVersion << ".\n";
-    return 4;
-  }
-  if (api.hasMocConsistency && !api.hasMocConsistency(mocMem, static_cast<unsigned int>(mocSize))) {
-    _aligned_free(mocMem);
-    std::cerr << "Error: .moc3 failed Cubism Core consistency check.\n";
-    return 4;
-  }
-
-  csmMoc* moc = api.reviveMocInPlace(mocMem, static_cast<unsigned int>(mocSize));
-  if (!moc) {
-    _aligned_free(mocMem);
-    std::cerr << "Error: csmReviveMocInPlace returned null.\n";
-    return 4;
-  }
-
-  const unsigned int modelSize = api.getSizeofModel(moc);
-  void* modelMem = _aligned_malloc(modelSize, kCsmAlignofModel);
-  if (!modelMem) {
-    _aligned_free(mocMem);
-    std::cerr << "Error: Out of memory allocating Cubism model.\n";
-    return 4;
-  }
-  csmModel* model = api.initializeModelInPlace(moc, modelMem, modelSize);
-  if (!model) {
-    _aligned_free(modelMem);
-    _aligned_free(mocMem);
-    std::cerr << "Error: csmInitializeModelInPlace returned null.\n";
-    return 4;
-  }
+  const unsigned int mocVersion = backend->MocVersion();
 
   // 8. Load atlas PNG textures via WIC (scope COM objects so they release BEFORE CoUninitialize)
   CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -1097,8 +1310,6 @@ int main(int argc, char** argv) {
         CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wicFactory));
     if (FAILED(hr)) {
       std::cerr << "Error: Failed to initialize Windows Imaging Component (WIC).\n";
-      _aligned_free(modelMem);
-      _aligned_free(mocMem);
       CoUninitialize();
       return 5;
     }
@@ -1108,8 +1319,6 @@ int main(int argc, char** argv) {
       RgbaImage img;
       if (!LoadImageWic(wicFactory.Get(), tp, img, err)) {
         std::cerr << "Error: " << err << "\n";
-        _aligned_free(modelMem);
-        _aligned_free(mocMem);
         wicFactory.Reset();
         CoUninitialize();
         return 5;
@@ -1122,87 +1331,71 @@ int main(int argc, char** argv) {
   // 9. Read canvas info, parameters, parts, drawables
   csmVector2 rawCanvasSize{0, 0}, rawCanvasOrigin{0, 0};
   float rawPpu = 1.0f;
-  api.readCanvasInfo(model, &rawCanvasSize, &rawCanvasOrigin, &rawPpu);
+  backend->ReadCanvasInfo(&rawCanvasSize, &rawCanvasOrigin, &rawPpu);
 
-  const int paramCount = api.getParameterCount(model);
-  const char** paramIds = api.getParameterIds(model);
-  const float* paramMins = api.getParameterMinimumValues(model);
-  const float* paramMaxs = api.getParameterMaximumValues(model);
-  const float* paramDefs = api.getParameterDefaultValues(model);
-
-  std::vector<float> defaultParams(paramDefs, paramDefs + paramCount);
+  const int paramCount = backend->ParameterCount();
+  std::vector<float> defaultParams(static_cast<size_t>(paramCount));
+  std::vector<float> paramMins(static_cast<size_t>(paramCount));
+  std::vector<float> paramMaxs(static_cast<size_t>(paramCount));
   std::unordered_map<std::string, int> paramNameToIdx;
   for (int i = 0; i < paramCount; ++i) {
-    paramNameToIdx[paramIds[i]] = i;
+    defaultParams[static_cast<size_t>(i)] = backend->ParameterDefault(i);
+    paramMins[static_cast<size_t>(i)] = backend->ParameterMin(i);
+    paramMaxs[static_cast<size_t>(i)] = backend->ParameterMax(i);
+    paramNameToIdx[backend->ParameterId(i)] = i;
   }
 
-  const int partCount = api.getPartCount(model);
-  const char** partIds = api.getPartIds(model);
-  const int* partParents = api.getPartParentPartIndices ? api.getPartParentPartIndices(model) : nullptr;
+  const int partCount = backend->PartCount();
 
   // Initialize default pose part opacities (respecting .pose3.json mutual exclusion!)
-  api.updateModel(model);
-  const float* initPartOps = api.getPartOpacities(model);
-  std::vector<float> defaultPartOpacities(initPartOps, initPartOps + partCount);
+  backend->Update();
+  const float* initPartOps = backend->PartOpacities();
+  std::vector<float> defaultPartOpacities(static_cast<size_t>(partCount), 1.0f);
+  if (initPartOps && partCount > 0) {
+    std::memcpy(defaultPartOpacities.data(), initPartOps, static_cast<size_t>(partCount) * sizeof(float));
+  }
   std::vector<bool> partMutedByPose(static_cast<size_t>(partCount), false);
 
   for (int i = 0; i < partCount; ++i) {
-    std::string pid = partIds[i];
+    std::string pid = backend->PartId(i);
     if (poseActiveParts.count(pid)) {
-      defaultPartOpacities[i] = 1.0f;
+      defaultPartOpacities[static_cast<size_t>(i)] = 1.0f;
     } else if (poseMutedParts.count(pid)) {
-      defaultPartOpacities[i] = 0.0f;
-      partMutedByPose[i] = true;
+      defaultPartOpacities[static_cast<size_t>(i)] = 0.0f;
+      partMutedByPose[static_cast<size_t>(i)] = true;
     }
   }
   // Propagate pose-muted flag down child parts
-  if (partParents) {
-    for (int i = 0; i < partCount; ++i) {
-      int cur = partParents[i];
-      int guard = 0;
-      while (cur >= 0 && cur < partCount && guard++ < 64) {
-        if (partMutedByPose[cur]) {
-          partMutedByPose[i] = true;
-          break;
-        }
-        cur = partParents[cur];
+  for (int i = 0; i < partCount; ++i) {
+    int cur = backend->PartParentIndex(i);
+    int guard = 0;
+    while (cur >= 0 && cur < partCount && guard++ < 64) {
+      if (partMutedByPose[static_cast<size_t>(cur)]) {
+        partMutedByPose[static_cast<size_t>(i)] = true;
+        break;
       }
+      cur = backend->PartParentIndex(cur);
     }
   }
 
-  ApplyDefaultsAndPose(api, model, defaultParams, defaultPartOpacities);
+  ApplyDefaultsAndPose(*backend, defaultParams, defaultPartOpacities);
 
-  const int drawableCount = api.getDrawableCount(model);
-  const char** drawableIds = api.getDrawableIds(model);
-  const unsigned char* constFlags = api.getDrawableConstantFlags(model);
-  const int* texIndices = api.getDrawableTextureIndices(model);
-  const int* drawOrders = api.getDrawableDrawOrders(model);
-  const int* renderOrders =
-      api.getDrawableRenderOrders ? api.getDrawableRenderOrders(model) : drawOrders;
-  const int* maskCounts = api.getDrawableMaskCounts(model);
-  const int** masks = api.getDrawableMasks(model);
-  const int* drawableParentParts =
-      api.getDrawableParentPartIndices ? api.getDrawableParentPartIndices(model) : nullptr;
-  const int* drawableBlendModes =
-      api.getDrawableBlendModes ? api.getDrawableBlendModes(model) : nullptr;
+  const int drawableCount = backend->DrawableCount();
 
   // Capture baseline default-pose stats
   std::vector<DrawableGeometryStats> baseStats(static_cast<size_t>(drawableCount));
-  std::vector<int> baseDrawOrders(drawOrders, drawOrders + drawableCount);
-  std::vector<int> baseRenderOrders(renderOrders, renderOrders + drawableCount);
+  std::vector<int> baseDrawOrders(static_cast<size_t>(drawableCount), 0);
+  std::vector<int> baseRenderOrders(static_cast<size_t>(drawableCount), 0);
   std::vector<csmVector4> baseMulColors(static_cast<size_t>(drawableCount), {1, 1, 1, 1});
   std::vector<csmVector4> baseScrColors(static_cast<size_t>(drawableCount), {0, 0, 0, 0});
-  if (api.getDrawableMultiplyColors) {
-    const csmVector4* mc = api.getDrawableMultiplyColors(model);
-    for (int i = 0; i < drawableCount; ++i) baseMulColors[i] = mc[i];
-  }
-  if (api.getDrawableScreenColors) {
-    const csmVector4* sc = api.getDrawableScreenColors(model);
-    for (int i = 0; i < drawableCount; ++i) baseScrColors[i] = sc[i];
-  }
 
   for (int i = 0; i < drawableCount; ++i) {
-    baseStats[i] = CaptureDrawableStats(api, model, i, rawCanvasOrigin.X, rawCanvasOrigin.Y, rawPpu);
+    baseDrawOrders[static_cast<size_t>(i)] = backend->DrawableDrawOrder(i);
+    baseRenderOrders[static_cast<size_t>(i)] = backend->DrawableRenderOrder(i);
+    baseMulColors[static_cast<size_t>(i)] = backend->DrawableMultiplyColor(i);
+    baseScrColors[static_cast<size_t>(i)] = backend->DrawableScreenColor(i);
+    baseStats[static_cast<size_t>(i)] =
+        CaptureDrawableStats(*backend, i, rawCanvasOrigin.X, rawCanvasOrigin.Y, rawPpu);
   }
 
   // 10. Build probe suite (standard Cubism params + EyeBlink/LipSync groups + physics3 output groups)
@@ -1318,16 +1511,16 @@ int main(int argc, char** argv) {
   }
 
   for (const auto& pr : probes) {
-    ApplyDefaultsAndPose(api, model, defaultParams, defaultPartOpacities);
-    float* pVals = api.getParameterValues(model);
+    ApplyDefaultsAndPose(*backend, defaultParams, defaultPartOpacities);
+    float* pVals = backend->ParameterValues();
     for (const auto& [pIdx, val] : pr.overrides) {
-      pVals[pIdx] = val;
+      if (pVals) pVals[pIdx] = val;
     }
-    api.resetDrawableDynamicFlags(model);
-    api.updateModel(model);
+    backend->ResetDynamicFlags();
+    backend->Update();
 
     for (int i = 0; i < drawableCount; ++i) {
-      const auto st = CaptureDrawableStats(api, model, i, rawCanvasOrigin.X, rawCanvasOrigin.Y, rawPpu);
+      const auto st = CaptureDrawableStats(*backend, i, rawCanvasOrigin.X, rawCanvasOrigin.Y, rawPpu);
       const auto& base = baseStats[i];
 
       ProbeDelta pd;
@@ -1390,7 +1583,7 @@ int main(int argc, char** argv) {
   }
 
   // Restore default pose before canvas bounds & rasterization
-  ApplyDefaultsAndPose(api, model, defaultParams, defaultPartOpacities);
+  ApplyDefaultsAndPose(*backend, defaultParams, defaultPartOpacities);
 
   // 11. Compute tight visible bounds & output canvas mapping
   float visMinX = std::numeric_limits<float>::infinity();
@@ -1399,8 +1592,8 @@ int main(int argc, char** argv) {
   float visMaxY = -std::numeric_limits<float>::infinity();
 
   for (int i = 0; i < drawableCount; ++i) {
-    int pPart = drawableParentParts ? drawableParentParts[i] : -1;
-    if (pPart >= 0 && pPart < partCount && partMutedByPose[pPart]) continue;
+    int pPart = backend->DrawableParentPartIndex(i);
+    if (pPart >= 0 && pPart < partCount && partMutedByPose[static_cast<size_t>(pPart)]) continue;
     if (!baseStats[i].visible || baseStats[i].verts.empty()) continue;
     if (baseStats[i].minX < visMinX) visMinX = baseStats[i].minX;
     if (baseStats[i].minY < visMinY) visMinY = baseStats[i].minY;
@@ -1464,47 +1657,42 @@ int main(int argc, char** argv) {
   std::vector<bool> wasExtracted(static_cast<size_t>(drawableCount), false);
 
   for (const auto& [poseKey, indicesList] : drawablesByPose) {
-    ApplyDefaultsAndPose(api, model, defaultParams, defaultPartOpacities);
+    ApplyDefaultsAndPose(*backend, defaultParams, defaultPartOpacities);
     if (poseKey != "default") {
       auto it = probeByKey.find(poseKey);
       if (it != probeByKey.end()) {
-        float* pVals = api.getParameterValues(model);
+        float* pVals = backend->ParameterValues();
         for (const auto& [pIdx, val] : it->second->overrides) {
-          pVals[pIdx] = val;
+          if (pVals) pVals[pIdx] = val;
         }
-        api.resetDrawableDynamicFlags(model);
-        api.updateModel(model);
+        backend->ResetDynamicFlags();
+        backend->Update();
       }
     }
 
-    const int* vCounts = api.getDrawableVertexCounts(model);
-    const csmVector2** vPositions = api.getDrawableVertexPositions(model);
-    const csmVector2** vUvs = api.getDrawableVertexUvs(model);
-    const int* idxCounts = api.getDrawableIndexCounts(model);
-    const unsigned short** idxArrays = api.getDrawableIndices(model);
-    const float* curOps = api.getDrawableOpacities(model);
-
     for (int dIdx : indicesList) {
-      int pPart = drawableParentParts ? drawableParentParts[dIdx] : -1;
-      const bool mutedByPose = (pPart >= 0 && pPart < partCount && partMutedByPose[pPart]);
-      const bool invisibleInPose = (curOps[dIdx] < 0.01f && baseStats[dIdx].opacity < 0.01f);
+      int pPart = backend->DrawableParentPartIndex(dIdx);
+      const bool mutedByPose =
+          (pPart >= 0 && pPart < partCount && partMutedByPose[static_cast<size_t>(pPart)]);
+      const bool invisibleInPose =
+          (backend->DrawableOpacity(dIdx) < 0.01f && baseStats[static_cast<size_t>(dIdx)].opacity < 0.01f);
 
       if ((mutedByPose || invisibleInPose) && !includeHidden) {
         continue;
       }
 
-      const int texIdx = texIndices[dIdx];
+      const int texIdx = backend->DrawableTextureIndex(dIdx);
       if (texIdx < 0 || texIdx >= static_cast<int>(textures.size())) continue;
 
       RasterResult rr = RasterizeDrawable(
-          vPositions[dIdx],
-          vUvs[dIdx],
-          vCounts[dIdx],
-          idxArrays[dIdx],
-          idxCounts[dIdx],
+          backend->DrawableVertexPositions(dIdx),
+          backend->DrawableVertexUvs(dIdx),
+          backend->DrawableVertexCount(dIdx),
+          backend->DrawableIndices(dIdx),
+          backend->DrawableIndexCount(dIdx),
           textures[static_cast<size_t>(texIdx)],
-          baseMulColors[dIdx],
-          baseScrColors[dIdx],
+          baseMulColors[static_cast<size_t>(dIdx)],
+          baseScrColors[static_cast<size_t>(dIdx)],
           rawCanvasOrigin.X,
           rawCanvasOrigin.Y,
           rawPpu,
@@ -1535,7 +1723,8 @@ int main(int argc, char** argv) {
 
   json outJson;
   outJson["schemaVersion"] = 1;
-  outJson["cubismCoreVersion"] = api.getVersion();
+  outJson["backend"] = backend->BackendName();
+  outJson["cubismCoreVersion"] = backend->CoreVersion();
   outJson["mocVersion"] = mocVersion;
   outJson["modelName"] = modelBaseName;
   outJson["inputPath"] = WideToUtf8(inputPath.wstring());
@@ -1569,13 +1758,13 @@ int main(int argc, char** argv) {
   // Parameters
   json paramsJson = json::array();
   for (int i = 0; i < paramCount; ++i) {
-    std::string pid = paramIds[i];
+    std::string pid = backend->ParameterId(i);
     paramsJson.push_back({
         {"id", pid},
         {"displayName", paramDisplayNames.count(pid) ? paramDisplayNames[pid] : ""},
-        {"min", paramMins[i]},
-        {"max", paramMaxs[i]},
-        {"defaultValue", defaultParams[i]},
+        {"min", paramMins[static_cast<size_t>(i)]},
+        {"max", paramMaxs[static_cast<size_t>(i)]},
+        {"defaultValue", defaultParams[static_cast<size_t>(i)]},
     });
   }
   outJson["parameters"] = std::move(paramsJson);
@@ -1583,14 +1772,14 @@ int main(int argc, char** argv) {
   // Parts hierarchy
   json partsJson = json::array();
   for (int i = 0; i < partCount; ++i) {
-    std::string pid = partIds[i];
+    std::string pid = backend->PartId(i);
     partsJson.push_back({
         {"index", i},
         {"id", pid},
         {"displayName", partDisplayNames.count(pid) ? partDisplayNames[pid] : ""},
-        {"parentIndex", partParents ? partParents[i] : -1},
-        {"defaultOpacity", defaultPartOpacities[i]},
-        {"mutedByPose", partMutedByPose[i]},
+        {"parentIndex", backend->PartParentIndex(i)},
+        {"defaultOpacity", defaultPartOpacities[static_cast<size_t>(i)]},
+        {"mutedByPose", partMutedByPose[static_cast<size_t>(i)]},
     });
   }
   outJson["parts"] = std::move(partsJson);
@@ -1611,8 +1800,8 @@ int main(int argc, char** argv) {
   json drawablesJson = json::array();
   int extractedCount = 0;
   for (int i = 0; i < drawableCount; ++i) {
-    const int pPart = drawableParentParts ? drawableParentParts[i] : -1;
-    std::string parentPartId = (pPart >= 0 && pPart < partCount) ? std::string(partIds[pPart]) : "";
+    const int pPart = backend->DrawableParentPartIndex(i);
+    std::string parentPartId = (pPart >= 0 && pPart < partCount) ? std::string(backend->PartId(pPart)) : "";
     std::string parentPartName =
         partDisplayNames.count(parentPartId) ? partDisplayNames[parentPartId] : "";
 
@@ -1623,26 +1812,27 @@ int main(int argc, char** argv) {
       int cur = pPart;
       int guard = 0;
       while (cur >= 0 && cur < partCount && guard++ < 32) {
-        std::string cid = partIds[cur];
+        std::string cid = backend->PartId(cur);
         ancestorIds.push_back(cid);
         if (partDisplayNames.count(cid)) ancestorNames.push_back(partDisplayNames[cid]);
-        cur = partParents ? partParents[cur] : -1;
+        cur = backend->PartParentIndex(cur);
       }
     }
 
     json maskList = json::array();
-    const int mc = maskCounts[i];
-    if (mc > 0 && masks[i]) {
+    const int mc = backend->DrawableMaskCount(i);
+    const int* maskArr = backend->DrawableMasks(i);
+    if (mc > 0 && maskArr) {
       for (int m = 0; m < mc; ++m) {
-        int mIdx = masks[i][m];
+        int mIdx = maskArr[m];
         if (mIdx >= 0 && mIdx < drawableCount) {
-          maskList.push_back(drawableIds[mIdx]);
+          maskList.push_back(backend->DrawableId(mIdx));
         }
       }
     }
 
     json probesObj = json::object();
-    for (const auto& [k, pd] : probeResults[i]) {
+    for (const auto& [k, pd] : probeResults[static_cast<size_t>(i)]) {
       probesObj[k] = {
           {"rmsDisp", pd.rmsDisp * outScale},
           {"maxDisp", pd.maxDisp * outScale},
@@ -1654,37 +1844,39 @@ int main(int argc, char** argv) {
       };
     }
 
-    const int blendRaw = drawableBlendModes ? drawableBlendModes[i] : -1;
-    const std::string blendMode = CubismBlendModeToLangRig(blendRaw, constFlags[i]);
+    const int blendRaw = backend->DrawableBlendMode(i);
+    const unsigned char cFlag = backend->DrawableConstantFlag(i);
+    const std::string blendMode = CubismBlendModeToLangRig(blendRaw, cFlag);
 
     json dj;
     dj["index"] = i;
-    dj["id"] = drawableIds[i];
+    dj["id"] = backend->DrawableId(i);
     dj["parentPartId"] = parentPartId;
     dj["parentPartName"] = parentPartName;
     dj["ancestorPartIds"] = std::move(ancestorIds);
     dj["ancestorPartNames"] = std::move(ancestorNames);
-    dj["mutedByPose"] = (pPart >= 0 && pPart < partCount) ? partMutedByPose[pPart] : false;
-    dj["textureIndex"] = texIndices[i];
-    dj["drawOrder"] = baseDrawOrders[i];
-    dj["renderOrder"] = baseRenderOrders[i];
-    dj["defaultOpacity"] = baseStats[i].opacity;
-    dj["defaultVisible"] = baseStats[i].visible;
+    dj["mutedByPose"] =
+        (pPart >= 0 && pPart < partCount) ? static_cast<bool>(partMutedByPose[static_cast<size_t>(pPart)]) : false;
+    dj["textureIndex"] = backend->DrawableTextureIndex(i);
+    dj["drawOrder"] = baseDrawOrders[static_cast<size_t>(i)];
+    dj["renderOrder"] = baseRenderOrders[static_cast<size_t>(i)];
+    dj["defaultOpacity"] = baseStats[static_cast<size_t>(i)].opacity;
+    dj["defaultVisible"] = baseStats[static_cast<size_t>(i)].visible;
     dj["blendMode"] = blendMode;
-    dj["invertedMask"] = (constFlags[i] & kCsmIsInvertedMask) != 0;
-    dj["doubleSided"] = (constFlags[i] & kCsmIsDoubleSided) != 0;
+    dj["invertedMask"] = (cFlag & kCsmIsInvertedMask) != 0;
+    dj["doubleSided"] = (cFlag & kCsmIsDoubleSided) != 0;
     dj["masks"] = std::move(maskList);
-    dj["capturePose"] = capturePoseKey[i];
-    dj["extracted"] = wasExtracted[i];
-    dj["baseCenter"] = {mapX(baseStats[i].cx), mapY(baseStats[i].cy)};
-    if (wasExtracted[i]) {
+    dj["capturePose"] = capturePoseKey[static_cast<size_t>(i)];
+    dj["extracted"] = static_cast<bool>(wasExtracted[static_cast<size_t>(i)]);
+    dj["baseCenter"] = {mapX(baseStats[static_cast<size_t>(i)].cx), mapY(baseStats[static_cast<size_t>(i)].cy)};
+    if (wasExtracted[static_cast<size_t>(i)]) {
       extractedCount++;
       dj["rgbaFile"] = "layers/d_" + std::to_string(i) + ".rgba";
       dj["bounds"] = {
-          {"x", rasterized[i].left},
-          {"y", rasterized[i].top},
-          {"w", rasterized[i].width},
-          {"h", rasterized[i].height},
+          {"x", rasterized[static_cast<size_t>(i)].left},
+          {"y", rasterized[static_cast<size_t>(i)].top},
+          {"w", rasterized[static_cast<size_t>(i)].width},
+          {"h", rasterized[static_cast<size_t>(i)].height},
       };
     } else {
       dj["rgbaFile"] = nullptr;
@@ -1706,19 +1898,15 @@ int main(int argc, char** argv) {
   std::ofstream jOut(extractJsonPath, std::ios::binary);
   if (!jOut) {
     std::cerr << "Error: Failed to write extract.json.\n";
-    _aligned_free(modelMem);
-    _aligned_free(mocMem);
     return 6;
   }
   jOut << outJson.dump(2) << "\n";
   jOut.close();
 
-  _aligned_free(modelMem);
-  _aligned_free(mocMem);
-
   // Print concise JSON summary to stdout for Node importer
   json summary = {
       {"ok", true},
+      {"backend", backend->BackendName()},
       {"extractJson", WideToUtf8(extractJsonPath.wstring())},
       {"outWidth", outW},
       {"outHeight", outH},

@@ -49,6 +49,10 @@ class KinematicsPanel extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (ctrl.hasSkeleton) ...[
+                  _buildSkeletonCard(context, ctrl),
+                  const SizedBox(height: 12),
+                ],
                 VlCard(
                   padding: VlCardPadding.sm,
                   accentSide: VlCardAccentSide.left,
@@ -218,6 +222,114 @@ class KinematicsPanel extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildSkeletonCard(
+    BuildContext context,
+    StudioController ctrl,
+  ) {
+    final t = context.vl;
+    final scale = context.vlScale;
+    final sk = ctrl.skeletonStatus;
+    final boneCount = (sk['boneCount'] as num?)?.toInt() ?? 0;
+    final ikCount = (sk['ikCount'] as num?)?.toInt() ?? 0;
+    final slotCount = (sk['slotCount'] as num?)?.toInt() ?? 0;
+    final activeSkin = (sk['activeSkin'] ?? 'default').toString();
+    final activeClip = (sk['activeClip'] ?? '').toString();
+    final clipPlaying = sk['clipPlaying'] == true;
+    final skins = (sk['skins'] is List)
+        ? (sk['skins'] as List)
+            .map((e) => e is Map ? (e['id'] ?? e['name'] ?? '').toString() : e.toString())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : const <String>[];
+    final clips = (sk['clips'] is List)
+        ? (sk['clips'] as List)
+            .whereType<Map>()
+            .map((e) => (e['id'] ?? e['name'] ?? '').toString())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : const <String>[];
+
+    return VlCard(
+      padding: VlCardPadding.sm,
+      accentSide: VlCardAccentSide.left,
+      accentTone: VlTone.success,
+      title: ctrl.tr('Spine 骨骼 / IK / 动画片段', 'Spine Skeleton / IK / Clips'),
+      extra: VlBadge(
+        size: VlBadgeSize.xs,
+        tone: VlTone.success,
+        child: Text('${boneCount}B · ${ikCount}IK · ${slotCount}S'),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          VlSwitch(
+            value: ctrl.view.showSkeletonOverlay,
+            label: ctrl.tr('显示骨骼与 IK 调试线框', 'Show Skeleton & IK Overlay'),
+            onChanged: ctrl.setSkeletonOverlay,
+          ),
+          if (skins.length > 1) ...[
+            const SizedBox(height: 10),
+            Text(
+              ctrl.tr('换装皮肤 (Skins)', 'Skins'),
+              style: TextStyle(color: t.textSecondary, fontSize: scale.fontXs, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final s in skins)
+                  VlTag(
+                    clickable: true,
+                    active: s == activeSkin,
+                    tone: VlTone.primary,
+                    size: VlTagSize.sm,
+                    onTap: () => unawaited(ctrl.applySkeletonPatch({'skin': s})),
+                    child: Text(s),
+                  ),
+              ],
+            ),
+          ],
+          if (clips.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              ctrl.tr('时间轴片段 (Clips)', 'Timeline Clips'),
+              style: TextStyle(color: t.textSecondary, fontSize: scale.fontXs, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final c in clips)
+                  VlTag(
+                    clickable: true,
+                    active: clipPlaying && c == activeClip,
+                    tone: VlTone.secondary,
+                    size: VlTagSize.sm,
+                    onTap: () => unawaited(ctrl.controlSkeletonClip({
+                      'action': (clipPlaying && c == activeClip) ? 'stop' : 'play',
+                      'id': c,
+                      'loop': true,
+                    })),
+                    child: Text(c),
+                  ),
+                VlTag(
+                  clickable: true,
+                  active: false,
+                  tone: VlTone.neutral,
+                  size: VlTagSize.sm,
+                  onTap: () => unawaited(ctrl.applySkeletonPatch({'reset': true})),
+                  child: Text(ctrl.tr('重置骨骼', 'Reset')),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

@@ -23,6 +23,7 @@ add_library(langrig_core STATIC
   "${LANGRIG_NATIVE_SRC}/langrig_math.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_simd.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_simd_avx2.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_skeleton.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_physics.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_loader.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_engine.cpp"
@@ -122,11 +123,13 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 add_dependencies(${BINARY_NAME} flutter_assemble)
 
 # ---------------------------------------------------------------------------
-# Standalone .moc3 -> RGBA/Probe Extractor Tool (Zero Cubism SDK Headers)
-# Dynamically loads Live2DCubismCore.dll at runtime via Win32 LoadLibraryW.
+# Standalone .moc3 -> RGBA/Probe Extractor Tool (Zero-DLL Native Parser + Optional CubismCore)
+# Default backend parses & evaluates .moc3 v1..v6 purely in C++20 with ZERO DLLs.
+# Optionally loads Live2DCubismCore.dll at runtime when --backend cubism-core is passed.
 # ---------------------------------------------------------------------------
 add_executable(moc3_extractor
   "${LANGRIG_REPO_ROOT}/native/tools/moc3_extractor.cpp"
+  "${LANGRIG_REPO_ROOT}/native/tools/moc3_native_parser.cpp"
 )
 target_compile_features(moc3_extractor PRIVATE cxx_std_20)
 if(MSVC)
