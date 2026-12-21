@@ -100,6 +100,30 @@ class _MockDelegate implements StudioControlDelegate {
   }
 
   @override
+  Future<void> toggleExpressionById(String id) async {
+    expression = expression == id ? 'default' : id;
+    actions.add('toggle-expr:$id');
+  }
+
+  @override
+  Future<Map<String, dynamic>> controlMotion(Map<String, dynamic> body) async {
+    final action = (body['action'] ?? 'play').toString();
+    final id = (body['id'] ?? '').toString();
+    actions.add('motion:$action:$id');
+    return {
+      'ok': true,
+      'motion': {
+        'hasMotions': true,
+        'motionCount': 1,
+        'activeMotion': action == 'stop' ? '' : id,
+        'playing': action == 'play' || action == 'resume',
+        'paused': action == 'pause',
+        'loop': body['loop'] == true,
+      },
+    };
+  }
+
+  @override
   Future<void> triggerEarTwitch(String side, {double strength = 1.0}) async {
     actions.add('ear:$side:$strength');
   }
@@ -426,6 +450,26 @@ void main() {
     expect(exportRes['ok'], isTrue);
     expect(exportRes['mocVersion'], 3);
     expect(exportRes['selfVerified'], isTrue);
+
+    // Motion playback & stackable expression toggle endpoints
+    final (s20, motionRes) = await _httpJson('POST', '$base/api/rig/motion', {
+      'action': 'play',
+      'id': 'idle_2',
+      'loop': true,
+    });
+    expect(s20, 200);
+    expect(motionRes['ok'], isTrue);
+    expect(motionRes['motion']['activeMotion'], 'idle_2');
+    expect(motionRes['motion']['playing'], isTrue);
+
+    final (s21, toggleExprRes) = await _httpJson('POST', '$base/api/rig/expression', {
+      'id': 'eyeslove',
+      'toggle': true,
+    });
+    expect(s21, 200);
+    expect(toggleExprRes['ok'], isTrue);
+    expect(toggleExprRes['toggle'], isTrue);
+    expect(delegate.actions, contains('toggle-expr:eyeslove'));
 
     final client = HttpClient();
     try {

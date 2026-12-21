@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qitide_studio/main.dart';
+import 'package:qitide_studio/models/studio_models.dart';
 import 'package:qitide_studio/services/model_importer_service.dart';
 import 'package:qitide_studio/services/studio_prefs_store.dart';
 import 'package:qitide_studio/state/studio_controller.dart';
@@ -32,10 +33,28 @@ void main() {
     expect(find.text('LANGRIG STUDIO'), findsOneWidget);
     expect(find.text('LANGRIG v1'), findsOneWidget);
 
-    // Default left panel: Expressions & Independent Ears/Tail
-    expect(find.text('表情与耳尾控制'), findsOneWidget);
-    expect(find.text('独立兽耳控制'), findsOneWidget);
-    expect(find.text('独立尾巴控制'), findsOneWidget);
+    // Default left panel: Expressions & Motions (no hardcoded QiTide ears/tail until a model with ear/tail params loads)
+    expect(find.text('表情与动作'), findsOneWidget);
+    expect(find.text('独立兽耳控制'), findsNothing);
+    expect(find.text('独立尾巴控制'), findsNothing);
+
+    // Populate a mock imported .moc3 model with real expressions & motions and verify dynamic rendering
+    ctrl.modelExpressions = const [
+      ExpressionItem(id: 'default', name: 'Default', nameZh: '默认'),
+      ExpressionItem(id: 'eyeslove', name: 'EyesLove', nameZh: 'EyesLove'),
+      ExpressionItem(id: 'signangry', name: 'SignAngry', nameZh: 'SignAngry'),
+    ];
+    ctrl.modelMotions = const [
+      MotionItem(id: 'idle_2', name: 'Idle_2', group: 'Idle', duration: 11.98, loop: true),
+      MotionItem(id: 'love', name: 'Love', group: 'animations', duration: 1.98, loop: false),
+    ];
+    ctrl.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('EyesLove'), findsOneWidget);
+    expect(find.text('SignAngry'), findsOneWidget);
+    expect(find.text('配套动作 (.motion3)'), findsOneWidget);
+    expect(find.textContaining('Idle_2'), findsOneWidget);
+    expect(find.text('开心微笑'), findsNothing);
 
     // Switch across every left activity section programmatically & verify no overflow
     for (final section in [

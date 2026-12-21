@@ -539,6 +539,22 @@ export const TOOLS = [
     },
   },
   {
+    name: 'rig_control_motion',
+    description:
+      'Play, pause, resume, stop, seek, loop, or change speed of bundled Live2D .motion3.json animations imported with the active model in running LangRig Studio.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['play', 'pause', 'resume', 'stop', 'seek', 'speed', 'loop'] },
+        id: { type: 'string', description: 'Motion ID to play (see capabilities.motions in status)' },
+        loop: { type: 'boolean' },
+        speed: { type: 'number' },
+        time: { type: 'number' },
+        immediate: { type: 'boolean' },
+      },
+    },
+  },
+  {
     name: 'rig_play_clip',
     description:
       'Control Spine-compatible skeleton timeline clips in the running LangRig Studio: play, pause, resume, stop, or seek a named clip with optional loop/speed/time.',
@@ -884,6 +900,9 @@ export async function executeTool(name, args) {
       }
       return callBridge('POST', '/api/rig/skeleton', safeArgs);
     }
+
+    case 'rig_control_motion':
+      return callBridge('POST', '/api/rig/motion', safeArgs);
 
     case 'rig_play_clip':
       return callBridge('POST', '/api/rig/clip', safeArgs);

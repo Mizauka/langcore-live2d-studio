@@ -64,6 +64,7 @@ class RightInspectorPanel extends StatelessWidget {
     VlScaleMetrics scale,
   ) {
     final p = ctrl.physics;
+    final bool isMoc3 = ctrl.isMoc3Runtime;
     void commit() => unawaited(ctrl.applyPhysicsPatch(p.toJson()));
 
     return VlScrollArea(
@@ -76,7 +77,12 @@ class RightInspectorPanel extends StatelessWidget {
               Expanded(
                 child: VlSwitch(
                   value: p.enabled,
-                  label: ctrl.tr('启用 480Hz 物理', '480Hz Physics'),
+                  label: isMoc3
+                      ? ctrl.tr(
+                          '原生 .physics3 物理 (${ctrl.engineStatus.moc3PhysicsGroups} 组)',
+                          'Native .physics3 (${ctrl.engineStatus.moc3PhysicsGroups} groups)',
+                        )
+                      : ctrl.tr('启用 480Hz 物理', '480Hz Physics'),
                   onChanged: (v) {
                     p.enabled = v;
                     commit();
@@ -98,9 +104,11 @@ class RightInspectorPanel extends StatelessWidget {
           const SizedBox(height: 12),
 
           VlSlider(
-            label: ctrl.tr('头发弹性刚度', 'Hair Stiffness'),
+            label: isMoc3
+                ? ctrl.tr('全局物理强度 (.physics3)', 'Physics3 Global Intensity')
+                : ctrl.tr('头发弹性刚度', 'Hair Stiffness'),
             value: p.hairStiffness,
-            min: 0.3,
+            min: isMoc3 ? 0.0 : 0.3,
             max: 2.0,
             step: 0.05,
             onChanged: (v) {
@@ -108,80 +116,84 @@ class RightInspectorPanel extends StatelessWidget {
               commit();
             },
           ),
-          const SizedBox(height: 10),
-          VlSlider(
-            label: ctrl.tr('头发平滑阻尼', 'Hair Damping'),
-            value: p.hairDamping,
-            min: 0.2,
-            max: 1.4,
-            step: 0.02,
-            onChanged: (v) {
-              p.hairDamping = v;
-              commit();
-            },
-          ),
-          const SizedBox(height: 10),
-          VlSlider(
-            label: ctrl.tr('兽耳弹性', 'Ear Bounce'),
-            value: p.earBounce,
-            min: 0.0,
-            max: 2.0,
-            step: 0.05,
-            onChanged: (v) {
-              p.earBounce = v;
-              commit();
-            },
-          ),
-          const SizedBox(height: 10),
-          VlSlider(
-            label: ctrl.tr('服装与丝带摆动', 'Cloth & Ribbon'),
-            value: p.clothIntensity,
-            min: 0.0,
-            max: 2.0,
-            step: 0.05,
-            onChanged: (v) {
-              p.clothIntensity = v;
-              commit();
-            },
-          ),
-          const SizedBox(height: 10),
-          VlSlider(
-            label: ctrl.tr('胸部物理幅度', 'Bust Physics'),
-            value: p.bustIntensity,
-            min: 0.0,
-            max: 1.8,
-            step: 0.05,
-            tone: VlTone.secondary,
-            onChanged: (v) {
-              p.bustIntensity = v;
-              commit();
-            },
-          ),
-          const SizedBox(height: 10),
-          VlSlider(
-            label: ctrl.tr('胸部柔软度', 'Bust Softness'),
-            value: p.bustSoftness,
-            min: 0.4,
-            max: 1.8,
-            step: 0.05,
-            tone: VlTone.secondary,
-            onChanged: (v) {
-              p.bustSoftness = v;
-              commit();
-            },
-          ),
-          const SizedBox(height: 10),
-          VlSlider(
-            label: ctrl.tr('瞳孔果冻微颤', 'Eye Jelly'),
-            value: p.eyeJellyIntensity,
-            min: 0.0,
-            max: 1.8,
-            step: 0.05,
-            onChanged: (v) {
-              p.eyeJellyIntensity = v;
-              commit();
-            },
-          ),
+          if (!isMoc3) ...[
+            const SizedBox(height: 10),
+            VlSlider(
+              label: ctrl.tr('头发平滑阻尼', 'Hair Damping'),
+              value: p.hairDamping,
+              min: 0.2,
+              max: 1.4,
+              step: 0.02,
+              onChanged: (v) {
+                p.hairDamping = v;
+                commit();
+              },
+            ),
+            if (ctrl.hasEarControls) ...[
+              const SizedBox(height: 10),
+              VlSlider(
+                label: ctrl.tr('兽耳弹性', 'Ear Bounce'),
+                value: p.earBounce,
+                min: 0.0,
+                max: 2.0,
+                step: 0.05,
+                onChanged: (v) {
+                  p.earBounce = v;
+                  commit();
+                },
+              ),
+            ],
+            const SizedBox(height: 10),
+            VlSlider(
+              label: ctrl.tr('服装与丝带摆动', 'Cloth & Ribbon'),
+              value: p.clothIntensity,
+              min: 0.0,
+              max: 2.0,
+              step: 0.05,
+              onChanged: (v) {
+                p.clothIntensity = v;
+                commit();
+              },
+            ),
+            const SizedBox(height: 10),
+            VlSlider(
+              label: ctrl.tr('胸部物理幅度', 'Bust Physics'),
+              value: p.bustIntensity,
+              min: 0.0,
+              max: 1.8,
+              step: 0.05,
+              tone: VlTone.secondary,
+              onChanged: (v) {
+                p.bustIntensity = v;
+                commit();
+              },
+            ),
+            const SizedBox(height: 10),
+            VlSlider(
+              label: ctrl.tr('胸部柔软度', 'Bust Softness'),
+              value: p.bustSoftness,
+              min: 0.4,
+              max: 1.8,
+              step: 0.05,
+              tone: VlTone.secondary,
+              onChanged: (v) {
+                p.bustSoftness = v;
+                commit();
+              },
+            ),
+            const SizedBox(height: 10),
+            VlSlider(
+              label: ctrl.tr('瞳孔果冻微颤', 'Eye Jelly'),
+              value: p.eyeJellyIntensity,
+              min: 0.0,
+              max: 1.8,
+              step: 0.05,
+              onChanged: (v) {
+                p.eyeJellyIntensity = v;
+                commit();
+              },
+            ),
+          ],
           const SizedBox(height: 14),
           const VlDivider(),
           const SizedBox(height: 12),
@@ -216,15 +228,17 @@ class RightInspectorPanel extends StatelessWidget {
               commit();
             },
           ),
-          const SizedBox(height: 10),
-          VlSwitch(
-            value: p.ledPulse,
-            label: ctrl.tr('荧光装饰呼吸灯', 'Glow Accent Pulse'),
-            onChanged: (v) {
-              p.ledPulse = v;
-              commit();
-            },
-          ),
+          if (!isMoc3) ...[
+            const SizedBox(height: 10),
+            VlSwitch(
+              value: p.ledPulse,
+              label: ctrl.tr('荧光装饰呼吸灯', 'Glow Accent Pulse'),
+              onChanged: (v) {
+                p.ledPulse = v;
+                commit();
+              },
+            ),
+          ],
         ],
       ),
     );

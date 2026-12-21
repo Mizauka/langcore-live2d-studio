@@ -3194,6 +3194,10 @@ void LangRigEngine::SetVtsParametersFast(
 
 void LangRigEngine::SetExpression(const std::string& expressionId) {
   activeExpression_ = expressionId;
+  activeExpressions_.clear();
+  if (!expressionId.empty() && expressionId != "default") {
+    activeExpressions_.push_back(expressionId);
+  }
   if (moc3Active_) {
     // In native .moc3 mode, UpdateMoc3Deformation applies expression Add/Multiply/Overwrite cleanly
     for (const auto& ep : manifest_.expressions) {
@@ -3226,6 +3230,110 @@ void LangRigEngine::SetExpression(const std::string& expressionId) {
       break;
     }
   }
+}
+
+void LangRigEngine::ToggleExpression(const std::string& expressionId) {
+  if (expressionId.empty() || expressionId == "default") {
+    SetExpression("default");
+    return;
+  }
+  if (!moc3Active_) {
+    SetExpression(activeExpression_ == expressionId ? "default" : expressionId);
+    return;
+  }
+  auto it = std::find(activeExpressions_.begin(), activeExpressions_.end(), expressionId);
+  if (it != activeExpressions_.end()) {
+    activeExpressions_.erase(it);
+  } else {
+    activeExpressions_.push_back(expressionId);
+  }
+  activeExpression_ = activeExpressions_.empty() ? "default" : activeExpressions_.back();
+}
+
+void LangRigEngine::SetActiveExpressions(const std::vector<std::string>& expressionIds) {
+  if (!moc3Active_) {
+    SetExpression(expressionIds.empty() ? "default" : expressionIds.back());
+    return;
+  }
+  activeExpressions_.clear();
+  for (const auto& id : expressionIds) {
+    if (!id.empty() && id != "default") {
+      activeExpressions_.push_back(id);
+    }
+  }
+  activeExpression_ = activeExpressions_.empty() ? "default" : activeExpressions_.back();
+}
+
+nlohmann::json LangRigEngine::GetMotionStatusJson() const {
+  if (moc3Active_) {
+    return moc3Motion_.GetStatusJson();
+  }
+  return {
+      {"hasMotions", false},
+      {"motionCount", 0},
+      {"activeMotion", ""},
+      {"activeMotionName", ""},
+      {"playing", false},
+      {"paused", false},
+      {"loop", false},
+      {"timeSec", 0.0},
+      {"duration", 0.0},
+      {"speed", 1.0},
+      {"motions", nlohmann::json::array()},
+  };
+}
+
+bool LangRigEngine::ControlMotionJson(const nlohmann::json& cmd, std::string* outError) {
+  if (!cmd.is_object()) {
+    if (outError) *outError = "MOTION_CMD_NOT_OBJECT";
+    return false;
+  }
+  if (!moc3Active_) {
+    // Fallback: route to Spine skeleton clip if present
+    if (skeleton_.HasSkeleton()) {
+      return ControlClipJson(cmd, outError);
+    }
+    if (outError) *outError = "NO_MOC3_MOTIONS_LOADED";
+    return false;
+  }
+  const std::string action = cmd.value("action", "play");
+  if (cmd.contains("speed") && cmd["speed"].is_number()) {
+    moc3Motion_.SetSpeed(cmd["speed"].get<float>());
+  }
+  if (cmd.contains("loop") && cmd["loop"].is_boolean()) {
+    moc3Motion_.SetLoop(cmd["loop"].get<bool>());
+  }
+  if (action == "play") {
+    const std::string id = cmd.value("id", cmd.value("motion", cmd.value("name", "")));
+    const bool hasLoop = cmd.contains("loop") && cmd["loop"].is_boolean();
+    const bool loopVal = hasLoop ? cmd["loop"].get<bool>() : false;
+    if (!moc3Motion_.Play(id, hasLoop, loopVal)) {
+      if (outError) *outError = "MOTION_NOT_FOUND:" + id;
+      return false;
+    }
+    return true;
+  }
+  if (action == "pause") {
+    moc3Motion_.Pause();
+    return true;
+  }
+  if (action == "resume") {
+    moc3Motion_.Resume();
+    return true;
+  }
+  if (action == "stop") {
+    moc3Motion_.Stop(cmd.value("immediate", false));
+    return true;
+  }
+  if (action == "seek") {
+    moc3Motion_.Seek(cmd.value("time", cmd.value("timeSec", 0.0f)));
+    return true;
+  }
+  if (action == "speed" || action == "loop") {
+    return true;
+  }
+  if (outError) *outError = "UNKNOWN_MOTION_ACTION:" + action;
+  return false;
 }
 
 void LangRigEngine::TriggerEarTwitch(const std::string& side, float strength) {
@@ -3557,6 +3665,9 @@ nlohmann::json LangRigEngine::GetStatusJson(float currentFps) const {
       {"moc3RuntimeActive", moc3Active_},
       {"moc3Version", (moc3Active_ && moc3Model_) ? static_cast<int>(moc3Model_->GetMocVersion()) : 0},
       {"moc3PhysicsGroups", static_cast<int>(moc3Physics_.GetGroupCount())},
+      {"moc3MotionCount", static_cast<int>(moc3Motion_.GetMotionCount())},
+      {"activeExpression", activeExpression_},
+      {"activeExpressions", activeExpressions_},
       {"format", manifest_.format},
       {"rigVersion", manifest_.rigVersion},
       {"hotReloadCount", hotReloadCount_},

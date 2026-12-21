@@ -73,11 +73,63 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   int surfaceHeight = 0;
   Map<String, dynamic> vramBreakdown = const {};
   Map<String, dynamic> skeletonStatus = const {};
+  MotionStatus motionStatus = const MotionStatus();
   Map<String, dynamic> rigManifest = const {};
+  List<ExpressionItem> modelExpressions = const [
+    ExpressionItem(id: 'default', name: 'Default', nameZh: '默认'),
+  ];
+  List<MotionItem> modelMotions = const [];
   String semanticState = 'idle';
   String activeExpression = 'default';
+  final Set<String> activeExpressions = <String>{};
 
   bool get hasSkeleton => skeletonStatus['hasSkeleton'] == true || skeletonStatus['present'] == true;
+  bool get isMoc3Runtime => engineStatus.moc3RuntimeActive;
+
+  Set<String> get _declaredModelParamIds {
+    final raw = rigManifest['parameters'];
+    if (raw is! List || raw.isEmpty) return const {};
+    return {
+      for (final item in raw)
+        if (item is Map && item['id'] is String && (item['id'] as String).isNotEmpty)
+          item['id'] as String,
+    };
+  }
+
+  bool get hasEarControls {
+    if (isMoc3Runtime) return false;
+    final ids = _declaredModelParamIds;
+    if (ids.isEmpty) return false;
+    return ids.contains('ParamEarL') ||
+        ids.contains('ParamEarR') ||
+        ids.contains('ParamEarLDroop') ||
+        ids.contains('ParamEarRDroop');
+  }
+
+  bool get hasTailControls {
+    if (isMoc3Runtime) return false;
+    final ids = _declaredModelParamIds;
+    if (ids.isEmpty) return false;
+    return ids.contains('ParamTailSide') ||
+        ids.contains('ParamTailPos') ||
+        ids.contains('ParamTailSway');
+  }
+
+  Map<String, double> createModelDefaultParamsMap() {
+    final raw = rigManifest['parameters'];
+    if (raw is List && raw.isNotEmpty) {
+      final map = <String, double>{};
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final id = (item['id'] ?? '').toString();
+        if (id.isEmpty) continue;
+        final defV = (item['defaultValue'] as num?)?.toDouble() ?? 0.0;
+        map[id] = defV;
+      }
+      if (map.isNotEmpty) return map;
+    }
+    return createDefaultParamsMap();
+  }
 
   // Live editable state
   final Map<String, double> params = createDefaultParamsMap();
@@ -350,7 +402,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     vtsRecentIps = next;
   }
 
-  Future<void> refreshRigMetadata() async {
+  Future<void> refreshRigMetadata({bool resetLiveState = false}) async {
     final rig = await bridge.getRigJson();
     if (rig.isEmpty) return;
     rigManifest = rig;
@@ -362,6 +414,53 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
           .map(PartItem.fromJson)
           .toList(growable: false);
     }
+
+    // Parse active model's REAL expressions dynamically (zero hardcoded QiTide fallback!)
+    final rawExprs = rig['expressions'];
+    if (rawExprs is List && rawExprs.isNotEmpty) {
+      modelExpressions = rawExprs
+          .whereType<Map>()
+          .map((e) => ExpressionItem.fromJson(Map<String, dynamic>.from(e)))
+          .where((e) => e.id.isNotEmpty)
+          .toList(growable: false);
+    } else if (engineStatus.expressions.isNotEmpty) {
+      modelExpressions = engineStatus.expressions
+          .map((id) => ExpressionItem(
+                id: id,
+                name: id == 'default' ? 'Default' : id,
+                nameZh: id == 'default' ? '默认' : id,
+              ))
+          .toList(growable: false);
+    } else {
+      modelExpressions = const [
+        ExpressionItem(id: 'default', name: 'Default', nameZh: '默认'),
+      ];
+    }
+
+    // Parse active model's bundled .motion3.json clips dynamically
+    final mocRt = rig['moc3Runtime'];
+    final rawMotions = (mocRt is Map && mocRt['motions'] is List)
+        ? mocRt['motions'] as List
+        : (rig['motions'] is List ? rig['motions'] as List : null);
+    if (rawMotions != null && rawMotions.isNotEmpty) {
+      modelMotions = rawMotions
+          .whereType<Map>()
+          .map((e) => MotionItem.fromJson(Map<String, dynamic>.from(e)))
+          .where((m) => m.id.isNotEmpty)
+          .toList(growable: false);
+    } else if (motionStatus.motions.isNotEmpty) {
+      modelMotions = motionStatus.motions;
+    } else {
+      modelMotions = const [];
+    }
+
+    if (resetLiveState) {
+      activeExpression = 'default';
+      activeExpressions.clear();
+      params
+        ..clear()
+        ..addAll(createModelDefaultParamsMap());
+    }
     notifyListeners();
   }
 
@@ -371,14 +470,18 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     final bool perfPanelVisible = leftVisible && activeLeftSection == 'perf';
     final bool settingsVisible = leftVisible && activeLeftSection == 'settings';
     final bool trackingVisible = leftVisible && activeLeftSection == 'tracking';
+    final bool exprPanelVisible = leftVisible && activeLeftSection == 'expressions';
     final vramLocal = (vramBreakdown['dxgiLocalUsageMB'] as num?)?.round() ?? 0;
 
     // Only include ticking telemetry (FPS / CPU / GPU / RAM / VRAM / sampling) in the UI rebuild
     // digest when the Performance / Settings / Tracking panel is actually open! On the normal main
     // view, idle status pushes trigger ZERO Flutter widget rebuilds & ZERO Raster frames.
     final digest =
-        '${eng.modelLoaded}|${eng.modelName}|${eng.targetFps}|${eng.hotReloadCount}|'
-        '${eng.partCount}|${eng.bakedStackCount}|'
+        '${eng.modelLoaded}|${eng.modelName}|${eng.moc3RuntimeActive}|${eng.targetFps}|${eng.hotReloadCount}|'
+        '${eng.partCount}|${eng.bakedStackCount}|${eng.expressions.join(",")}|'
+        '${eng.activeExpression}|${eng.activeExpressions.join(",")}|'
+        '${motionStatus.activeMotion}|${motionStatus.playing}|${motionStatus.paused}|${motionStatus.loop}|${motionStatus.motionCount}|'
+        '${exprPanelVisible && motionStatus.playing ? (motionStatus.timeSec * 4).round() : ''}|'
         '${vtsStatus.connected}|${vtsStatus.receiving}|'
         '${obs.spoutActive}|${obs.cleanWindowOpen}|${obs.width}x${obs.height}|'
         '${postFx.active}|${postFx.preset}|${postFx.customShaderName}|'
@@ -448,6 +551,19 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     final skMap = payload['skeleton'];
     if (skMap is Map<String, dynamic>) {
       skeletonStatus = Map<String, dynamic>.from(skMap);
+    }
+    final motionMap = payload['motion'];
+    if (motionMap is Map) {
+      motionStatus = MotionStatus.fromJson(Map<String, dynamic>.from(motionMap));
+      if (motionStatus.motions.isNotEmpty) {
+        modelMotions = motionStatus.motions;
+      }
+    }
+    if (eng is Map<String, dynamic>) {
+      activeExpression = engineStatus.activeExpression;
+      activeExpressions
+        ..clear()
+        ..addAll(engineStatus.activeExpressions);
     }
   }
 
@@ -1070,7 +1186,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       if (res['status'] is Map<String, dynamic>) {
         _applyStatusMap(res['status'] as Map<String, dynamic>);
       }
-      await refreshRigMetadata();
+      await refreshRigMetadata(resetLiveState: true);
     }
     notifyListeners();
     return res;
@@ -1112,11 +1228,12 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
   Future<void> resetAllParams() async {
     _hasDispatchedGaze = false;
-    final defaults = createDefaultParamsMap();
+    final defaults = createModelDefaultParamsMap();
     params
       ..clear()
       ..addAll(defaults);
     activeExpression = 'default';
+    activeExpressions.clear();
     notifyListeners();
     await bridge.setExpression('default');
     await bridge.setParams(defaults, resetOthers: true);
@@ -1124,14 +1241,31 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
   Future<void> resetParamGroup(String group) async {
     final patch = <String, double>{};
-    for (final s in kStudioParamSpecs) {
-      if (s.group == group) {
-        params[s.id] = s.defaultValue;
-        patch[s.id] = s.defaultValue;
+    final defaults = createModelDefaultParamsMap();
+    final rawParams = rigManifest['parameters'];
+    if (rawParams is List && rawParams.isNotEmpty) {
+      for (final item in rawParams) {
+        if (item is! Map) continue;
+        final id = (item['id'] ?? '').toString();
+        final g = (item['group'] ?? 'custom').toString();
+        if (id.isNotEmpty && (group == 'all' || g == group)) {
+          final defV = defaults[id] ?? 0.0;
+          params[id] = defV;
+          patch[id] = defV;
+        }
+      }
+    } else {
+      for (final s in kStudioParamSpecs) {
+        if (s.group == group) {
+          params[s.id] = s.defaultValue;
+          patch[s.id] = s.defaultValue;
+        }
       }
     }
     notifyListeners();
-    await bridge.setParams(patch);
+    if (patch.isNotEmpty) {
+      await bridge.setParams(patch);
+    }
   }
 
   // --- Parts ---
@@ -1308,11 +1442,15 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       'view': view.toStatusJson(),
       'postFx': postFx.toStatusJson(),
       'skeleton': skeletonStatus,
+      'motion': motionStatus.toJson(),
       'obs': obs.toStatusJson(browserSourceUrl: obsBrowserSourceUrl),
       'physics': physics.toJson(),
       'capabilities': {
-        'characterId': engineStatus.modelPath.isNotEmpty ? 'qitide' : '',
+        'characterId': (rigManifest['meta'] is Map && rigManifest['meta']['id'] is String)
+            ? rigManifest['meta']['id']
+            : engineStatus.modelName,
         'expressions': engineStatus.expressions,
+        'motions': modelMotions.map((m) => m.id).toList(growable: false),
         'props': propIds,
         'partCount': parts.length,
         'parameterCount': engineStatus.parameterCount,
@@ -1506,8 +1644,49 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   @override
   Future<void> setExpressionById(String id) async {
     activeExpression = id;
+    activeExpressions.clear();
+    if (id.isNotEmpty && id != 'default') {
+      activeExpressions.add(id);
+    }
     notifyListeners();
     await bridge.setExpression(id);
+  }
+
+  @override
+  Future<void> toggleExpressionById(String id) async {
+    if (id.isEmpty || id == 'default') {
+      await setExpressionById('default');
+      return;
+    }
+    if (!isMoc3Runtime) {
+      await setExpressionById(activeExpression == id ? 'default' : id);
+      return;
+    }
+    if (activeExpressions.contains(id)) {
+      activeExpressions.remove(id);
+    } else {
+      activeExpressions.add(id);
+    }
+    activeExpression = activeExpressions.isEmpty ? 'default' : activeExpressions.last;
+    notifyListeners();
+    final res = await bridge.toggleExpression(id);
+    if (res.isNotEmpty) {
+      _applyStatusMap(res);
+      notifyListeners();
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> controlMotion(Map<String, dynamic> body) async {
+    final res = await bridge.controlMotion(body);
+    if (res['motion'] is Map) {
+      motionStatus = MotionStatus.fromJson(Map<String, dynamic>.from(res['motion'] as Map));
+      if (motionStatus.motions.isNotEmpty) {
+        modelMotions = motionStatus.motions;
+      }
+    }
+    notifyListeners();
+    return res;
   }
 
   @override

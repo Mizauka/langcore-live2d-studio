@@ -302,6 +302,13 @@ export function validateLangRig(langRig, options = {}) {
         if (!fs.existsSync(tp)) errors.push(`moc3Runtime texture missing: ${relTex}`);
       }
     }
+    if (Array.isArray(mr.motions)) {
+      for (const m of mr.motions) {
+        if (!m || typeof m.file !== 'string' || !m.file) continue;
+        const mp = path.resolve(baseDir, m.file);
+        if (!fs.existsSync(mp)) errors.push(`moc3Runtime motion missing: ${m.file}`);
+      }
+    }
   }
 
   // Validate parts

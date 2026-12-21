@@ -986,6 +986,7 @@ struct LangRigFlutterBridge::Impl {
         {"obs", BuildObsStatusJsonLocked()},
         {"postFx", rig.GetPostFxStatusJson()},
         {"skeleton", rig.GetSkeletonStatusJson()},
+        {"motion", rig.GetMotionStatusJson()},
         {"vram", vram_json},
         {"perf", perf_json},
     };
@@ -2013,7 +2014,33 @@ struct LangRigFlutterBridge::Impl {
       std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
       DrainPendingParamsLocked();
       rig.SetExpression(GetMapString(args, "id", "default"));
+      stage_force_present = true;
       result->Success(flutter::EncodableValue(true));
+      return;
+    }
+
+    if (method == "toggleExpression") {
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+      DrainPendingParamsLocked();
+      rig.ToggleExpression(GetMapString(args, "id", "default"));
+      stage_force_present = true;
+      result->Success(flutter::EncodableValue(BuildFullStatusJsonLocked(false).dump()));
+      return;
+    }
+
+    if (method == "controlMotion") {
+      const std::string cmd_str = GetMapString(args, "motionJson", "{}");
+      json j = json::parse(cmd_str, nullptr, false);
+      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
+      std::string err;
+      const bool ok = j.is_object() ? rig.ControlMotionJson(j, &err) : false;
+      if (ok) stage_force_present = true;
+      json res = {
+          {"ok", ok},
+          {"error", err},
+          {"motion", rig.GetMotionStatusJson()},
+      };
+      result->Success(flutter::EncodableValue(res.dump()));
       return;
     }
 

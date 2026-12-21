@@ -323,6 +323,9 @@ test('buildLangRigFromExtract produces schema-valid .l2rig.json and round-trip r
   assert.equal(migrationReport.summary.mergedSkinningGroups, 1);
   assert.equal(migrationReport.summary.deduplicatedOverBangsOverlays, 1);
   assert.ok(langRig.expressions.some((e) => e.id === 'smileexp'));
+  // Imported .moc3 models must NOT include fabricated hardcoded QiTide/generic expressions!
+  assert.ok(!langRig.expressions.some((e) => e.id === 'happy'));
+  assert.ok(!langRig.expressions.some((e) => e.id === 'surprised'));
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'langrig-moc3-test-'));
   try {
@@ -422,4 +425,5 @@ test('MCP server exposes rig_import_moc3 (with Zero-DLL backend option) and Phas
 
   assert.ok(TOOLS.find((t) => t.name === 'rig_set_skeleton'), 'rig_set_skeleton missing from MCP TOOLS');
   assert.ok(TOOLS.find((t) => t.name === 'rig_play_clip'), 'rig_play_clip missing from MCP TOOLS');
+  assert.ok(TOOLS.find((t) => t.name === 'rig_control_motion'), 'rig_control_motion missing from MCP TOOLS');
 });

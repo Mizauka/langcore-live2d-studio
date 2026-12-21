@@ -27,6 +27,8 @@ abstract class StudioControlDelegate {
     bool resetOthers = false,
   });
   Future<void> setExpressionById(String id);
+  Future<void> toggleExpressionById(String id);
+  Future<Map<String, dynamic>> controlMotion(Map<String, dynamic> body);
   Future<void> triggerEarTwitch(String side, {double strength = 1.0});
   Future<void> triggerTailWag({double strength = 1.0});
   Future<void> applyPartsPatch(Map<String, Map<String, dynamic>> parts);
@@ -377,9 +379,17 @@ class StudioControlServer {
         summary = 'params (${params.length})';
       } else if (method == 'POST' && path == '/api/rig/expression') {
         final id = (body['id'] ?? 'default').toString();
-        await delegate.setExpressionById(id);
-        responseBody = {'ok': true, 'id': id};
-        summary = 'expr=$id';
+        if (body['toggle'] == true) {
+          await delegate.toggleExpressionById(id);
+        } else {
+          await delegate.setExpressionById(id);
+        }
+        responseBody = {'ok': true, 'id': id, 'toggle': body['toggle'] == true};
+        summary = body['toggle'] == true ? 'toggle-expr=$id' : 'expr=$id';
+      } else if (method == 'POST' && path == '/api/rig/motion') {
+        responseBody = await delegate.controlMotion(body);
+        if (responseBody['ok'] != true) statusCode = 400;
+        summary = 'motion ${body['action'] ?? (body['id'] ?? 'control')}';
       } else if (method == 'POST' && path == '/api/rig/ear-twitch') {
         final side = (body['side'] ?? 'both').toString();
         final strength = (body['strength'] as num?)?.toDouble() ?? 1.0;

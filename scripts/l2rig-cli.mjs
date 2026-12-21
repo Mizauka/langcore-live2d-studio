@@ -415,6 +415,23 @@ async function cmdStudio(args) {
       }
       return;
     }
+    case 'motion': {
+      const action = rest.find((a) => !a.startsWith('--')) || 'play';
+      const id = extractFlag(rest, '--id') || rest.filter((a) => !a.startsWith('--'))[1];
+      const speedRaw = extractFlag(rest, '--speed');
+      const timeRaw = extractFlag(rest, '--time');
+      const payload = {
+        action,
+        ...(id ? { id } : {}),
+        ...(rest.includes('--loop') ? { loop: true } : {}),
+        ...(rest.includes('--no-loop') ? { loop: false } : {}),
+        ...(speedRaw ? { speed: Number(speedRaw) } : {}),
+        ...(timeRaw ? { time: Number(timeRaw) } : {}),
+      };
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/motion', payload);
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
     case 'expr': {
       const id = rest.find((a) => !a.startsWith('--'));
       if (!id) {

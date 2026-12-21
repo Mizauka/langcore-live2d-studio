@@ -17,6 +17,63 @@ class _ParamsPanelState extends State<ParamsPanel> {
   String _group = 'all';
   String _query = '';
 
+  static String _normalizeGroup(String id, String? rawGroup, ParamSpec? std) {
+    if (std != null) return std.group;
+    final g = (rawGroup ?? '').toLowerCase();
+    if (g == 'head' || g == 'eyes' || g == 'mouth' || g == 'ears_tail' || g == 'body') {
+      return g;
+    }
+    if (g == 'brows' || g == 'face') return 'eyes';
+    if (g == 'physics') return 'body';
+    final low = id.toLowerCase();
+    if (low.contains('ear') || low.contains('tail')) return 'ears_tail';
+    if (low.contains('angle') || low.contains('head') || low.contains('position')) return 'head';
+    if (low.contains('eye') || low.contains('brow') || low.contains('cheek')) return 'eyes';
+    if (low.contains('mouth') || low.contains('lip') || low.contains('tongue')) return 'mouth';
+    if (low.contains('body') || low.contains('breath') || low.contains('arm') || low.contains('bust')) {
+      return 'body';
+    }
+    return 'custom';
+  }
+
+  List<ParamSpec> _buildActiveModelSpecs(StudioController ctrl) {
+    final stdById = {for (final s in kStudioParamSpecs) s.id: s};
+    final rawParams = ctrl.rigManifest['parameters'];
+    if (rawParams is List && rawParams.isNotEmpty) {
+      final out = <ParamSpec>[];
+      final seen = <String>{};
+      for (final item in rawParams) {
+        if (item is! Map) continue;
+        final id = (item['id'] ?? '').toString();
+        if (id.isEmpty || !seen.add(id)) continue;
+        final std = stdById[id];
+        final minV = (item['min'] as num?)?.toDouble() ?? std?.min ?? -1.0;
+        final rawMax = (item['max'] as num?)?.toDouble() ?? std?.max ?? 1.0;
+        final maxV = rawMax > minV ? rawMax : minV + 1.0;
+        final defV = ((item['defaultValue'] as num?)?.toDouble() ?? std?.defaultValue ?? 0.0)
+            .clamp(minV, maxV);
+        final stepV = (item['step'] as num?)?.toDouble() ??
+            std?.step ??
+            ((maxV - minV).abs() >= 20 ? 0.5 : 0.01);
+        final labelEn = (item['label'] ?? std?.labelEn ?? id).toString();
+        final labelZh = (item['labelZh'] ?? std?.labelZh ?? labelEn).toString();
+        final grp = _normalizeGroup(id, item['group']?.toString(), std);
+        out.add(ParamSpec(
+          id: id,
+          labelZh: labelZh,
+          labelEn: labelEn,
+          group: grp,
+          min: minV,
+          max: maxV,
+          defaultValue: defV,
+          step: stepV,
+        ));
+      }
+      if (out.isNotEmpty) return out;
+    }
+    return kStudioParamSpecs;
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = StudioScope.of(context);
@@ -24,39 +81,13 @@ class _ParamsPanelState extends State<ParamsPanel> {
     final scale = context.vlScale;
 
     final q = _query.trim().toLowerCase();
-    final List<ParamSpec> allSpecs = [...kStudioParamSpecs];
-    final knownIds = {for (final s in kStudioParamSpecs) s.id};
-    final rawParams = ctrl.rigManifest['parameters'];
-    bool hasCustomParams = false;
-    if (rawParams is List) {
-      for (final item in rawParams) {
-        if (item is! Map) continue;
-        final id = (item['id'] ?? '').toString();
-        if (id.isEmpty || knownIds.contains(id)) continue;
-        knownIds.add(id);
-        hasCustomParams = true;
-        final minV = (item['min'] as num?)?.toDouble() ?? -1.0;
-        final maxV = (item['max'] as num?)?.toDouble() ?? 1.0;
-        final defV = (item['defaultValue'] as num?)?.toDouble() ?? 0.0;
-        final stepV = (item['step'] as num?)?.toDouble() ??
-            ((maxV - minV).abs() >= 20 ? 0.5 : 0.01);
-        final labelEn = (item['label'] ?? id).toString();
-        final labelZh = (item['labelZh'] ?? labelEn).toString();
-        allSpecs.add(ParamSpec(
-          id: id,
-          labelZh: labelZh,
-          labelEn: labelEn,
-          group: 'custom',
-          min: minV,
-          max: maxV > minV ? maxV : minV + 1.0,
-          defaultValue: defV.clamp(minV, maxV > minV ? maxV : minV + 1.0),
-          step: stepV,
-        ));
-      }
-    }
+    final allSpecs = _buildActiveModelSpecs(ctrl);
+    final availableGroups = {for (final s in allSpecs) s.group};
+    final activeGroup =
+        (_group == 'all' || availableGroups.contains(_group)) ? _group : 'all';
 
     final filtered = allSpecs.where((s) {
-      if (_group != 'all' && s.group != _group) return false;
+      if (activeGroup != 'all' && s.group != activeGroup) return false;
       if (q.isEmpty) return true;
       return s.id.toLowerCase().contains(q) ||
           s.labelZh.toLowerCase().contains(q) ||
@@ -74,10 +105,10 @@ class _ParamsPanelState extends State<ParamsPanel> {
             variant: VlButtonVariant.neutral,
             icon: 'reset',
             onPressed: () {
-              if (_group == 'all') {
+              if (activeGroup == 'all') {
                 unawaited(ctrl.resetAllParams());
               } else {
-                unawaited(ctrl.resetParamGroup(_group));
+                unawaited(ctrl.resetParamGroup(activeGroup));
               }
             },
             child: Text(ctrl.tr('归零', 'Reset')),
@@ -102,14 +133,19 @@ class _ParamsPanelState extends State<ParamsPanel> {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  _groupTag(ctrl, 'all', ctrl.tr('全部', 'All')),
-                  _groupTag(ctrl, 'head', ctrl.tr('头身', 'Head')),
-                  _groupTag(ctrl, 'eyes', ctrl.tr('眼眉', 'Eyes')),
-                  _groupTag(ctrl, 'mouth', ctrl.tr('嘴舌', 'Mouth')),
-                  _groupTag(ctrl, 'ears_tail', ctrl.tr('耳尾', 'Ears/Tail')),
-                  _groupTag(ctrl, 'body', ctrl.tr('发衣', 'Secondary')),
-                  if (hasCustomParams)
-                    _groupTag(ctrl, 'custom', ctrl.tr('模型专属', 'Custom')),
+                  _groupTag(activeGroup, 'all', ctrl.tr('全部', 'All')),
+                  if (availableGroups.contains('head'))
+                    _groupTag(activeGroup, 'head', ctrl.tr('头身', 'Head')),
+                  if (availableGroups.contains('eyes'))
+                    _groupTag(activeGroup, 'eyes', ctrl.tr('眼眉', 'Eyes')),
+                  if (availableGroups.contains('mouth'))
+                    _groupTag(activeGroup, 'mouth', ctrl.tr('嘴舌', 'Mouth')),
+                  if (availableGroups.contains('ears_tail'))
+                    _groupTag(activeGroup, 'ears_tail', ctrl.tr('耳尾', 'Ears/Tail')),
+                  if (availableGroups.contains('body'))
+                    _groupTag(activeGroup, 'body', ctrl.tr('发衣', 'Secondary')),
+                  if (availableGroups.contains('custom'))
+                    _groupTag(activeGroup, 'custom', ctrl.tr('模型专属', 'Custom')),
                 ],
               ),
             ],
@@ -130,7 +166,8 @@ class _ParamsPanelState extends State<ParamsPanel> {
                       children: [
                         VlSlider(
                           label: ctrl.isZh ? spec.labelZh : spec.labelEn,
-                          value: ctrl.params[spec.id] ?? spec.defaultValue,
+                          value: (ctrl.params[spec.id] ?? spec.defaultValue)
+                              .clamp(spec.min, spec.max),
                           min: spec.min,
                           max: spec.max,
                           step: spec.step,
@@ -160,10 +197,10 @@ class _ParamsPanelState extends State<ParamsPanel> {
     );
   }
 
-  Widget _groupTag(StudioController ctrl, String id, String label) {
+  Widget _groupTag(String activeGroup, String id, String label) {
     return VlTag(
       clickable: true,
-      active: _group == id,
+      active: activeGroup == id,
       size: VlTagSize.sm,
       onTap: () => setState(() => _group = id),
       child: Text(label),

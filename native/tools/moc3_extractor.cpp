@@ -1144,7 +1144,7 @@ int main(int argc, char** argv) {
           if (ex.is_object() && ex.contains("File") && ex["File"].is_string()) {
             std::string name = ex.value("Name", "");
             fs::path fp = baseDir / fs::path(Utf8ToWide(ex["File"].get<std::string>()));
-            if (name.empty()) name = WideToUtf8(fp.stem().wstring());
+            if (name.empty()) name = stripSuffix(WideToUtf8(fp.stem().wstring()), ".exp3");
             expFiles.emplace_back(name, fp);
           }
         }
@@ -1159,6 +1159,47 @@ int main(int argc, char** argv) {
           if (!id.is_string()) continue;
           if (gName == "EyeBlink") eyeBlinkParamIds.push_back(id.get<std::string>());
           if (gName == "LipSync") lipSyncParamIds.push_back(id.get<std::string>());
+        }
+      }
+    }
+  }
+
+  // Also scan model folder recursively for VTube Studio / loose *.exp3.json files not listed in model3.json
+  {
+    std::unordered_set<std::string> seenExpLower;
+    auto normLower = [](const fs::path& p) {
+      std::error_code ec;
+      auto cp = fs::weakly_canonical(p, ec);
+      std::string s = WideToUtf8((ec ? p : cp).wstring());
+      std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      return s;
+    };
+    for (const auto& [_, fp] : expFiles) {
+      seenExpLower.insert(normLower(fp));
+    }
+    std::error_code recEc;
+    if (fs::is_directory(baseDir, recEc)) {
+      std::vector<fs::path> discoveredExp;
+      for (auto it = fs::recursive_directory_iterator(baseDir, fs::directory_options::skip_permission_denied, recEc);
+           !recEc && it != fs::recursive_directory_iterator(); it.increment(recEc)) {
+        if (it.depth() > 3) {
+          it.disable_recursion_pending();
+          continue;
+        }
+        if (!it->is_regular_file(recEc)) continue;
+        std::string fname = WideToUtf8(it->path().filename().wstring());
+        std::string low = fname;
+        std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (low.size() > 10 && low.compare(low.size() - 10, 10, ".exp3.json") == 0) {
+          discoveredExp.push_back(it->path());
+        }
+      }
+      std::sort(discoveredExp.begin(), discoveredExp.end());
+      for (const auto& fp : discoveredExp) {
+        const std::string key = normLower(fp);
+        if (seenExpLower.insert(key).second) {
+          std::string name = stripSuffix(WideToUtf8(fp.stem().wstring()), ".exp3");
+          expFiles.emplace_back(name, fp);
         }
       }
     }

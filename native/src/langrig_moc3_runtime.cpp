@@ -50,6 +50,9 @@ void LangRigEngine::ReleaseMoc3Runtime() {
   moc3Active_ = false;
   moc3Model_.reset();
   moc3Physics_.Clear();
+  moc3Motion_.Clear();
+  moc3BasePartOpacities_.clear();
+  activeExpressions_.clear();
   moc3Textures_.clear();
   moc3Drawables_.clear();
   moc3SortedDrawables_.clear();
@@ -309,6 +312,36 @@ bool LangRigEngine::LoadMoc3Runtime(
     }
   }
 
+  // Snapshot resting Part opacities (post-.pose3.json) so .motion3.json PartOpacity curves restore cleanly
+  {
+    const int partCount = moc3Model_->GetPartCount();
+    const float* partOps = moc3Model_->GetPartOpacities();
+    moc3BasePartOpacities_.assign(static_cast<size_t>(std::max(0, partCount)), 1.0f);
+    if (partOps && partCount > 0) {
+      std::memcpy(moc3BasePartOpacities_.data(), partOps, static_cast<size_t>(partCount) * sizeof(float));
+    }
+  }
+
+  // Register bundled .motion3.json clips with the native motion player
+  {
+    std::vector<Moc3MotionMeta> metas;
+    metas.reserve(manifest_.moc3Runtime.motions.size());
+    for (const auto& ms : manifest_.moc3Runtime.motions) {
+      Moc3MotionMeta m;
+      m.id = ms.id;
+      m.name = ms.name;
+      m.group = ms.group;
+      m.file = ms.file;
+      m.duration = ms.duration;
+      m.fps = ms.fps;
+      m.loop = ms.loop;
+      m.fadeInSec = ms.fadeInSec;
+      m.fadeOutSec = ms.fadeOutSec;
+      metas.push_back(std::move(m));
+    }
+    moc3Motion_.RegisterMotions(metas, baseDir, *moc3Model_);
+  }
+
   // Map parameter IDs & initialize uiParams_ to the .moc3 model's OWN defaults!
   moc3ParamIdToIdx_.clear();
   uiCustomParams_.clear();
@@ -364,6 +397,7 @@ bool LangRigEngine::LoadMoc3Runtime(
   physicsCfg_ = manifest_.physics.defaults;
   physics_.ConfigureFromSpec(manifest_.physics);
   activeExpression_ = "default";
+  activeExpressions_.clear();
   moc3Active_ = true;
   modelLoaded_ = true;
   hasDeformedFrame_ = false;
@@ -385,9 +419,16 @@ void LangRigEngine::UpdateMoc3Deformation(
   const int pCount = moc3Model_->GetParameterCount();
   if (!pVals || pCount <= 0) return;
 
-  // 1. Reset to .moc3 native defaults
+  // 1. Reset to .moc3 native defaults & resting Part opacities
   for (int i = 0; i < pCount; ++i) {
     pVals[i] = moc3Model_->GetParameterDefault(i);
+  }
+  if (!moc3BasePartOpacities_.empty()) {
+    float* partOps = moc3Model_->GetPartOpacities();
+    const int partCount = moc3Model_->GetPartCount();
+    if (partOps && partCount == static_cast<int>(moc3BasePartOpacities_.size())) {
+      std::memcpy(partOps, moc3BasePartOpacities_.data(), static_cast<size_t>(partCount) * sizeof(float));
+    }
   }
 
   // 2. Apply custom UI parameter sliders
@@ -422,6 +463,21 @@ void LangRigEngine::UpdateMoc3Deformation(
   applyStdParam("ParamBrowLForm", ParamId::ParamBrowLForm);
   applyStdParam("ParamBrowRForm", ParamId::ParamBrowRForm);
   applyStdParam("ParamMouthOpenY", ParamId::ParamMouthOpenY);
+  // Support models (like akari_vts) whose mouth-open parameter is named "ParamMouthOpen"
+  if (moc3ParamIdToIdx_.find("ParamMouthOpenY") == moc3ParamIdToIdx_.end()) {
+    applyStdParam("ParamMouthOpen", ParamId::ParamMouthOpenY);
+  }
+  if (!manifest_.moc3Runtime.lipSyncParams.empty()) {
+    const float mouthVal = solvedParams[ParamId::ParamMouthOpenY];
+    if (std::isfinite(mouthVal) && mouthVal > 1e-4f) {
+      for (const auto& lp : manifest_.moc3Runtime.lipSyncParams) {
+        auto it = moc3ParamIdToIdx_.find(lp);
+        if (it != moc3ParamIdToIdx_.end() && lp != "ParamMouthOpenY" && lp != "ParamMouthOpen") {
+          pVals[it->second] = mouthVal;
+        }
+      }
+    }
+  }
   applyStdParam("ParamMouthForm", ParamId::ParamMouthForm);
   applyStdParam("ParamCheek", ParamId::ParamCheek);
   applyStdParam("ParamBodyAngleX", ParamId::ParamBodyAngleX);
@@ -450,10 +506,17 @@ void LangRigEngine::UpdateMoc3Deformation(
     }
   }
 
-  // 4. Apply active expression (respecting .exp3.json Add / Multiply / Overwrite blend modes!)
-  if (!activeExpression_.empty() && activeExpression_ != "default") {
+  // 4. Evaluate active .motion3.json animation clip (BEFORE expressions & physics so physics reacts live!)
+  if (moc3Motion_.IsActive()) {
+    moc3Motion_.Evaluate(
+        runPhysics ? dt : 0.0f, *moc3Model_, manifest_.moc3Runtime.eyeBlinkParams, manifest_.moc3Runtime.lipSyncParams);
+  }
+
+  // 5. Apply active expressions (supports both single preset & VTS-style stackable .exp3.json toggles!)
+  auto applyExprById = [&](const std::string& exprId) {
+    if (exprId.empty() || exprId == "default") return;
     for (const auto& ep : manifest_.expressions) {
-      if (ep.id == activeExpression_) {
+      if (ep.id == exprId) {
         for (const auto& [k, op] : ep.rawParams) {
           auto it = moc3ParamIdToIdx_.find(k);
           if (it == moc3ParamIdToIdx_.end()) continue;
@@ -469,9 +532,16 @@ void LangRigEngine::UpdateMoc3Deformation(
         break;
       }
     }
+  };
+  if (!activeExpressions_.empty()) {
+    for (const auto& eid : activeExpressions_) {
+      applyExprById(eid);
+    }
+  } else if (!activeExpression_.empty() && activeExpression_ != "default") {
+    applyExprById(activeExpression_);
   }
 
-  // 5. Apply explicit offscreen pose override parameters (for CLI/MCP render snapshots)
+  // 6. Apply explicit offscreen pose override parameters (for CLI/MCP render snapshots)
   if (poseExtraParams && !poseExtraParams->empty()) {
     for (const auto& [k, val] : *poseExtraParams) {
       auto it = moc3ParamIdToIdx_.find(k);

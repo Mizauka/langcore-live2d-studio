@@ -1410,7 +1410,7 @@ void NativeMoc3Model::Update() {
 
     EvalBindingWeights(am.bindingIdx, weights);
     float opacity = 0.0f;
-    float drawOrder = 0.0f;
+    double drawOrder = 0.0;
     ColorRgb mul{0.0f, 0.0f, 0.0f};
     ColorRgb scr{0.0f, 0.0f, 0.0f};
 
@@ -1419,7 +1419,7 @@ void NativeMoc3Model::Update() {
       if (ki < 0 || ki >= static_cast<int>(meshKeyforms_.size())) continue;
       const auto& kf = meshKeyforms_[static_cast<size_t>(ki)];
       opacity += kf.opacity * kw.weight;
-      drawOrder += kf.drawOrder * kw.weight;
+      drawOrder += static_cast<double>(kf.drawOrder) * static_cast<double>(kw.weight);
       mul.r += kf.mul.r * kw.weight;
       mul.g += kf.mul.g * kw.weight;
       mul.b += kf.mul.b * kw.weight;
@@ -1443,7 +1443,7 @@ void NativeMoc3Model::Update() {
         if (ki < 0 || ki >= static_cast<int>(meshKeyforms_.size())) continue;
         const auto& kf = meshKeyforms_[static_cast<size_t>(ki)];
         opacity += kf.opacity * bkw.weight;
-        drawOrder += kf.drawOrder * bkw.weight;
+        drawOrder += static_cast<double>(kf.drawOrder) * static_cast<double>(bkw.weight);
         if (kf.hasBsMul) {
           mul.r += kf.mul.r * bkw.weight;
           mul.g += kf.mul.g * bkw.weight;
@@ -1494,7 +1494,10 @@ void NativeMoc3Model::Update() {
 
     opacity = std::clamp(opacity, 0.0f, 1.0f);
     meshOpacities_[static_cast<size_t>(m)] = opacity;
-    meshDrawOrders_[static_cast<size_t>(m)] = std::clamp(static_cast<int>(drawOrder), 0, 1000);
+    // Use std::lround (matching Cubism Core) — truncating 499.99997f to 499 caused equal-drawOrder
+    // meshes to randomly teleport behind the entire character on IEEE-754 1-ULP weight rounding!
+    meshDrawOrders_[static_cast<size_t>(m)] =
+        std::clamp(static_cast<int>(std::lround(drawOrder)), 0, 1000);
     meshDynamicFlags_[static_cast<size_t>(m)] = (am.visible && opacity > 0.0f) ? kDynIsVisible : 0;
     meshMulColors_[static_cast<size_t>(m)] = {mul.r, mul.g, mul.b, 1.0f};
     meshScrColors_[static_cast<size_t>(m)] = {scr.r, scr.g, scr.b, 0.0f};

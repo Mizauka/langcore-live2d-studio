@@ -1495,9 +1495,113 @@ function buildMoc3Parameters(extractData) {
   return out.length > 0 ? out : cloneJson(STANDARD_LANGRIG_PARAMS);
 }
 
-function buildExpressions(extractData) {
-  const expressions = cloneJson(DEFAULT_EXPRESSIONS);
-  const existingIds = new Set(expressions.map((e) => e.id));
+function stripFileSuffix(name, suffix) {
+  return name.toLowerCase().endsWith(suffix.toLowerCase())
+    ? name.slice(0, -suffix.length)
+    : name;
+}
+
+function scanFilesRecursive(rootDir, suffixLower, maxDepth = 3) {
+  const results = [];
+  const walk = (dir, depth) => {
+    if (depth > maxDepth) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (ent.isFile() && ent.name.toLowerCase().endsWith(suffixLower)) {
+        results.push(full);
+      }
+    }
+  };
+  walk(rootDir, 0);
+  results.sort((a, b) => a.localeCompare(b));
+  return results;
+}
+
+function readJsonSafe(filePath) {
+  try {
+    let raw = fs.readFileSync(filePath, 'utf8');
+    if (raw.charCodeAt(0) === 0xfeff) raw = raw.slice(1);
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function parseVtubeMetadata(srcDir, stem) {
+  const info = {
+    idleAnimation: '',
+    exprNamesByFile: new Map(), // lowercase basename -> friendly hotkey name
+    motionNamesByFile: new Map(),
+    fadeByFile: new Map(),
+  };
+  let vtubePath = path.join(srcDir, `${stem}.vtube.json`);
+  if (!fs.existsSync(vtubePath)) {
+    try {
+      const cand = fs.readdirSync(srcDir).find((f) => f.toLowerCase().endsWith('.vtube.json'));
+      if (cand) vtubePath = path.join(srcDir, cand);
+    } catch {
+      return info;
+    }
+  }
+  const doc = fs.existsSync(vtubePath) ? readJsonSafe(vtubePath) : null;
+  if (!doc || typeof doc !== 'object') return info;
+
+  if (typeof doc.FileReferences?.IdleAnimation === 'string' && doc.FileReferences.IdleAnimation) {
+    info.idleAnimation = path.basename(doc.FileReferences.IdleAnimation).toLowerCase();
+  }
+  if (Array.isArray(doc.Hotkeys)) {
+    for (const hk of doc.Hotkeys) {
+      if (!hk || typeof hk !== 'object') continue;
+      const file = typeof hk.File === 'string' ? path.basename(hk.File).toLowerCase() : '';
+      const hkName = typeof hk.Name === 'string' ? hk.Name.trim() : '';
+      if (!file) continue;
+      if (file.endsWith('.exp3.json') && hkName) {
+        info.exprNamesByFile.set(file, hkName);
+      } else if (file.endsWith('.motion3.json') && hkName) {
+        info.motionNamesByFile.set(file, hkName);
+      }
+      if (typeof hk.FadeSecondsAmount === 'number' && Number.isFinite(hk.FadeSecondsAmount) && hk.FadeSecondsAmount >= 0) {
+        info.fadeByFile.set(file, hk.FadeSecondsAmount);
+      }
+    }
+  }
+  return info;
+}
+
+const EXPR_ACCENT_PALETTE = [
+  '#18B8A8',
+  '#3B82F6',
+  '#EC4899',
+  '#F59E0B',
+  '#8B5CF6',
+  '#10B981',
+  '#EF4444',
+  '#06B6D4',
+];
+
+function buildExpressions(extractData, vtubeMeta = null) {
+  // Always keep a clean neutral 'default' reset entry (with empty params = model's native defaults!)
+  // and populate ONLY the model's REAL imported .exp3.json expressions — never hardcoded QiTide presets!
+  const expressions = [
+    {
+      id: 'default',
+      name: 'Default',
+      nameZh: '默认',
+      accent: '#2E66E5',
+      description: 'Model resting neutral state',
+      params: {},
+    },
+  ];
+  const existingIds = new Set(['default']);
+  let accentIdx = 0;
 
   for (const exp of extractData.expressions || []) {
     const params = {};
@@ -1513,8 +1617,13 @@ function buildExpressions(extractData) {
     }
     if (Object.keys(params).length === 0) continue;
 
-    let id = sanitizeId(exp.name || exp.file || 'expr');
-    if (existingIds.has(id)) id = `moc3_${id}`;
+    const baseFile = exp.file ? path.basename(exp.file).toLowerCase() : '';
+    const vtsFriendly = baseFile && vtubeMeta?.exprNamesByFile?.get(baseFile);
+    const rawName = vtsFriendly || stripFileSuffix(exp.name || (exp.file ? path.basename(exp.file) : 'expr'), '.exp3.json');
+    const cleanName = stripFileSuffix(rawName, '.exp3') || 'Expression';
+
+    let id = sanitizeId(stripFileSuffix(exp.name || baseFile || 'expr', '.exp3.json'));
+    if (existingIds.has(id)) id = `expr_${id}`;
     let uniq = id;
     let n = 2;
     while (existingIds.has(uniq)) uniq = `${id}_${n++}`;
@@ -1522,9 +1631,9 @@ function buildExpressions(extractData) {
 
     expressions.push({
       id: uniq,
-      name: exp.name || uniq,
-      nameZh: exp.name || uniq,
-      accent: '#18B8A8',
+      name: cleanName,
+      nameZh: cleanName,
+      accent: EXPR_ACCENT_PALETTE[accentIdx++ % EXPR_ACCENT_PALETTE.length],
       description: `Imported from ${exp.file || 'Cubism exp3.json'}`,
       params,
     });
@@ -1591,7 +1700,7 @@ export function buildLangRigFromExtract(extractData, options = {}) {
     kinematics,
     physics: cloneJson(DEFAULT_PHYSICS_SPEC),
     parameters: buildMoc3Parameters(extractData),
-    expressions: buildExpressions(extractData),
+    expressions: buildExpressions(extractData, options.vtubeMeta || null),
     parts: classified.parts,
   };
 
@@ -1763,21 +1872,54 @@ export function buildLangRigFromExtract(extractData, options = {}) {
 // End-to-End File Pipeline: .model3.json/.moc3 -> .psd + .l2rig.json + report
 // ---------------------------------------------------------------------------
 
-function bundleNativeMoc3Assets(inputPath, outDir, modelId) {
+function bundleNativeMoc3Assets(inputPath, outDir, modelId, vtubeMeta = null) {
   const srcDir = path.dirname(inputPath);
   const lower = inputPath.toLowerCase();
-  let mocSrc = null;
+  const baseStem = stripFileSuffix(
+    stripFileSuffix(path.basename(inputPath, path.extname(inputPath)), '.model3'),
+    '.vtube'
+  );
+
+  // Always resolve sibling .model3.json even when the user picked .moc3 directly!
+  let model3Path = null;
+  if (lower.endsWith('.model3.json') || (lower.endsWith('.json') && !lower.endsWith('.vtube.json'))) {
+    model3Path = inputPath;
+  } else {
+    const exactModel3 = path.join(srcDir, `${baseStem}.model3.json`);
+    if (fs.existsSync(exactModel3)) {
+      model3Path = exactModel3;
+    } else {
+      try {
+        const anyModel3 = fs.readdirSync(srcDir).find((f) => f.toLowerCase().endsWith('.model3.json'));
+        if (anyModel3) model3Path = path.join(srcDir, anyModel3);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  let mocSrc = lower.endsWith('.moc3') ? inputPath : null;
   let texSrcs = [];
   let physSrc = null;
   let poseSrc = null;
   let eyeBlinkParams = [];
   let lipSyncParams = [];
+  const discoveredMotions = []; // { srcPath, group, name, fadeInSec, fadeOutSec }
+  const seenMotionPaths = new Set();
 
-  if (lower.endsWith('.model3.json') || lower.endsWith('.json')) {
-    try {
-      const m3 = JSON.parse(fs.readFileSync(inputPath, 'utf8'));
+  const addMotionCand = (srcPath, group, name, fadeInSec = 0.35, fadeOutSec = 0.35) => {
+    if (!srcPath || !fs.existsSync(srcPath)) return;
+    const key = path.resolve(srcPath).toLowerCase();
+    if (seenMotionPaths.has(key)) return;
+    seenMotionPaths.add(key);
+    discoveredMotions.push({ srcPath, group, name, fadeInSec, fadeOutSec });
+  };
+
+  if (model3Path && fs.existsSync(model3Path)) {
+    const m3 = readJsonSafe(model3Path);
+    if (m3 && typeof m3 === 'object') {
       const refs = m3.FileReferences || {};
-      if (typeof refs.Moc === 'string' && refs.Moc) {
+      if (!mocSrc && typeof refs.Moc === 'string' && refs.Moc) {
         const cand = path.resolve(srcDir, refs.Moc);
         if (fs.existsSync(cand)) mocSrc = cand;
       }
@@ -1796,6 +1938,23 @@ function bundleNativeMoc3Assets(inputPath, outDir, modelId) {
         const cand = path.resolve(srcDir, refs.Pose);
         if (fs.existsSync(cand)) poseSrc = cand;
       }
+      if (refs.Motions && typeof refs.Motions === 'object') {
+        for (const [grpName, items] of Object.entries(refs.Motions)) {
+          if (!Array.isArray(items)) continue;
+          for (const it of items) {
+            if (!it || typeof it.File !== 'string' || !it.File) continue;
+            const cand = path.resolve(srcDir, it.File);
+            const rawBase = stripFileSuffix(path.basename(it.File), '.motion3.json');
+            addMotionCand(
+              cand,
+              grpName || 'Animations',
+              rawBase,
+              typeof it.FadeInTime === 'number' && it.FadeInTime >= 0 ? it.FadeInTime : 0.35,
+              typeof it.FadeOutTime === 'number' && it.FadeOutTime >= 0 ? it.FadeOutTime : 0.35
+            );
+          }
+        }
+      }
       if (Array.isArray(m3.Groups)) {
         for (const g of m3.Groups) {
           if (!g || g.Target !== 'Parameter' || !Array.isArray(g.Ids)) continue;
@@ -1803,31 +1962,55 @@ function bundleNativeMoc3Assets(inputPath, outDir, modelId) {
           if (g.Name === 'LipSync') lipSyncParams = g.Ids.filter((s) => typeof s === 'string');
         }
       }
-    } catch {
-      // ignore malformed model3.json
     }
-  } else if (lower.endsWith('.moc3')) {
-    mocSrc = inputPath;
-    const stem = path.basename(inputPath, path.extname(inputPath));
-    // Auto-discover sibling textures & physics3.json
-    for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
-      if (ent.isDirectory() && (ent.name.startsWith(stem) || /^textures?$/i.test(ent.name))) {
-        const sub = path.join(srcDir, ent.name);
-        const pngs = fs
-          .readdirSync(sub)
-          .filter((f) => f.toLowerCase().endsWith('.png'))
-          .sort()
-          .map((f) => path.join(sub, f));
-        if (pngs.length > 0) {
-          texSrcs = pngs;
-          break;
+  }
+
+  // Fallback texture/physics/pose discovery when no model3.json or incomplete refs
+  if (texSrcs.length === 0) {
+    try {
+      for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
+        if (ent.isDirectory() && (ent.name.startsWith(baseStem) || /^textures?$/i.test(ent.name))) {
+          const sub = path.join(srcDir, ent.name);
+          const pngs = fs
+            .readdirSync(sub)
+            .filter((f) => f.toLowerCase().endsWith('.png'))
+            .sort()
+            .map((f) => path.join(sub, f));
+          if (pngs.length > 0) {
+            texSrcs = pngs;
+            break;
+          }
         }
       }
+    } catch {
+      // ignore
     }
-    const physCand = path.join(srcDir, `${stem}.physics3.json`);
+  }
+  if (!physSrc) {
+    const physCand = path.join(srcDir, `${baseStem}.physics3.json`);
     if (fs.existsSync(physCand)) physSrc = physCand;
-    const poseCand = path.join(srcDir, `${stem}.pose3.json`);
+  }
+  if (!poseSrc) {
+    const poseCand = path.join(srcDir, `${baseStem}.pose3.json`);
     if (fs.existsSync(poseCand)) poseSrc = poseCand;
+  }
+
+  // Also recursively discover VTube Studio / loose *.motion3.json files (e.g. animations/*.motion3.json)
+  for (const mPath of scanFilesRecursive(srcDir, '.motion3.json', 3)) {
+    const rel = path.relative(srcDir, mPath);
+    const parentFolder = path.dirname(rel);
+    const fileBase = path.basename(mPath);
+    const fileLow = fileBase.toLowerCase();
+    const isIdle =
+      (vtubeMeta?.idleAnimation && fileLow === vtubeMeta.idleAnimation) ||
+      /(?:^|[_\-\s])idle/i.test(fileBase);
+    const grp = isIdle
+      ? 'Idle'
+      : (parentFolder && parentFolder !== '.' ? path.basename(parentFolder) : 'Animations');
+    const friendly =
+      vtubeMeta?.motionNamesByFile?.get(fileLow) || stripFileSuffix(fileBase, '.motion3.json');
+    const fadeSec = vtubeMeta?.fadeByFile?.get(fileLow) ?? 0.35;
+    addMotionCand(mPath, grp, friendly, fadeSec, fadeSec);
   }
 
   if (!mocSrc || texSrcs.length === 0) return null;
@@ -1860,6 +2043,47 @@ function bundleNativeMoc3Assets(inputPath, outDir, modelId) {
     relPose = `moc3_assets/${poseFileName}`;
   }
 
+  // Copy & index discovered .motion3.json files
+  const bundledMotions = [];
+  if (discoveredMotions.length > 0) {
+    const motionsDir = path.join(assetsDir, 'motions');
+    fs.mkdirSync(motionsDir, { recursive: true });
+    const usedIds = new Set();
+    const usedFiles = new Set();
+    for (const dm of discoveredMotions) {
+      const mDoc = readJsonSafe(dm.srcPath);
+      const mMeta = (mDoc && typeof mDoc === 'object' && mDoc.Meta) ? mDoc.Meta : {};
+      const duration = typeof mMeta.Duration === 'number' && Number.isFinite(mMeta.Duration) ? round2(mMeta.Duration) : 0;
+      const fps = typeof mMeta.Fps === 'number' && Number.isFinite(mMeta.Fps) ? round2(mMeta.Fps) : 30;
+      const isIdle = dm.group.toLowerCase() === 'idle';
+      const loop = typeof mMeta.Loop === 'boolean' ? mMeta.Loop : isIdle;
+
+      const stemId = sanitizeId(stripFileSuffix(path.basename(dm.srcPath), '.motion3.json'));
+      let uniqId = stemId;
+      let n = 2;
+      while (usedIds.has(uniqId)) uniqId = `${stemId}_${n++}`;
+      usedIds.add(uniqId);
+
+      let outName = `${uniqId}.motion3.json`;
+      let fn = 2;
+      while (usedFiles.has(outName)) outName = `${uniqId}_${fn++}.motion3.json`;
+      usedFiles.add(outName);
+
+      fs.copyFileSync(dm.srcPath, path.join(motionsDir, outName));
+      bundledMotions.push({
+        id: uniqId,
+        name: dm.name || uniqId,
+        group: dm.group || 'Animations',
+        file: `moc3_assets/motions/${outName}`,
+        duration,
+        fps,
+        loop,
+        fadeInSec: round2(dm.fadeInSec),
+        fadeOutSec: round2(dm.fadeOutSec),
+      });
+    }
+  }
+
   return {
     useNativeRuntime: true,
     moc3: `moc3_assets/${mocFileName}`,
@@ -1868,6 +2092,7 @@ function bundleNativeMoc3Assets(inputPath, outDir, modelId) {
     ...(relPose ? { pose3: relPose } : {}),
     ...(eyeBlinkParams.length > 0 ? { eyeBlinkParams } : {}),
     ...(lipSyncParams.length > 0 ? { lipSyncParams } : {}),
+    ...(bundledMotions.length > 0 ? { motions: bundledMotions } : {}),
   };
 }
 
@@ -1935,12 +2160,38 @@ export function importMoc3Model(options) {
       return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
     };
 
+    const srcStem = stripFileSuffix(
+      stripFileSuffix(path.basename(inputPath, path.extname(inputPath)), '.model3'),
+      '.vtube'
+    );
+    const vtubeMeta = parseVtubeMetadata(path.dirname(inputPath), srcStem);
+
+    // Also merge any loose *.exp3.json files from model directory if extractor missed them
+    const existingExpFiles = new Set(
+      (extractData.expressions || []).map((e) => path.basename(String(e.file || '')).toLowerCase())
+    );
+    for (const expPath of scanFilesRecursive(path.dirname(inputPath), '.exp3.json', 3)) {
+      const bn = path.basename(expPath).toLowerCase();
+      if (existingExpFiles.has(bn)) continue;
+      const expDoc = readJsonSafe(expPath);
+      if (expDoc && Array.isArray(expDoc.Parameters) && expDoc.Parameters.length > 0) {
+        if (!Array.isArray(extractData.expressions)) extractData.expressions = [];
+        extractData.expressions.push({
+          name: stripFileSuffix(path.basename(expPath), '.exp3.json'),
+          file: path.relative(path.dirname(inputPath), expPath).replace(/\\/g, '/'),
+          parameters: expDoc.Parameters,
+        });
+        existingExpFiles.add(bn);
+      }
+    }
+
     const { langRig, psdLayers, migrationReport, modelId, psdFileName } = buildLangRigFromExtract(
       extractData,
       {
         id: options.id,
         name: options.name,
         loadRgbaFn,
+        vtubeMeta,
       }
     );
 
@@ -1948,13 +2199,17 @@ export function importMoc3Model(options) {
     const rigPath = path.join(outDir, `${modelId}.l2rig.json`);
     const reportPath = path.join(outDir, `${modelId}.migration-report.json`);
 
-    // Bundle exact .moc3 + texture atlases + .physics3.json so LangRigEngine evaluates original
-    // Cubism deformers, blendshapes, clipping masks & pendulum physics natively (Zero-DLL!)
-    const moc3Runtime = bundleNativeMoc3Assets(inputPath, outDir, modelId);
+    // Bundle exact .moc3 + texture atlases + .physics3.json + .pose3.json + .motion3.json clips
+    // so LangRigEngine evaluates original Cubism deformers, blendshapes, physics & motions natively (Zero-DLL!)
+    const moc3Runtime = bundleNativeMoc3Assets(inputPath, outDir, modelId, vtubeMeta);
     if (moc3Runtime) {
       langRig.moc3Runtime = moc3Runtime;
       migrationReport.summary.nativeMoc3Runtime = true;
       migrationReport.summary.hasPhysics3 = Boolean(moc3Runtime.physics3);
+      migrationReport.summary.hasPose3 = Boolean(moc3Runtime.pose3);
+      migrationReport.summary.motionsImported = Array.isArray(moc3Runtime.motions)
+        ? moc3Runtime.motions.length
+        : 0;
     }
 
     const psdBuf = writePsdFromLayers({

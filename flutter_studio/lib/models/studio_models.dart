@@ -98,6 +98,140 @@ Map<String, double> createDefaultParamsMap() {
   return map;
 }
 
+class ExpressionItem {
+  const ExpressionItem({
+    required this.id,
+    required this.name,
+    required this.nameZh,
+    this.description = '',
+    this.accent = '',
+  });
+
+  final String id;
+  final String name;
+  final String nameZh;
+  final String description;
+  final String accent;
+
+  factory ExpressionItem.fromJson(Map<String, dynamic> j) {
+    final id = (j['id'] ?? '').toString();
+    final name = (j['name'] ?? id).toString();
+    final nameZh = (j['nameZh'] ?? name).toString();
+    return ExpressionItem(
+      id: id,
+      name: name,
+      nameZh: nameZh,
+      description: (j['description'] ?? '').toString(),
+      accent: (j['accent'] ?? '').toString(),
+    );
+  }
+}
+
+class MotionItem {
+  const MotionItem({
+    required this.id,
+    required this.name,
+    this.group = 'Animations',
+    this.file = '',
+    this.duration = 0.0,
+    this.fps = 30.0,
+    this.loop = false,
+  });
+
+  final String id;
+  final String name;
+  final String group;
+  final String file;
+  final double duration;
+  final double fps;
+  final bool loop;
+
+  factory MotionItem.fromJson(Map<String, dynamic> j) {
+    final id = (j['id'] ?? '').toString();
+    return MotionItem(
+      id: id,
+      name: (j['name'] ?? id).toString(),
+      group: (j['group'] ?? 'Animations').toString(),
+      file: (j['file'] ?? '').toString(),
+      duration: (j['duration'] as num?)?.toDouble() ?? 0.0,
+      fps: (j['fps'] as num?)?.toDouble() ?? 30.0,
+      loop: j['loop'] == true,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'group': group,
+    'file': file,
+    'duration': duration,
+    'fps': fps,
+    'loop': loop,
+  };
+}
+
+class MotionStatus {
+  const MotionStatus({
+    this.hasMotions = false,
+    this.motionCount = 0,
+    this.activeMotion = '',
+    this.activeMotionName = '',
+    this.playing = false,
+    this.paused = false,
+    this.loop = false,
+    this.timeSec = 0.0,
+    this.duration = 0.0,
+    this.speed = 1.0,
+    this.motions = const [],
+  });
+
+  final bool hasMotions;
+  final int motionCount;
+  final String activeMotion;
+  final String activeMotionName;
+  final bool playing;
+  final bool paused;
+  final bool loop;
+  final double timeSec;
+  final double duration;
+  final double speed;
+  final List<MotionItem> motions;
+
+  factory MotionStatus.fromJson(Map<String, dynamic> j) {
+    final rawList = j['motions'];
+    final items = rawList is List
+        ? rawList.whereType<Map>().map((e) => MotionItem.fromJson(Map<String, dynamic>.from(e))).toList(growable: false)
+        : const <MotionItem>[];
+    return MotionStatus(
+      hasMotions: j['hasMotions'] == true || items.isNotEmpty,
+      motionCount: (j['motionCount'] as num?)?.toInt() ?? items.length,
+      activeMotion: (j['activeMotion'] ?? '').toString(),
+      activeMotionName: (j['activeMotionName'] ?? '').toString(),
+      playing: j['playing'] == true,
+      paused: j['paused'] == true,
+      loop: j['loop'] == true,
+      timeSec: (j['timeSec'] as num?)?.toDouble() ?? 0.0,
+      duration: (j['duration'] as num?)?.toDouble() ?? 0.0,
+      speed: (j['speed'] as num?)?.toDouble() ?? 1.0,
+      motions: items,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'hasMotions': hasMotions,
+    'motionCount': motionCount,
+    'activeMotion': activeMotion,
+    'activeMotionName': activeMotionName,
+    'playing': playing,
+    'paused': paused,
+    'loop': loop,
+    'timeSec': timeSec,
+    'duration': duration,
+    'speed': speed,
+    'motions': motions.map((m) => m.toJson()).toList(growable: false),
+  };
+}
+
 class EngineStatus {
   const EngineStatus({
     this.engine = 'LangRig v1',
@@ -110,18 +244,15 @@ class EngineStatus {
     this.sourcePsd = '',
     this.partsCacheDir = '',
     this.partsCacheHit = false,
+    this.moc3RuntimeActive = false,
+    this.moc3Version = 0,
+    this.moc3PhysicsGroups = 0,
+    this.moc3MotionCount = 0,
+    this.activeExpression = 'default',
+    this.activeExpressions = const [],
     this.partCount = 0,
     this.parameterCount = 68,
-    this.expressions = const [
-      'default',
-      'happy',
-      'focused',
-      'amused',
-      'sleepy',
-      'shy',
-      'surprised',
-      'smug',
-    ],
+    this.expressions = const ['default'],
     this.fps = 60.0,
     this.targetFps = 60,
     this.renderMs = 0.0,
@@ -151,6 +282,12 @@ class EngineStatus {
   final String sourcePsd;
   final String partsCacheDir;
   final bool partsCacheHit;
+  final bool moc3RuntimeActive;
+  final int moc3Version;
+  final int moc3PhysicsGroups;
+  final int moc3MotionCount;
+  final String activeExpression;
+  final List<String> activeExpressions;
   final int partCount;
   final int parameterCount;
   final List<String> expressions;
@@ -179,17 +316,12 @@ class EngineStatus {
   }) {
     final exprRaw = j['expressions'];
     final exprs = exprRaw is List
-        ? exprRaw.map((e) => e.toString()).toList()
-        : const [
-            'default',
-            'happy',
-            'focused',
-            'amused',
-            'sleepy',
-            'shy',
-            'surprised',
-            'smug',
-          ];
+        ? exprRaw.map((e) => e.toString()).toList(growable: false)
+        : const <String>['default'];
+    final activeExprsRaw = j['activeExpressions'];
+    final activeExprs = activeExprsRaw is List
+        ? activeExprsRaw.map((e) => e.toString()).toList(growable: false)
+        : const <String>[];
     return EngineStatus(
       engine: (j['engine'] ?? 'LangRig v1').toString(),
       format: (j['format'] ?? 'langcore-rig').toString(),
@@ -202,6 +334,12 @@ class EngineStatus {
       sourcePsd: (j['sourcePsd'] ?? '').toString(),
       partsCacheDir: (j['partsCacheDir'] ?? '').toString(),
       partsCacheHit: j['partsCacheHit'] == true,
+      moc3RuntimeActive: j['moc3RuntimeActive'] == true,
+      moc3Version: (j['moc3Version'] as num?)?.toInt() ?? 0,
+      moc3PhysicsGroups: (j['moc3PhysicsGroups'] as num?)?.toInt() ?? 0,
+      moc3MotionCount: (j['moc3MotionCount'] as num?)?.toInt() ?? 0,
+      activeExpression: (j['activeExpression'] ?? 'default').toString(),
+      activeExpressions: activeExprs,
       partCount: (j['partCount'] as num?)?.toInt() ?? 0,
       parameterCount: (j['parameterCount'] as num?)?.toInt() ?? 68,
       expressions: exprs,
@@ -236,6 +374,12 @@ class EngineStatus {
     'sourcePsd': sourcePsd,
     'partsCacheDir': partsCacheDir,
     'partsCacheHit': partsCacheHit,
+    'moc3RuntimeActive': moc3RuntimeActive,
+    'moc3Version': moc3Version,
+    'moc3PhysicsGroups': moc3PhysicsGroups,
+    'moc3MotionCount': moc3MotionCount,
+    'activeExpression': activeExpression,
+    'activeExpressions': activeExpressions,
     'partCount': partCount,
     'parameterCount': parameterCount,
     'expressions': expressions,

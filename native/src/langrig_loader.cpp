@@ -443,6 +443,31 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
         if (p.is_string()) out.moc3Runtime.lipSyncParams.push_back(p.get<std::string>());
       }
     }
+    auto parseMotionsArr = [&](const json& arr) {
+      if (!arr.is_array()) return;
+      for (const auto& mj : arr) {
+        if (!mj.is_object()) continue;
+        Moc3MotionSpec ms;
+        ms.id = ReadStringOr(mj, "id");
+        ms.name = ReadStringOr(mj, "name", ms.id);
+        ms.group = ReadStringOr(mj, "group", "Animations");
+        ms.file = ReadStringOr(mj, "file");
+        ms.duration = mj.value("duration", 0.0f);
+        ms.fps = mj.value("fps", 30.0f);
+        ms.loop = mj.value("loop", false);
+        ms.fadeInSec = mj.value("fadeInSec", 0.35f);
+        ms.fadeOutSec = mj.value("fadeOutSec", 0.35f);
+        if (!ms.id.empty() && !ms.file.empty()) {
+          out.moc3Runtime.motions.push_back(std::move(ms));
+        }
+      }
+    };
+    if (mr.contains("motions")) {
+      parseMotionsArr(mr["motions"]);
+    }
+    if (out.moc3Runtime.motions.empty() && j.contains("motions")) {
+      parseMotionsArr(j["motions"]);
+    }
     const bool useNative = mr.value("useNativeRuntime", true);
     out.moc3Runtime.enabled = useNative && !out.moc3Runtime.moc3.empty() && !out.moc3Runtime.textures.empty();
   }

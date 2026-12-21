@@ -23,6 +23,7 @@
 #include "langrig_postfx.hpp"
 #include "langrig_skeleton.hpp"
 #include "langrig_types.hpp"
+#include "moc3_motion.hpp"
 #include "moc3_native_parser.hpp"
 #include "moc3_physics.hpp"
 
@@ -110,6 +111,10 @@ class LangRigEngine {
       const std::array<uint8_t, kParamCount>& mask,
       bool active);
   void SetExpression(const std::string& expressionId);
+  void ToggleExpression(const std::string& expressionId);
+  void SetActiveExpressions(const std::vector<std::string>& expressionIds);
+  nlohmann::json GetMotionStatusJson() const;
+  bool ControlMotionJson(const nlohmann::json& cmd, std::string* outError = nullptr);
   void TriggerEarTwitch(const std::string& side, float strength = 1.0f);
   void TriggerTailWag(float strength = 1.0f);
   void SetPartVisibilityPatch(const std::unordered_map<std::string, std::pair<bool, float>>& patch);
@@ -924,6 +929,9 @@ class LangRigEngine {
   bool moc3Active_ = false;
   std::unique_ptr<moc3_native::NativeMoc3Model> moc3Model_;
   Moc3PhysicsSolver moc3Physics_;
+  Moc3MotionPlayer moc3Motion_;
+  std::vector<float> moc3BasePartOpacities_;
+  std::vector<std::string> activeExpressions_;
   std::vector<qitide::LoadedTextureD3D11> moc3Textures_;
   std::vector<Moc3DrawableBinding> moc3Drawables_;
   std::vector<int> moc3SortedDrawables_;

@@ -121,28 +121,31 @@ class _StudioShellState extends State<StudioShell> {
       ),
       VlCommandItem(
         id: 'reset-params',
-        title: ctrl.tr('复位全部 68 个参数', 'Reset All 68 Parameters'),
+        title: ctrl.tr('复位全部参数', 'Reset All Parameters'),
         icon: 'sliders',
         onTrigger: () => unawaited(ctrl.resetAllParams()),
       ),
-      VlCommandItem(
-        id: 'ear-twitch-l',
-        title: ctrl.tr('触发左耳抖动', 'Trigger Left Ear Twitch'),
-        icon: 'sparkles',
-        onTrigger: () => unawaited(ctrl.triggerEarTwitch('L')),
-      ),
-      VlCommandItem(
-        id: 'ear-twitch-r',
-        title: ctrl.tr('触发右耳抖动', 'Trigger Right Ear Twitch'),
-        icon: 'sparkles',
-        onTrigger: () => unawaited(ctrl.triggerEarTwitch('R')),
-      ),
-      VlCommandItem(
-        id: 'tail-wag',
-        title: ctrl.tr('触发尾巴开心摇摆', 'Trigger Tail Wag Burst'),
-        icon: 'play',
-        onTrigger: () => unawaited(ctrl.triggerTailWag()),
-      ),
+      if (ctrl.hasEarControls) ...[
+        VlCommandItem(
+          id: 'ear-twitch-l',
+          title: ctrl.tr('触发左耳抖动', 'Trigger Left Ear Twitch'),
+          icon: 'sparkles',
+          onTrigger: () => unawaited(ctrl.triggerEarTwitch('L')),
+        ),
+        VlCommandItem(
+          id: 'ear-twitch-r',
+          title: ctrl.tr('触发右耳抖动', 'Trigger Right Ear Twitch'),
+          icon: 'sparkles',
+          onTrigger: () => unawaited(ctrl.triggerEarTwitch('R')),
+        ),
+      ],
+      if (ctrl.hasTailControls)
+        VlCommandItem(
+          id: 'tail-wag',
+          title: ctrl.tr('触发尾巴开心摇摆', 'Trigger Tail Wag Burst'),
+          icon: 'play',
+          onTrigger: () => unawaited(ctrl.triggerTailWag()),
+        ),
       VlCommandItem(
         id: 'toggle-wireframe',
         title: ctrl.tr('切换 D3D11 网格线框显示', 'Toggle D3D11 Mesh Wireframe'),
@@ -236,13 +239,29 @@ class _StudioShellState extends State<StudioShell> {
         icon: 'moon',
         onTrigger: () => ctrl.theme.toggleTheme(),
       ),
-      for (final expr in ctrl.engineStatus.expressions)
+      for (final expr in ctrl.modelExpressions)
         VlCommandItem(
-          id: 'expr-$expr',
-          title: ctrl.tr('切换表情：$expr', 'Set Expression: $expr'),
-          subtitle: 'Expression preset',
+          id: 'expr-${expr.id}',
+          title: ctrl.tr('切换表情：${expr.nameZh}', 'Set Expression: ${expr.name}'),
+          subtitle: expr.id,
           icon: 'heart',
-          onTrigger: () => unawaited(ctrl.setExpressionById(expr)),
+          onTrigger: () => unawaited(
+            ctrl.isMoc3Runtime
+                ? ctrl.toggleExpressionById(expr.id)
+                : ctrl.setExpressionById(expr.id),
+          ),
+        ),
+      for (final m in ctrl.modelMotions)
+        VlCommandItem(
+          id: 'motion-${m.id}',
+          title: ctrl.tr('播放动作：${m.name}', 'Play Motion: ${m.name}'),
+          subtitle: '${m.group} · ${m.duration.toStringAsFixed(1)}s',
+          icon: 'play',
+          onTrigger: () => unawaited(ctrl.controlMotion({
+            'action': 'play',
+            'id': m.id,
+            'loop': m.loop,
+          })),
         ),
     ];
 
@@ -335,20 +354,20 @@ class _StudioShellState extends State<StudioShell> {
                     VlActivityItem(
                       id: 'expressions',
                       icon: 'sparkles',
-                      label: ctrl.tr('表情与耳尾', 'Expressions'),
-                      title: ctrl.tr('表情与独立耳尾控制', 'Expressions, Ears & Tail'),
+                      label: ctrl.tr('表情与动作', 'Expressions'),
+                      title: ctrl.tr('模型表情与动作播放控制', 'Model Expressions & Motions'),
                     ),
                     VlActivityItem(
                       id: 'params',
                       icon: 'sliders',
                       label: ctrl.tr('参数调试', 'Parameters'),
-                      title: ctrl.tr('68 项 Live2D 参数滑块', '68 Live2D Parameters'),
+                      title: ctrl.tr('${eng.parameterCount} 项模型参数滑块', '${eng.parameterCount} Model Parameters'),
                     ),
                     VlActivityItem(
                       id: 'parts',
                       icon: 'layers',
                       label: ctrl.tr('部件图层', 'Parts'),
-                      title: ctrl.tr('83 件部件显隐与不透明度', '83 Parts & Layers'),
+                      title: ctrl.tr('${eng.partCount} 件部件显隐与不透明度', '${eng.partCount} Parts & Layers'),
                     ),
                     VlActivityItem(
                       id: 'kinematics',

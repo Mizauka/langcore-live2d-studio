@@ -805,6 +805,18 @@ struct ExpressionPreset {
   std::unordered_map<std::string, bool> partVisibility;
 };
 
+struct Moc3MotionSpec {
+  std::string id;
+  std::string name;
+  std::string group;
+  std::string file;
+  float duration = 0.0f;
+  float fps = 30.0f;
+  bool loop = false;
+  float fadeInSec = 0.35f;
+  float fadeOutSec = 0.35f;
+};
+
 struct Moc3RuntimeSpec {
   bool enabled = false;
   std::string moc3;
@@ -813,6 +825,7 @@ struct Moc3RuntimeSpec {
   std::string pose3;
   std::vector<std::string> eyeBlinkParams;
   std::vector<std::string> lipSyncParams;
+  std::vector<Moc3MotionSpec> motions;
 };
 
 struct PendulumNodeConfig {

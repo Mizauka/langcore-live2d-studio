@@ -3,27 +3,58 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:valance_ui/valance_ui.dart';
 
+import '../../models/studio_models.dart';
 import '../../state/studio_controller.dart';
 
 class ExpressionsPanel extends StatelessWidget {
   const ExpressionsPanel({super.key});
 
-  static const Map<String, ({String zh, String en, String icon})> _exprLabels = {
-    'default': (zh: '默认自然', en: 'Default', icon: 'user'),
-    'happy': (zh: '开心微笑', en: 'Happy', icon: 'heart'),
-    'focused': (zh: '专注凝视', en: 'Focused', icon: 'eye'),
-    'amused': (zh: '忍俊不禁', en: 'Amused', icon: 'sparkles'),
-    'sleepy': (zh: '困倦半睁', en: 'Sleepy', icon: 'moon'),
-    'shy': (zh: '害羞脸红', en: 'Shy', icon: 'star'),
-    'surprised': (zh: '惊讶星星眼', en: 'Surprised', icon: 'alert-circle'),
-    'smug': (zh: '得意坏笑', en: 'Smug', icon: 'compass'),
-  };
+  static String _pickExprIcon(String id) {
+    final l = id.toLowerCase();
+    if (l == 'default' || l == 'neutral') return 'user';
+    if (l.contains('love') || l.contains('heart') || l.contains('happy') || l.contains('smile')) {
+      return 'heart';
+    }
+    if (l.contains('cry') || l.contains('tear') || l.contains('sad')) return 'moon';
+    if (l.contains('angry') || l.contains('mad') || l.contains('shock') || l.contains('surpris')) {
+      return 'alert-circle';
+    }
+    if (l.contains('shy') || l.contains('blush') || l.contains('star')) return 'star';
+    if (l.contains('focus') || l.contains('eye') || l.contains('wink')) return 'eye';
+    if (l.contains('sleep')) return 'moon';
+    return 'sparkles';
+  }
+
+  static String _formatSec(double sec) {
+    if (sec <= 0) return '--';
+    return '${sec.toStringAsFixed(sec >= 10 ? 1 : 2)}s';
+  }
 
   @override
   Widget build(BuildContext context) {
     final ctrl = StudioScope.of(context);
     final t = context.vl;
     final scale = context.vlScale;
+
+    final exprItems = ctrl.modelExpressions;
+    final nonDefaultExprCount = exprItems.where((e) => e.id != 'default').length;
+    final motions = ctrl.modelMotions;
+    final ms = ctrl.motionStatus;
+
+    final skClipsRaw = ctrl.skeletonStatus['clips'];
+    final List<String> spineClips = (ctrl.hasSkeleton && skClipsRaw is List)
+        ? skClipsRaw
+            .map((e) => e is Map ? (e['name'] ?? e['id'] ?? '').toString() : e.toString())
+            .where((s) => s.isNotEmpty)
+            .toList(growable: false)
+        : const [];
+    final activeSpineClip = (ctrl.skeletonStatus['activeClip'] ?? '').toString();
+    final spineClipPlaying = ctrl.skeletonStatus['clipPlaying'] == true;
+
+    final totalMotionCount = motions.length + spineClips.length;
+    final headerBadge = totalMotionCount > 0
+        ? '$nonDefaultExprCount / $totalMotionCount'
+        : '$nonDefaultExprCount';
 
     final earL = ctrl.params['ParamEarL'] ?? 0.0;
     final earR = ctrl.params['ParamEarR'] ?? 0.0;
@@ -36,13 +67,18 @@ class ExpressionsPanel extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         VlPanelHeader(
-          title: ctrl.tr('表情与耳尾控制', 'Expressions & Ears/Tail'),
-          badge: '${ctrl.engineStatus.expressions.length}',
+          title: ctrl.tr('表情与动作', 'Expressions & Motions'),
+          badge: headerBadge,
           action: VlButton(
             size: VlButtonSize.sm,
             variant: VlButtonVariant.neutral,
             icon: 'reset',
-            onPressed: () => unawaited(ctrl.resetAllParams()),
+            onPressed: () {
+              unawaited(ctrl.resetAllParams());
+              if (ms.playing || ms.paused || ms.activeMotion.isNotEmpty) {
+                unawaited(ctrl.controlMotion({'action': 'stop'}));
+              }
+            },
             child: Text(ctrl.tr('复位', 'Reset')),
           ),
         ),
@@ -53,200 +89,258 @@ class ExpressionsPanel extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                // 1. Model Expressions (100% driven by loaded model's manifest)
                 VlSectionHeader(
-                  title: ctrl.tr('快捷表情', 'Expressions'),
-                  meta: ctrl.activeExpression,
+                  title: ctrl.tr('模型表情', 'Expressions'),
+                  meta: ctrl.isMoc3Runtime && ctrl.activeExpressions.length > 1
+                      ? ctrl.tr(
+                          '已叠加 ${ctrl.activeExpressions.length} 项',
+                          '${ctrl.activeExpressions.length} active',
+                        )
+                      : ctrl.activeExpression,
                 ),
                 const SizedBox(height: 8),
-                GridView.count(
-                  crossAxisCount: 2,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 2.85,
-                  children: [
-                    for (final id in ctrl.engineStatus.expressions)
-                      VlButton(
-                        variant: ctrl.activeExpression == id
-                            ? VlButtonVariant.primary
-                            : VlButtonVariant.neutral,
-                        shape: VlButtonShape.morph,
-                        size: VlButtonSize.sm,
-                        icon: _exprLabels[id]?.icon ?? 'sparkles',
-                        active: ctrl.activeExpression == id,
-                        onPressed: () => unawaited(ctrl.setExpressionById(id)),
-                        child: Text(
-                          ctrl.isZh
-                              ? (_exprLabels[id]?.zh ?? id)
-                              : (_exprLabels[id]?.en ?? id),
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                if (nonDefaultExprCount == 0)
+                  VlCard(
+                    padding: VlCardPadding.sm,
+                    child: Text(
+                      ctrl.tr(
+                        '当前模型未附带 .exp3.json 表情预设（可在下方播放配套动作或在「参数调试」手动调节）。',
+                        'This model has no bundled .exp3.json expressions. Play its motions below or adjust parameters.',
                       ),
+                      style: TextStyle(color: t.textMuted, fontSize: scale.fontXs),
+                    ),
+                  )
+                else ...[
+                  GridView.count(
+                    crossAxisCount: 2,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 2.75,
+                    children: [
+                      for (final ex in exprItems)
+                        _buildExpressionButton(ctrl, ex),
+                    ],
+                  ),
+                  if (ctrl.isMoc3Runtime) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      ctrl.tr(
+                        '提示：.moc3 表情支持点击叠加/取消，点击「默认」一键清空。',
+                        'Tip: .moc3 expressions can be toggled & stacked; click Default to clear.',
+                      ),
+                      style: TextStyle(color: t.textMuted, fontSize: scale.fontXs),
+                    ),
                   ],
-                ),
-                const SizedBox(height: 16),
-                const VlDivider(),
-                const SizedBox(height: 12),
+                ],
 
-                // Independent Ears Card
-                VlSectionHeader(
-                  title: ctrl.tr('独立兽耳控制', 'Independent Ears'),
-                ),
-                const SizedBox(height: 8),
-                VlCard(
-                  padding: VlCardPadding.sm,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                // 2. Bundled Live2D .motion3.json Motions
+                if (motions.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const VlDivider(),
+                  const SizedBox(height: 12),
+                  _buildMoc3MotionsSection(context, ctrl, t, scale, motions, ms),
+                ],
+
+                // 3. Spine Skeleton Timeline Clips (when a Spine model is loaded)
+                if (spineClips.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const VlDivider(),
+                  const SizedBox(height: 12),
+                  VlSectionHeader(
+                    title: ctrl.tr('骨骼动画片段', 'Skeleton Clips'),
+                    meta: spineClipPlaying ? activeSpineClip : '${spineClips.length}',
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: VlButton(
-                              size: VlButtonSize.sm,
-                              variant: VlButtonVariant.primarySoft,
-                              onPressed: () => unawaited(ctrl.triggerEarTwitch('L')),
-                              child: Text(ctrl.tr('左耳抖一下', 'Twitch L')),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: VlButton(
-                              size: VlButtonSize.sm,
-                              variant: VlButtonVariant.primarySoft,
-                              onPressed: () => unawaited(ctrl.triggerEarTwitch('R')),
-                              child: Text(ctrl.tr('右耳抖一下', 'Twitch R')),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          VlButton(
-                            size: VlButtonSize.sm,
-                            variant: VlButtonVariant.secondary,
-                            onPressed: () => unawaited(ctrl.triggerEarTwitch('both')),
-                            child: Text(ctrl.tr('双耳', 'Both')),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      VlSlider(
-                        label: ctrl.tr('左耳立起 / 耷拉', 'Left Ear Perk / Droop'),
-                        value: earL,
-                        min: -1.0,
-                        max: 1.0,
-                        step: 0.02,
-                        onChanged: (v) => unawaited(ctrl.setParam('ParamEarL', v)),
-                      ),
-                      const SizedBox(height: 10),
-                      VlSlider(
-                        label: ctrl.tr('右耳立起 / 耷拉', 'Right Ear Perk / Droop'),
-                        value: earR,
-                        min: -1.0,
-                        max: 1.0,
-                        step: 0.02,
-                        onChanged: (v) => unawaited(ctrl.setParam('ParamEarR', v)),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: VlButton(
-                              size: VlButtonSize.sm,
-                              variant: VlButtonVariant.neutral,
-                              onPressed: () => unawaited(ctrl.applyParamsPatch({
-                                'ParamEarL': -0.95,
-                                'ParamEarR': -0.95,
-                              })),
-                              child: Text(ctrl.tr('双耳耷拉', 'Droop Both')),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: VlButton(
-                              size: VlButtonSize.sm,
-                              variant: VlButtonVariant.neutral,
-                              onPressed: () => unawaited(ctrl.applyParamsPatch({
-                                'ParamEarL': 0.0,
-                                'ParamEarR': 0.0,
-                              })),
-                              child: Text(ctrl.tr('双耳归位', 'Neutral Ears')),
-                            ),
-                          ),
-                        ],
-                      ),
+                      for (final c in spineClips)
+                        VlButton(
+                          size: VlButtonSize.sm,
+                          variant: (spineClipPlaying && c == activeSpineClip)
+                              ? VlButtonVariant.primary
+                              : VlButtonVariant.neutral,
+                          icon: (spineClipPlaying && c == activeSpineClip) ? 'square' : 'play',
+                          onPressed: () => unawaited(ctrl.controlSkeletonClip({
+                            'action': (spineClipPlaying && c == activeSpineClip) ? 'stop' : 'play',
+                            'name': c,
+                            'loop': true,
+                          })),
+                          child: Text(c),
+                        ),
                     ],
                   ),
-                ),
+                ],
 
-                const SizedBox(height: 14),
-                // Independent Tail Card
-                VlSectionHeader(
-                  title: ctrl.tr('独立尾巴控制', 'Independent Tail'),
-                ),
-                const SizedBox(height: 8),
-                VlCard(
-                  padding: VlCardPadding.sm,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: VlSegmentedControl<int>(
-                              size: VlSegmentSize.sm,
-                              fullWidth: true,
-                              value: tailSide < 0 ? -1 : 1,
-                              options: [
-                                VlSegmentOption(value: -1, label: ctrl.tr('尾巴在左', 'Left Side')),
-                                VlSegmentOption(value: 1, label: ctrl.tr('尾巴在右', 'Right Side')),
-                              ],
-                              onChanged: (v) =>
-                                  unawaited(ctrl.setParam('ParamTailSide', v.toDouble())),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      VlButton(
-                        size: VlButtonSize.sm,
-                        variant: VlButtonVariant.primary,
-                        icon: 'play',
-                        block: true,
-                        onPressed: () => unawaited(ctrl.triggerTailWag(strength: 1.0)),
-                        child: Text(ctrl.tr('触发尾巴开心摇摆', 'Trigger Tail Wag Burst')),
-                      ),
-                      const SizedBox(height: 12),
-                      VlSlider(
-                        label: ctrl.tr('尾巴左右位置', 'Tail Horizontal Pos'),
-                        value: tailPos,
-                        min: -1.0,
-                        max: 1.0,
-                        step: 0.02,
-                        tone: VlTone.secondary,
-                        onChanged: (v) => unawaited(ctrl.setParam('ParamTailPos', v)),
-                      ),
-                      const SizedBox(height: 10),
-                      VlSlider(
-                        label: ctrl.tr('尾巴高度抬起', 'Tail Elevation'),
-                        value: tailHeight,
-                        min: -1.0,
-                        max: 1.0,
-                        step: 0.02,
-                        tone: VlTone.secondary,
-                        onChanged: (v) => unawaited(ctrl.setParam('ParamTailHeight', v)),
-                      ),
-                      const SizedBox(height: 10),
-                      VlSlider(
-                        label: ctrl.tr('尾巴手动摆动', 'Tail Manual Sway'),
-                        value: tailSway,
-                        min: -1.0,
-                        max: 1.0,
-                        step: 0.02,
-                        tone: VlTone.secondary,
-                        onChanged: (v) => unawaited(ctrl.setParam('ParamTailSway', v)),
-                      ),
-                    ],
+                // 4. Independent Ears Card (shown ONLY for models declaring ParamEarL/ParamEarR)
+                if (ctrl.hasEarControls) ...[
+                  const SizedBox(height: 16),
+                  const VlDivider(),
+                  const SizedBox(height: 12),
+                  VlSectionHeader(
+                    title: ctrl.tr('独立兽耳控制', 'Independent Ears'),
                   ),
-                ),
+                  const SizedBox(height: 8),
+                  VlCard(
+                    padding: VlCardPadding.sm,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: VlButton(
+                                size: VlButtonSize.sm,
+                                variant: VlButtonVariant.primarySoft,
+                                onPressed: () => unawaited(ctrl.triggerEarTwitch('L')),
+                                child: Text(ctrl.tr('左耳抖一下', 'Twitch L')),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: VlButton(
+                                size: VlButtonSize.sm,
+                                variant: VlButtonVariant.primarySoft,
+                                onPressed: () => unawaited(ctrl.triggerEarTwitch('R')),
+                                child: Text(ctrl.tr('右耳抖一下', 'Twitch R')),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            VlButton(
+                              size: VlButtonSize.sm,
+                              variant: VlButtonVariant.secondary,
+                              onPressed: () => unawaited(ctrl.triggerEarTwitch('both')),
+                              child: Text(ctrl.tr('双耳', 'Both')),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        VlSlider(
+                          label: ctrl.tr('左耳立起 / 耷拉', 'Left Ear Perk / Droop'),
+                          value: earL,
+                          min: -1.0,
+                          max: 1.0,
+                          step: 0.02,
+                          onChanged: (v) => unawaited(ctrl.setParam('ParamEarL', v)),
+                        ),
+                        const SizedBox(height: 10),
+                        VlSlider(
+                          label: ctrl.tr('右耳立起 / 耷拉', 'Right Ear Perk / Droop'),
+                          value: earR,
+                          min: -1.0,
+                          max: 1.0,
+                          step: 0.02,
+                          onChanged: (v) => unawaited(ctrl.setParam('ParamEarR', v)),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: VlButton(
+                                size: VlButtonSize.sm,
+                                variant: VlButtonVariant.neutral,
+                                onPressed: () => unawaited(ctrl.applyParamsPatch({
+                                  'ParamEarL': -0.95,
+                                  'ParamEarR': -0.95,
+                                })),
+                                child: Text(ctrl.tr('双耳耷拉', 'Droop Both')),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: VlButton(
+                                size: VlButtonSize.sm,
+                                variant: VlButtonVariant.neutral,
+                                onPressed: () => unawaited(ctrl.applyParamsPatch({
+                                  'ParamEarL': 0.0,
+                                  'ParamEarR': 0.0,
+                                })),
+                                child: Text(ctrl.tr('双耳归位', 'Neutral Ears')),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+
+                // 5. Independent Tail Card (shown ONLY for models declaring ParamTail*)
+                if (ctrl.hasTailControls) ...[
+                  const SizedBox(height: 14),
+                  VlSectionHeader(
+                    title: ctrl.tr('独立尾巴控制', 'Independent Tail'),
+                  ),
+                  const SizedBox(height: 8),
+                  VlCard(
+                    padding: VlCardPadding.sm,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: VlSegmentedControl<int>(
+                                size: VlSegmentSize.sm,
+                                fullWidth: true,
+                                value: tailSide < 0 ? -1 : 1,
+                                options: [
+                                  VlSegmentOption(value: -1, label: ctrl.tr('尾巴在左', 'Left Side')),
+                                  VlSegmentOption(value: 1, label: ctrl.tr('尾巴在右', 'Right Side')),
+                                ],
+                                onChanged: (v) =>
+                                    unawaited(ctrl.setParam('ParamTailSide', v.toDouble())),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        VlButton(
+                          size: VlButtonSize.sm,
+                          variant: VlButtonVariant.primary,
+                          icon: 'play',
+                          block: true,
+                          onPressed: () => unawaited(ctrl.triggerTailWag(strength: 1.0)),
+                          child: Text(ctrl.tr('触发尾巴开心摇摆', 'Trigger Tail Wag Burst')),
+                        ),
+                        const SizedBox(height: 12),
+                        VlSlider(
+                          label: ctrl.tr('尾巴左右位置', 'Tail Horizontal Pos'),
+                          value: tailPos,
+                          min: -1.0,
+                          max: 1.0,
+                          step: 0.02,
+                          tone: VlTone.secondary,
+                          onChanged: (v) => unawaited(ctrl.setParam('ParamTailPos', v)),
+                        ),
+                        const SizedBox(height: 10),
+                        VlSlider(
+                          label: ctrl.tr('尾巴高度抬起', 'Tail Elevation'),
+                          value: tailHeight,
+                          min: -1.0,
+                          max: 1.0,
+                          step: 0.02,
+                          tone: VlTone.secondary,
+                          onChanged: (v) => unawaited(ctrl.setParam('ParamTailHeight', v)),
+                        ),
+                        const SizedBox(height: 10),
+                        VlSlider(
+                          label: ctrl.tr('尾巴手动摆动', 'Tail Manual Sway'),
+                          value: tailSway,
+                          min: -1.0,
+                          max: 1.0,
+                          step: 0.02,
+                          tone: VlTone.secondary,
+                          onChanged: (v) => unawaited(ctrl.setParam('ParamTailSway', v)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
 
                 const SizedBox(height: 14),
                 Text(
@@ -261,6 +355,232 @@ class ExpressionsPanel extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildExpressionButton(StudioController ctrl, ExpressionItem ex) {
+    final bool isDefault = ex.id == 'default';
+    final bool isActive = isDefault
+        ? (ctrl.isMoc3Runtime ? ctrl.activeExpressions.isEmpty : ctrl.activeExpression == 'default')
+        : (ctrl.isMoc3Runtime
+            ? ctrl.activeExpressions.contains(ex.id)
+            : ctrl.activeExpression == ex.id);
+    final label = ctrl.isZh ? ex.nameZh : ex.name;
+
+    return VlButton(
+      variant: isActive ? VlButtonVariant.primary : VlButtonVariant.neutral,
+      shape: VlButtonShape.morph,
+      size: VlButtonSize.sm,
+      icon: _pickExprIcon(ex.id),
+      active: isActive,
+      onPressed: () {
+        if (ctrl.isMoc3Runtime) {
+          unawaited(ctrl.toggleExpressionById(ex.id));
+        } else {
+          unawaited(ctrl.setExpressionById(ex.id));
+        }
+      },
+      child: Text(
+        label,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+
+  Widget _buildMoc3MotionsSection(
+    BuildContext context,
+    StudioController ctrl,
+    VlThemeTokens t,
+    VlScaleMetrics scale,
+    List<MotionItem> motions,
+    MotionStatus ms,
+  ) {
+    // Group motions preserving insertion order
+    final grouped = <String, List<MotionItem>>{};
+    for (final m in motions) {
+      final g = m.group.isNotEmpty ? m.group : 'Animations';
+      grouped.putIfAbsent(g, () => <MotionItem>[]).add(m);
+    }
+
+    final bool hasActive = ms.activeMotion.isNotEmpty && (ms.playing || ms.paused);
+    final double progress = (ms.duration > 0.01)
+        ? (ms.timeSec / ms.duration).clamp(0.0, 1.0)
+        : 0.0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        VlSectionHeader(
+          title: ctrl.tr('配套动作 (.motion3)', 'Model Motions'),
+          meta: hasActive
+              ? '${ms.activeMotionName.isNotEmpty ? ms.activeMotionName : ms.activeMotion} · ${_formatSec(ms.timeSec)}/${_formatSec(ms.duration)}'
+              : '${motions.length}',
+        ),
+        const SizedBox(height: 8),
+
+        // Live playback transport card when a motion is active
+        if (hasActive) ...[
+          VlCard(
+            padding: VlCardPadding.sm,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        ms.activeMotionName.isNotEmpty ? ms.activeMotionName : ms.activeMotion,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: scale.fontSm,
+                          color: t.textPrimary,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Text(
+                      '${_formatSec(ms.timeSec)} / ${_formatSec(ms.duration)}',
+                      style: TextStyle(
+                        fontSize: scale.fontXs,
+                        color: t.textMuted,
+                        fontFamily: 'Consolas',
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 5,
+                    backgroundColor: t.dividerHairline,
+                    valueColor: AlwaysStoppedAnimation<Color>(t.primary.base),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: VlButton(
+                        size: VlButtonSize.sm,
+                        variant: VlButtonVariant.primarySoft,
+                        icon: ms.paused ? 'play' : 'clock',
+                        onPressed: () => unawaited(ctrl.controlMotion({
+                          'action': ms.paused ? 'resume' : 'pause',
+                        })),
+                        child: Text(ms.paused ? ctrl.tr('继续', 'Resume') : ctrl.tr('暂停', 'Pause')),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: VlButton(
+                        size: VlButtonSize.sm,
+                        variant: VlButtonVariant.neutral,
+                        icon: 'reset',
+                        onPressed: () => unawaited(ctrl.controlMotion({'action': 'stop'})),
+                        child: Text(ctrl.tr('停止', 'Stop')),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    VlTag(
+                      clickable: true,
+                      active: ms.loop,
+                      size: VlTagSize.sm,
+                      onTap: () => unawaited(ctrl.controlMotion({
+                        'action': 'loop',
+                        'loop': !ms.loop,
+                      })),
+                      child: Text(ctrl.tr('循环', 'Loop')),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Text(
+                      ctrl.tr('倍速', 'Speed'),
+                      style: TextStyle(fontSize: scale.fontXs, color: t.textMuted),
+                    ),
+                    const SizedBox(width: 8),
+                    for (final spd in const [0.5, 1.0, 1.5]) ...[
+                      VlTag(
+                        clickable: true,
+                        active: (ms.speed - spd).abs() < 0.05,
+                        size: VlTagSize.sm,
+                        onTap: () => unawaited(ctrl.controlMotion({
+                          'action': 'speed',
+                          'speed': spd,
+                        })),
+                        child: Text('${spd}x'),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+
+        // Grouped motion trigger grid
+        for (final entry in grouped.entries) ...[
+          if (grouped.length > 1) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6, top: 4),
+              child: Text(
+                entry.key,
+                style: TextStyle(
+                  fontSize: scale.fontXs,
+                  fontWeight: FontWeight.w600,
+                  color: t.textMuted,
+                ),
+              ),
+            ),
+          ],
+          GridView.count(
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 8,
+            childAspectRatio: 2.55,
+            children: [
+              for (final m in entry.value)
+                _buildMotionButton(ctrl, m, ms),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildMotionButton(StudioController ctrl, MotionItem m, MotionStatus ms) {
+    final bool isActive = ms.activeMotion == m.id && (ms.playing || ms.paused);
+    final durLabel = m.duration > 0 ? ' · ${_formatSec(m.duration)}' : '';
+    return VlButton(
+      variant: isActive ? VlButtonVariant.secondary : VlButtonVariant.neutral,
+      shape: VlButtonShape.morph,
+      size: VlButtonSize.sm,
+      icon: isActive ? 'sparkles' : 'play',
+      active: isActive,
+      onPressed: () {
+        if (isActive) {
+          unawaited(ctrl.controlMotion({'action': 'stop'}));
+        } else {
+          unawaited(ctrl.controlMotion({
+            'action': 'play',
+            'id': m.id,
+            'loop': m.loop,
+          }));
+        }
+      },
+      child: Text(
+        '${m.name}$durLabel',
+        overflow: TextOverflow.ellipsis,
+      ),
     );
   }
 }

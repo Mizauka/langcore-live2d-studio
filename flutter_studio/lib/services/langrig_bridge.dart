@@ -180,6 +180,18 @@ class LangRigBridge {
     await _safeInvoke('setExpression', {'id': id});
   }
 
+  Future<Map<String, dynamic>> toggleExpression(String id) async {
+    final raw = await _safeInvokeString('toggleExpression', {'id': id});
+    return _tryDecodeMap(raw) ?? const {};
+  }
+
+  Future<Map<String, dynamic>> controlMotion(Map<String, dynamic> cmd) async {
+    final raw = await _safeInvokeString('controlMotion', {
+      'motionJson': jsonEncode(cmd),
+    });
+    return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
+  }
+
   Future<void> triggerEarTwitch(String side, {double strength = 1.0}) async {
     await _safeInvoke('triggerEarTwitch', {
       'side': side,
