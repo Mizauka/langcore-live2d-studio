@@ -20,7 +20,7 @@ abstract class StudioControlDelegate {
   Future<Map<String, dynamic>> reloadRig();
   Future<Map<String, dynamic>> loadRigPath(String path);
   Future<Map<String, dynamic>> importExternalModel(Map<String, dynamic> body);
-  Future<Map<String, dynamic>> exportToInochi(Map<String, dynamic> body);
+  Future<Map<String, dynamic>> exportToL2Rig(Map<String, dynamic> body);
   Future<List<Map<String, dynamic>>> listExternalExporters();
   Future<Map<String, dynamic>> exportToExternal(Map<String, dynamic> body);
   Future<Map<String, dynamic>> saveRig();
@@ -361,10 +361,10 @@ class StudioControlServer {
         responseBody = await delegate.importExternalModel(body);
         if (responseBody['ok'] != true) statusCode = 400;
         summary = 'import ${body['path'] ?? body['inputPath'] ?? ''}';
-      } else if (method == 'POST' && path == '/api/rig/export-inochi') {
-        responseBody = await delegate.exportToInochi(body);
+      } else if (method == 'POST' && path == '/api/rig/export-l2rig') {
+        responseBody = await delegate.exportToL2Rig(body);
         if (responseBody['ok'] != true) statusCode = 400;
-        summary = 'export inochi -> ${responseBody['outPath'] ?? body['outPath'] ?? ''}';
+        summary = 'export l2rig -> ${responseBody['outPath'] ?? body['outPath'] ?? ''}';
       } else if (method == 'GET' && path == '/api/rig/exporters') {
         final exporters = await delegate.listExternalExporters();
         responseBody = {'ok': true, 'count': exporters.length, 'exporters': exporters};

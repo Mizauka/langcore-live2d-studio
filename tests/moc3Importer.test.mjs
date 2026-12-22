@@ -428,9 +428,14 @@ test('MCP server exposes rig_import_moc3 (with Zero-DLL backend option) and Phas
   assert.ok(inochiImportTool, 'rig_import_inochi missing from MCP TOOLS');
   assert.deepEqual(inochiImportTool.inputSchema.required, ['inputPath', 'outDir']);
 
-  const inochiExportTool = TOOLS.find((t) => t.name === 'rig_export_inochi');
-  assert.ok(inochiExportTool, 'rig_export_inochi missing from MCP TOOLS');
-  assert.deepEqual(inochiExportTool.inputSchema.required, ['outPath']);
+  assert.equal(
+    TOOLS.find((t) => t.name === 'rig_export_inochi'),
+    undefined,
+    'rig_export_inochi was removed (import-only Inochi2D support)'
+  );
+  const l2rigExportTool = TOOLS.find((t) => t.name === 'rig_export_l2rig');
+  assert.ok(l2rigExportTool, 'rig_export_l2rig missing from MCP TOOLS');
+  assert.deepEqual(l2rigExportTool.inputSchema.required, ['outPath']);
 
   assert.ok(TOOLS.find((t) => t.name === 'rig_set_skeleton'), 'rig_set_skeleton missing from MCP TOOLS');
   assert.ok(TOOLS.find((t) => t.name === 'rig_play_clip'), 'rig_play_clip missing from MCP TOOLS');

@@ -66,17 +66,17 @@ class _MockDelegate implements StudioControlDelegate {
   }
 
   @override
-  Future<Map<String, dynamic>> exportToInochi(Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> exportToL2Rig(Map<String, dynamic> body) async {
     final outPath = (body['outPath'] ?? body['outDir'] ?? '').toString();
-    final fmt = (body['format'] ?? 'inx').toString();
-    actions.add('export-inochi:$fmt:$outPath');
+    final mode = body['asDirectory'] == true ? 'dir' : 'zip';
+    actions.add('export-l2rig:$mode:$outPath');
     return {
       'ok': true,
-      'format': fmt,
-      'outPath': '$outPath/qitide.$fmt',
+      'mode': mode,
+      'outPath': mode == 'dir' ? outPath : '$outPath/qitide.l2rig',
       'partCount': 83,
-      'textureCount': 83,
-      'paramCount': 10,
+      'expressionCount': 8,
+      'entryCount': 16,
     };
   }
 
@@ -466,14 +466,14 @@ void main() {
     expect(importRes['backend'], 'native');
     expect(importRes['loaded'], isTrue);
 
-    // Export current rig to open-source Inochi2D (.inx / .inp)
-    final (s19, exportRes) = await _httpJson('POST', '$base/api/rig/export-inochi', {
-      'outPath': '/tmp/qitide_inochi',
-      'format': 'inx',
+    // Package current rig to open LangRig v2 (.l2rig ZIP or directory)
+    final (s19, exportRes) = await _httpJson('POST', '$base/api/rig/export-l2rig', {
+      'outPath': '/tmp/qitide_v2',
+      'asDirectory': false,
     });
     expect(s19, 200);
     expect(exportRes['ok'], isTrue);
-    expect(exportRes['format'], 'inx');
+    expect(exportRes['mode'], 'zip');
     expect(exportRes['partCount'], 83);
 
     // Local external exporter plugin discovery & execution endpoints

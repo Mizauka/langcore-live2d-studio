@@ -133,11 +133,11 @@ class _StageViewportState extends State<StageViewport> {
                     ),
                     const SizedBox(width: 6),
                   ],
-                  if (ctrl.exportingInochi) ...[
+                  if (ctrl.exportingModel) ...[
                     VlBadge(
                       tone: VlTone.primary,
                       dot: true,
-                      child: Text(ctrl.tr('正在导出 .inx…', 'Exporting .inx…')),
+                      child: Text(ctrl.tr('正在导出…', 'Exporting…')),
                     ),
                     const SizedBox(width: 6),
                   ],
@@ -191,10 +191,10 @@ class _StageViewportState extends State<StageViewport> {
                       size: VlButtonSize.sm,
                       variant: VlButtonVariant.secondary,
                       icon: 'download',
-                      onPressed: ctrl.exportingInochi || ctrl.importingModel
+                      onPressed: ctrl.exportingModel || ctrl.importingModel
                           ? null
                           : widget.onOpenExportDialog,
-                      child: Text(ctrl.tr('导出 .inx', 'Export .inx')),
+                      child: Text(ctrl.tr('导出', 'Export')),
                     ),
                   ],
                   const SizedBox(width: 4),

@@ -482,18 +482,12 @@ class ModelImporterService {
     }
   }
 
-  /// Exports a LangRig v1 manifest (.l2rig.json + .psd) into an open-source
-  /// Inochi2D `.inx` (Inochi Creator project) or `.inp` (Inochi Session puppet).
-  Future<Map<String, dynamic>> exportInochiModel({
+  /// Packages a LangRig model (.l2rig.json + .psd) into an open LangRig v2
+  /// single-file `.l2rig` ZIP archive or unpacked project directory.
+  Future<Map<String, dynamic>> exportL2RigPackage({
     required String inputPath,
     required String outPath,
-    String format = 'inx',
-    String? id,
-    String? name,
-    String? author,
-    bool includePhysics = true,
-    bool includeParams = true,
-    bool includeExtMeta = true,
+    bool asDirectory = false,
   }) async {
     final cliScript = resolveCliScriptPath();
     if (cliScript == null) {
@@ -504,19 +498,12 @@ class ModelImporterService {
     }
     final args = <String>[
       cliScript,
-      'export-inx',
+      'migrate-v2',
       inputPath,
       '--out',
       outPath,
-      '--format',
-      format.toLowerCase() == 'inp' ? 'inp' : 'inx',
     ];
-    if (id != null && id.trim().isNotEmpty) args.addAll(['--id', id.trim()]);
-    if (name != null && name.trim().isNotEmpty) args.addAll(['--name', name.trim()]);
-    if (author != null && author.trim().isNotEmpty) args.addAll(['--author', author.trim()]);
-    if (!includePhysics) args.add('--no-physics');
-    if (!includeParams) args.add('--no-params');
-    if (!includeExtMeta) args.add('--no-ext');
+    if (asDirectory) args.add('--dir');
 
     try {
       final proc = await Process.run(
@@ -530,7 +517,7 @@ class ModelImporterService {
         final errText = '${proc.stderr}\n${proc.stdout}'.trim();
         return {
           'ok': false,
-          'error': errText.isNotEmpty ? errText : 'Inochi2D exporter exited with code ${proc.exitCode}',
+          'error': errText.isNotEmpty ? errText : 'LangRig v2 packager exited with code ${proc.exitCode}',
         };
       }
       final stdoutStr = proc.stdout.toString().trim();
@@ -539,7 +526,7 @@ class ModelImporterService {
         final decoded = jsonDecode(stdoutStr.substring(jsonStart));
         if (decoded is Map<String, dynamic>) return decoded;
       }
-      return {'ok': true, 'outPath': outPath, 'format': format};
+      return {'ok': true, 'outPath': outPath, 'mode': asDirectory ? 'dir' : 'zip'};
     } catch (e) {
       return {'ok': false, 'error': e.toString()};
     }

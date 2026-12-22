@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:valance_ui/valance_ui.dart';
 
 import '../../state/studio_controller.dart';
-import '../export_inochi_dialog.dart';
+import '../export_model_dialog.dart';
 
 class ExtensionsPanel extends StatefulWidget {
   const ExtensionsPanel({super.key});
@@ -186,7 +186,7 @@ class _ExtensionsPanelState extends State<ExtensionsPanel> {
                                   size: VlButtonSize.sm,
                                   variant: VlButtonVariant.primary,
                                   icon: 'download',
-                                  onPressed: () => unawaited(showExportInochiDialog(context)),
+                                  onPressed: () => unawaited(showExportModelDialog(context)),
                                   child: Text(ctrl.tr('打开导出面板', 'Open Export')),
                                 ),
                               ],

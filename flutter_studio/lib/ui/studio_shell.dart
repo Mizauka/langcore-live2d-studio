@@ -6,7 +6,7 @@ import 'package:valance_ui/valance_ui.dart';
 
 import '../services/window_bridge.dart';
 import '../state/studio_controller.dart';
-import 'export_inochi_dialog.dart';
+import 'export_model_dialog.dart';
 import 'import_model_dialog.dart';
 import 'panels/agent_dashboard_panel.dart';
 import 'panels/expressions_panel.dart';
@@ -115,14 +115,14 @@ class _StudioShellState extends State<StudioShell> {
         onTrigger: () => unawaited(showImportModelDialog(context)),
       ),
       VlCommandItem(
-        id: 'export-inochi',
+        id: 'export-model',
         title: ctrl.tr(
-          '导出模型 (Inochi2D .inx / .inp 及本地导出插件)',
-          'Export Model (Inochi2D .inx / .inp & Local Exporter Plugins)',
+          '导出模型 (.l2rig 工程包及本地导出插件)',
+          'Export Model (.l2rig Package & Local Exporter Plugins)',
         ),
         subtitle: 'Ctrl+Shift+E',
         icon: 'download',
-        onTrigger: () => unawaited(showExportInochiDialog(context)),
+        onTrigger: () => unawaited(showExportModelDialog(context)),
       ),
       VlCommandItem(
         id: 'reload-rig',
@@ -387,7 +387,7 @@ class _StudioShellState extends State<StudioShell> {
         const SingleActivator(LogicalKeyboardKey.keyI, control: true): () =>
             unawaited(showImportModelDialog(context)),
         const SingleActivator(LogicalKeyboardKey.keyE, control: true, shift: true): () =>
-            unawaited(showExportInochiDialog(context)),
+            unawaited(showExportModelDialog(context)),
         const SingleActivator(LogicalKeyboardKey.keyR, control: true): () =>
             unawaited(ctrl.reloadRig()),
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
@@ -428,7 +428,7 @@ class _StudioShellState extends State<StudioShell> {
                       child: StageViewport(
                         onOpenCommandPalette: () => _openCommandPalette(ctrl),
                         onOpenImportDialog: () => unawaited(showImportModelDialog(context)),
-                        onOpenExportDialog: () => unawaited(showExportInochiDialog(context)),
+                        onOpenExportDialog: () => unawaited(showExportModelDialog(context)),
                         compactStageMode: true,
                       ),
                     ),
@@ -449,7 +449,7 @@ class _StudioShellState extends State<StudioShell> {
                             child: StageViewport(
                               onOpenCommandPalette: () => _openCommandPalette(ctrl),
                               onOpenImportDialog: () => unawaited(showImportModelDialog(context)),
-                              onOpenExportDialog: () => unawaited(showExportInochiDialog(context)),
+                              onOpenExportDialog: () => unawaited(showExportModelDialog(context)),
                             ),
                           ),
                           const SizedBox(
@@ -556,7 +556,7 @@ class _StudioShellState extends State<StudioShell> {
                 center: StageViewport(
                   onOpenCommandPalette: () => _openCommandPalette(ctrl),
                   onOpenImportDialog: () => unawaited(showImportModelDialog(context)),
-                  onOpenExportDialog: () => unawaited(showExportInochiDialog(context)),
+                  onOpenExportDialog: () => unawaited(showExportModelDialog(context)),
                 ),
                 right: const RepaintBoundary(child: RightInspectorPanel()),
                 statusbar: _buildStatusBar(ctrl, isDark, fpsCapLabel),

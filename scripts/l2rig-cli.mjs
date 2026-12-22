@@ -13,7 +13,7 @@ import {
   validateLangRig,
 } from './l2rig-core.mjs';
 import { importMoc3Model } from './moc3-importer.mjs';
-import { exportInochiModel, importInochiModel } from './inochi-codec.mjs';
+import { importInochiModel } from './inochi-codec.mjs';
 import { discoverExternalExporters, runExternalExporter } from './external-exporters.mjs';
 import {
   migrateV1ToV2,
@@ -37,7 +37,6 @@ Offline Manifest & Migration Commands:
   node scripts/l2rig-cli.mjs diff        <a.l2rig.json> <b.l2rig.json>
   node scripts/l2rig-cli.mjs import-moc3  <model.model3.json|.moc3> --out <dir> [--id <id>] [--name <name>] [--height 1328] [--backend auto|native|cubism-core] [--cubism-core <dll>] [--native-canvas] [--include-hidden]
   node scripts/l2rig-cli.mjs import-inx   <model.inx|.inp> --out <dir> [--id <id>] [--name <name>] [--height 1328] [--native-canvas]
-  node scripts/l2rig-cli.mjs export-inx   <model.l2rig.json> --out <file.inx|file.inp|dir> [--format inx|inp] [--id <id>] [--name <name>] [--author <name>] [--no-physics] [--no-params] [--no-ext]
   node scripts/l2rig-cli.mjs exporters
   node scripts/l2rig-cli.mjs export-external <model.l2rig.json> --plugin <id> --out <dir|file> [--id <id>] [--name <name>] [--opt key=val ...]
   node scripts/l2rig-cli.mjs migrate-v2 <model.l2rig.json> --out <model.l2rig|dir> [--dir]
@@ -51,7 +50,7 @@ Live Flutter Studio Remote Control (--url http://127.0.0.1:17355):
   node scripts/l2rig-cli.mjs studio status
   node scripts/l2rig-cli.mjs studio load <model.l2rig.json>
   node scripts/l2rig-cli.mjs studio import <model.inx|.inp|.moc3|.model3.json|.json|.atlas|.psd> [--out <dir>] [--name <name>] [--height 1328] [--native-canvas] [--include-hidden] [--backend auto|native|cubism-core]
-  node scripts/l2rig-cli.mjs studio export-inx --out <file.inx|file.inp|dir> [--format inx|inp] [--id <id>] [--name <name>] [--author <name>] [--no-physics] [--no-params] [--no-ext]
+  node scripts/l2rig-cli.mjs studio export-l2rig --out <file.l2rig|dir> [--dir]
   node scripts/l2rig-cli.mjs studio exporters
   node scripts/l2rig-cli.mjs studio export-external --plugin <id> --out <dir|file> [--id <id>] [--name <name>] [--opt key=val ...]
   node scripts/l2rig-cli.mjs studio rig [--section <dot.path|parts>]
@@ -442,29 +441,6 @@ function cmdValidateV2(args) {
   if (!res.ok) process.exit(1);
 }
 
-function cmdExportInx(args) {
-  const inputPath = args.find((a) => !a.startsWith('--'));
-  const outPath = extractFlag(args, '--out') || extractFlag(args, '-o');
-  if (!inputPath || !outPath) {
-    console.error(
-      'Usage: node scripts/l2rig-cli.mjs export-inx <model.l2rig.json> --out <file.inx|file.inp|dir> [--format inx|inp] [--id <id>] [--name <name>] [--author <name>] [--no-physics] [--no-params] [--no-ext]'
-    );
-    process.exit(1);
-  }
-  const result = exportInochiModel({
-    inputPath,
-    outPath,
-    format: extractFlag(args, '--format') || undefined,
-    id: extractFlag(args, '--id') || undefined,
-    name: extractFlag(args, '--name') || undefined,
-    author: extractFlag(args, '--author') || undefined,
-    includePhysics: !args.includes('--no-physics'),
-    includeParams: !args.includes('--no-params'),
-    includeExtMeta: !args.includes('--no-ext'),
-  });
-  console.log(JSON.stringify(result, null, 2));
-}
-
 async function cmdStudio(args) {
   const [sub, ...rest] = args;
   const baseUrl = resolveStudioBaseUrl(rest);
@@ -503,20 +479,14 @@ async function cmdStudio(args) {
       console.log(JSON.stringify(data, null, 2));
       return;
     }
-    case 'export-inx':
-    case 'export-inochi': {
+    case 'export-l2rig':
+    case 'export-v2': {
       const outRaw = extractFlag(rest, '--out') || extractFlag(rest, '-o');
       const payload = {
         outPath: outRaw ? path.resolve(outRaw) : undefined,
-        format: extractFlag(rest, '--format') || undefined,
-        id: extractFlag(rest, '--id') || undefined,
-        name: extractFlag(rest, '--name') || undefined,
-        author: extractFlag(rest, '--author') || undefined,
-        includePhysics: !rest.includes('--no-physics'),
-        includeParams: !rest.includes('--no-params'),
-        includeExtMeta: !rest.includes('--no-ext'),
+        asDirectory: rest.includes('--dir'),
       };
-      const data = await studioFetch(baseUrl, 'POST', '/api/rig/export-inochi', payload);
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/export-l2rig', payload);
       console.log(JSON.stringify(data, null, 2));
       return;
     }
@@ -981,11 +951,6 @@ async function main() {
     case 'import-inp':
     case 'import-inochi':
       cmdImportInx(rest);
-      break;
-    case 'export-inx':
-    case 'export-inp':
-    case 'export-inochi':
-      cmdExportInx(rest);
       break;
     case 'exporters':
       cmdExporters();

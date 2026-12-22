@@ -164,7 +164,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   List<String> vtsRecentIps = const [];
   List<RecentModelEntry> recentModels = const [];
   bool importingModel = false;
-  bool exportingInochi = false;
+  bool exportingModel = false;
   String importStatusText = '';
   ModelImportResult? lastImportResult;
   Timer? _prefsSaveDebounce;
@@ -1602,8 +1602,8 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   }
 
   @override
-  Future<Map<String, dynamic>> exportToInochi(Map<String, dynamic> body) async {
-    if (exportingInochi) {
+  Future<Map<String, dynamic>> exportToL2Rig(Map<String, dynamic> body) async {
+    if (exportingModel) {
       return {'ok': false, 'error': 'EXPORT_ALREADY_IN_PROGRESS'};
     }
     final modelPath = engineStatus.modelPath.trim();
@@ -1614,42 +1614,47 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     final defaultId = (meta is Map && meta['id'] is String && (meta['id'] as String).isNotEmpty)
         ? meta['id'] as String
         : deriveCleanModelId(modelPath);
-    final fmt = (body['format']?.toString().toLowerCase() == 'inp') ? 'inp' : 'inx';
+    final asDir = body['asDirectory'] == true;
     final rawOut = (body['outPath'] ?? body['outDir'] ?? body['out'] ?? '').toString().trim();
-    final outPath = rawOut.isNotEmpty
-        ? rawOut
-        : '${Directory(ModelImporterService.resolveDefaultImportRoot()).parent.path}${Platform.pathSeparator}exported_inochi${Platform.pathSeparator}$defaultId.$fmt';
+    final String outPath;
+    if (rawOut.isNotEmpty) {
+      if (!asDir && !rawOut.toLowerCase().endsWith('.l2rig') && Directory(rawOut).existsSync()) {
+        outPath = '$rawOut${Platform.pathSeparator}$defaultId.l2rig';
+      } else {
+        outPath = rawOut;
+      }
+    } else {
+      final exportRoot =
+          '${Directory(ModelImporterService.resolveDefaultImportRoot()).parent.path}${Platform.pathSeparator}exported_l2rig';
+      outPath = asDir
+          ? '$exportRoot${Platform.pathSeparator}$defaultId'
+          : '$exportRoot${Platform.pathSeparator}$defaultId.l2rig';
+    }
 
-    exportingInochi = true;
+    exportingModel = true;
     notifyListeners();
     try {
-      final res = await importer.exportInochiModel(
+      final res = await importer.exportL2RigPackage(
         inputPath: modelPath,
         outPath: outPath,
-        format: fmt,
-        id: body['id']?.toString(),
-        name: body['name']?.toString(),
-        author: body['author']?.toString(),
-        includePhysics: body['includePhysics'] != false,
-        includeParams: body['includeParams'] != false,
-        includeExtMeta: body['includeExtMeta'] != false,
+        asDirectory: asDir,
       );
       if (res['ok'] == true) {
         toast.show(
-          tr('已导出 Inochi2D (.$fmt)：${res['outPath'] ?? outPath}',
-              'Exported Inochi2D (.$fmt): ${res['outPath'] ?? outPath}'),
+          tr('已打包 LangRig v2：${res['outPath'] ?? outPath}',
+              'Packaged LangRig v2: ${res['outPath'] ?? outPath}'),
           tone: VlToastTone.success,
         );
       } else {
         toast.show(
-          tr('导出 Inochi2D 失败：${res['error'] ?? ''}',
-              'Export Inochi2D failed: ${res['error'] ?? ''}'),
+          tr('打包 LangRig v2 失败：${res['error'] ?? ''}',
+              'LangRig v2 packaging failed: ${res['error'] ?? ''}'),
           tone: VlToastTone.error,
         );
       }
       return res;
     } finally {
-      exportingInochi = false;
+      exportingModel = false;
       notifyListeners();
     }
   }
@@ -1814,7 +1819,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
   @override
   Future<Map<String, dynamic>> exportToExternal(Map<String, dynamic> body) async {
-    if (exportingInochi) {
+    if (exportingModel) {
       return {'ok': false, 'error': 'EXPORT_ALREADY_IN_PROGRESS'};
     }
     final pluginId = (body['pluginId'] ?? body['plugin'] ?? '').toString().trim();
@@ -1841,7 +1846,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
         ? Map<String, dynamic>.from(body['options'] as Map)
         : const <String, dynamic>{};
 
-    exportingInochi = true;
+    exportingModel = true;
     notifyListeners();
     try {
       final res = await importer.runExternalExporter(
@@ -1867,7 +1872,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       }
       return res;
     } finally {
-      exportingInochi = false;
+      exportingModel = false;
       notifyListeners();
     }
   }

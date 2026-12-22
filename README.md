@@ -72,9 +72,9 @@ npm run rig:studio -- expr happy
 npm run rig:studio -- view --fps 120
 npm run rig:studio -- obs spout on --width 1920 --height 1080
 
-# 导出为开放标准 Inochi2D (.inx / .inp) 或导入 .inx / .inp
-npm run rig:export-inx -- models/qitide/qitide.l2rig.json --out ./qitide.inx
-npm run rig:import-inx -- ./qitide.inx --out ./imported_qitide
+# 打包为 LangRig v2 单文件 (.l2rig) 或导入开放格式 Inochi2D (.inx / .inp)
+npm run rig:pack-l2rig -- models/qitide/qitide.l2rig.json --out ./qitide.l2rig
+npm run rig:import-inx -- ./puppet.inx --out ./imported_puppet
 
 # 启动 stdio MCP Server（可供 AI Agent 直接调用）
 npm run mcp:studio

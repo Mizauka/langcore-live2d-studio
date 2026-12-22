@@ -230,17 +230,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('导入模型 / 模型库'), findsNothing);
 
-    // Open Export Model Dialog (Inochi2D + auto-discovered local exporter plugins)
-    await tester.tap(find.text('导出 .inx'));
+    // Open Export Model Dialog (LangRig v2 .l2rig + auto-discovered local exporter plugins)
+    await tester.tap(find.text('导出'));
     await tester.pumpAndSettle();
-    expect(find.text('导出模型 · Inochi2D (.inx / .inp)'), findsOneWidget);
+    expect(find.text('导出模型 · LangRig v2 (.l2rig)'), findsOneWidget);
     expect(find.text('导出目标与本地插件'), findsOneWidget);
-    expect(find.text('.inx (Inochi Creator 工程)'), findsOneWidget);
+    expect(find.text('单文件 .l2rig (ZIP 归档)'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.text('关闭'));
     await tester.pumpAndSettle();
-    expect(find.text('导出模型 · Inochi2D (.inx / .inp)'), findsNothing);
+    expect(find.text('导出模型 · LangRig v2 (.l2rig)'), findsNothing);
   });
 
   testWidgets('3-Mode Shell switches seamlessly across Stage, Workspace, and Agent with Extensions center',

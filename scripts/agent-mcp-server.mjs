@@ -19,7 +19,8 @@ import {
   validateLangRig,
 } from './l2rig-core.mjs';
 import { importMoc3Model } from './moc3-importer.mjs';
-import { exportInochiModel, importInochiModel } from './inochi-codec.mjs';
+import { importInochiModel } from './inochi-codec.mjs';
+import { migrateV1ToV2 } from './l2rig-v2.mjs';
 import { discoverExternalExporters, runExternalExporter } from './external-exporters.mjs';
 import { importPsdModel } from './psd-importer.mjs';
 import { importSpineModel } from './spine-importer.mjs';
@@ -497,21 +498,15 @@ export const TOOLS = [
     },
   },
   {
-    name: 'rig_export_inochi',
+    name: 'rig_export_l2rig',
     description:
-      'Export a LangRig v1 model (either the active model in running Studio or an offline .l2rig.json file) to an open BSD-2-Clause Inochi2D .inx (Inochi Creator project) or .inp (Inochi Session puppet) binary container.',
+      'Package a LangRig model (either the active model in running Studio or an offline .l2rig.json file) into a self-contained open LangRig v2 .l2rig ZIP archive or unpacked project directory.',
     inputSchema: {
       type: 'object',
       properties: {
-        inputPath: { type: 'string', description: 'Optional offline .l2rig.json path (omit to export the currently loaded model in live Studio)' },
-        outPath: { type: 'string', description: 'Destination .inx/.inp file path or directory' },
-        format: { type: 'string', enum: ['inx', 'inp'], description: 'Output container type: inx (Inochi Creator) or inp (Inochi Session)' },
-        id: { type: 'string' },
-        name: { type: 'string' },
-        author: { type: 'string' },
-        includePhysics: { type: 'boolean' },
-        includeParams: { type: 'boolean' },
-        includeExtMeta: { type: 'boolean' },
+        inputPath: { type: 'string', description: 'Optional offline .l2rig.json path (omit to package the currently loaded model in live Studio)' },
+        outPath: { type: 'string', description: 'Destination .l2rig archive path or directory' },
+        asDirectory: { type: 'boolean', description: 'If true, write an unpacked v2 project directory instead of a single-file .l2rig ZIP archive' },
       },
       required: ['outPath'],
     },
@@ -954,22 +949,18 @@ export async function executeTool(name, args) {
       return { ok: true, status: 200, data: result };
     }
 
-    case 'rig_export_inochi': {
+    case 'rig_export_l2rig': {
       if (typeof safeArgs.inputPath === 'string' && safeArgs.inputPath.trim()) {
-        const result = exportInochiModel({
+        const outPath = String(safeArgs.outPath || '').trim();
+        const packZip = !safeArgs.asDirectory && outPath.toLowerCase().endsWith('.l2rig');
+        const result = migrateV1ToV2({
           inputPath: safeArgs.inputPath.trim(),
-          outPath: safeArgs.outPath,
-          format: safeArgs.format,
-          id: safeArgs.id,
-          name: safeArgs.name,
-          author: safeArgs.author,
-          includePhysics: safeArgs.includePhysics,
-          includeParams: safeArgs.includeParams,
-          includeExtMeta: safeArgs.includeExtMeta,
+          outPath,
+          packZip,
         });
         return { ok: true, status: 200, data: result };
       }
-      return callBridge('POST', '/api/rig/export-inochi', safeArgs);
+      return callBridge('POST', '/api/rig/export-l2rig', safeArgs);
     }
 
     case 'rig_list_exporters': {
