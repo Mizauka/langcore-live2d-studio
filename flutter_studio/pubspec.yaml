@@ -13,6 +13,8 @@ dependencies:
   material_ui: ^1.11.1
   valance_ui:
     path: ../../../ValanceUIFlutter
+  langrig_domain:
+    path: ../packages/langrig_domain
   path: ^1.9.1
 
 dev_dependencies:

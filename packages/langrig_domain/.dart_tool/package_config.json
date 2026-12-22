@@ -1,0 +1,22 @@
+{
+  "configVersion": 2,
+  "packages": [
+    {
+      "name": "path",
+      "rootUri": "file:///C:/Users/Mizauka/AppData/Local/Pub/Cache/hosted/pub.dev/path-1.9.1",
+      "packageUri": "lib/",
+      "languageVersion": "3.4"
+    },
+    {
+      "name": "langrig_domain",
+      "rootUri": "../",
+      "packageUri": "lib/",
+      "languageVersion": "3.10"
+    }
+  ],
+  "generator": "pub",
+  "generatorVersion": "3.14.0",
+  "flutterRoot": "file:///C:/src/flutter",
+  "flutterVersion": "3.50.1",
+  "pubCache": "file:///C:/Users/Mizauka/AppData/Local/Pub/Cache"
+}
