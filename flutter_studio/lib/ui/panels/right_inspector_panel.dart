@@ -5,6 +5,7 @@ import 'package:valance_ui/valance_ui.dart';
 
 import '../../models/studio_models.dart';
 import '../../state/studio_controller.dart';
+import 'agent_dashboard_panel.dart';
 
 class RightInspectorPanel extends StatelessWidget {
   const RightInspectorPanel({super.key});
@@ -23,23 +24,28 @@ class RightInspectorPanel extends StatelessWidget {
             color: t.bgSurface,
             border: Border(bottom: BorderSide(color: t.dividerHairline)),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: VlTabs(
-            activeValue: ctrl.activeRightTab,
-            items: [
-              VlDockItem(
-                id: 'physics',
-                icon: 'sparkles',
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: VlSegmentedControl<String>(
+            size: VlSegmentSize.sm,
+            surface: VlSegmentSurface.base,
+            fullWidth: true,
+            compactLabels: true,
+            value: ctrl.activeRightTab,
+            options: [
+              VlSegmentOption(
+                value: 'physics',
                 label: ctrl.tr('物理', 'Physics'),
               ),
-              VlDockItem(
-                id: 'view',
-                icon: 'monitor',
+              VlSegmentOption(
+                value: 'view',
                 label: ctrl.tr('镜头', 'View'),
               ),
-              VlDockItem(
-                id: 'logs',
-                icon: 'terminal',
+              const VlSegmentOption(
+                value: 'agent',
+                label: 'Agent',
+              ),
+              VlSegmentOption(
+                value: 'logs',
                 label: ctrl.tr('日志', 'Logs'),
               ),
             ],
@@ -49,6 +55,7 @@ class RightInspectorPanel extends StatelessWidget {
         Expanded(
           child: switch (ctrl.activeRightTab) {
             'view' => _buildViewTab(context, ctrl, t, scale),
+            'agent' => const AgentDashboardPanel(embedded: true),
             'logs' => _buildLogsTab(context, ctrl, t, scale),
             _ => _buildPhysicsTab(context, ctrl, t, scale),
           },

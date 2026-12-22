@@ -9,6 +9,7 @@ Thumbs.db
 *.local
 
 # Flutter & Native C++ build outputs
+.dart_tool/
 flutter_studio/build/
 flutter_studio/.dart_tool/
 flutter_studio/.flutter-plugins
