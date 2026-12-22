@@ -33,6 +33,7 @@ const EXT_SECT_MAGIC = Buffer.from('EXT_SECT', 'ascii');
 export const INOCHI_TEX_PNG = 0;
 export const INOCHI_TEX_TGA = 1;
 export const INOCHI_TEX_BC7 = 2;
+export const INOCHI_NO_TEXTURE = 4294967295; // uint.max (NO_TEXTURE sentinel in inochi2d)
 
 // ---------------------------------------------------------------------------
 // 1. Zero-Dependency Lossless PNG Encoder (RGBA8) & TGA Decoder (24/32-bit)
@@ -610,7 +611,7 @@ function build1DParam({ uuid, name, min = -1, max = 1, def = 0, axisPoints = [0,
     name,
     is_vec2: false,
     min: [min, 0],
-    max: [max, 0],
+    max: [max, 1],
     defaults: [def, 0],
     axis_points: [axisPoints, [0]],
     merge_mode: 'Additive',
@@ -643,6 +644,16 @@ function makeTransformBinding(nodeUuid, paramName, valuesMatrix, isSetMatrix, mo
     isSet: isSetMatrix,
     interpolate_mode: mode,
   };
+}
+
+function make1DTransformBinding(nodeUuid, paramName, values1D, mode = 'Linear') {
+  return makeTransformBinding(
+    nodeUuid,
+    paramName,
+    values1D.map((v) => [v]),
+    values1D.map(() => [true]),
+    mode
+  );
 }
 
 export function exportInochiModel(options) {
@@ -847,14 +858,13 @@ export function exportInochiModel(options) {
         scale: [1, 1],
       },
       lockToRoot: false,
-      textures: [texIdx, -1, -1],
+      textures: [texIdx, INOCHI_NO_TEXTURE, INOCHI_NO_TEXTURE],
       blend_mode: blendMode,
       tint: [1, 1, 1],
       screenTint: [0, 0, 0],
-      emissionStrength: 1,
       mask_threshold: 0.5,
       opacity: round2(part.opacity ?? 1.0),
-      masks,
+      ...(masks.length > 0 ? { masks } : {}),
       mesh: buildGridMesh(tight.width, tight.height, gridCols, gridRows),
     };
 
@@ -1017,7 +1027,6 @@ export function exportInochiModel(options) {
       [true, true, true],
       [true, true, true],
     ];
-    const isSet1x3 = [[true, true, true]];
 
     params.push(
       build2DParam({
@@ -1028,9 +1037,9 @@ export function exportInochiModel(options) {
             headNodeUuid,
             'transform.t.x',
             [
-              [-headShiftX, 0, headShiftX],
-              [-headShiftX, 0, headShiftX],
-              [-headShiftX, 0, headShiftX],
+              [-headShiftX, -headShiftX, -headShiftX],
+              [0, 0, 0],
+              [headShiftX, headShiftX, headShiftX],
             ],
             isSet3x3
           ),
@@ -1038,9 +1047,9 @@ export function exportInochiModel(options) {
             headNodeUuid,
             'transform.t.y',
             [
-              [headShiftY, headShiftY, headShiftY],
-              [0, 0, 0],
-              [-headShiftY, -headShiftY, -headShiftY],
+              [headShiftY, 0, -headShiftY],
+              [headShiftY, 0, -headShiftY],
+              [headShiftY, 0, -headShiftY],
             ],
             isSet3x3
           ),
@@ -1049,7 +1058,7 @@ export function exportInochiModel(options) {
       build1DParam({
         uuid: allocUuid('param:Head::Roll'),
         name: 'Head:: Roll',
-        bindings: [makeTransformBinding(headNodeUuid, 'transform.r.z', [[-headRollRad, 0, headRollRad]], isSet1x3)],
+        bindings: [make1DTransformBinding(headNodeUuid, 'transform.r.z', [-headRollRad, 0, headRollRad])],
       }),
       build2DParam({
         uuid: allocUuid('param:Body::Yaw-Pitch'),
@@ -1059,9 +1068,9 @@ export function exportInochiModel(options) {
             bodyNodeUuid,
             'transform.t.x',
             [
-              [-bodyShiftX, 0, bodyShiftX],
-              [-bodyShiftX, 0, bodyShiftX],
-              [-bodyShiftX, 0, bodyShiftX],
+              [-bodyShiftX, -bodyShiftX, -bodyShiftX],
+              [0, 0, 0],
+              [bodyShiftX, bodyShiftX, bodyShiftX],
             ],
             isSet3x3
           ),
@@ -1070,7 +1079,7 @@ export function exportInochiModel(options) {
       build1DParam({
         uuid: allocUuid('param:Body::Roll'),
         name: 'Body:: Roll',
-        bindings: [makeTransformBinding(bodyNodeUuid, 'transform.r.z', [[-bodyRollRad, 0, bodyRollRad]], isSet1x3)],
+        bindings: [make1DTransformBinding(bodyNodeUuid, 'transform.r.z', [-bodyRollRad, 0, bodyRollRad])],
       })
     );
 
@@ -1087,7 +1096,7 @@ export function exportInochiModel(options) {
         max: 1,
         def: 1,
         axisPoints: [0, 1],
-        bindings: eyeLUuids.map((u) => makeTransformBinding(u, 'transform.s.y', [[0.08, 1.0]], [[true, true]])),
+        bindings: eyeLUuids.map((u) => make1DTransformBinding(u, 'transform.s.y', [0.08, 1.0])),
       }),
       build1DParam({
         uuid: allocUuid('param:Eye::Right::Blink'),
@@ -1096,7 +1105,7 @@ export function exportInochiModel(options) {
         max: 1,
         def: 1,
         axisPoints: [0, 1],
-        bindings: eyeRUuids.map((u) => makeTransformBinding(u, 'transform.s.y', [[0.08, 1.0]], [[true, true]])),
+        bindings: eyeRUuids.map((u) => make1DTransformBinding(u, 'transform.s.y', [0.08, 1.0])),
       }),
       build2DParam({
         uuid: allocUuid('param:Eye::Gaze'),
@@ -1106,9 +1115,9 @@ export function exportInochiModel(options) {
             u,
             'transform.t.x',
             [
-              [-7, 0, 7],
-              [-7, 0, 7],
-              [-7, 0, 7],
+              [-7, -7, -7],
+              [0, 0, 0],
+              [7, 7, 7],
             ],
             isSet3x3
           ),
@@ -1116,9 +1125,9 @@ export function exportInochiModel(options) {
             u,
             'transform.t.y',
             [
-              [5, 5, 5],
-              [0, 0, 0],
-              [-5, -5, -5],
+              [5, 0, -5],
+              [5, 0, -5],
+              [5, 0, -5],
             ],
             isSet3x3
           ),
@@ -1136,7 +1145,7 @@ export function exportInochiModel(options) {
         max: 1,
         def: 0,
         axisPoints: [0, 1],
-        bindings: mouthOpenUuids.map((u) => makeTransformBinding(u, 'transform.s.y', [[0.05, 1.0]], [[true, true]])),
+        bindings: mouthOpenUuids.map((u) => make1DTransformBinding(u, 'transform.s.y', [0.05, 1.0])),
       })
     );
 
@@ -1145,7 +1154,7 @@ export function exportInochiModel(options) {
         build1DParam({
           uuid: hairParamUuid,
           name: 'Hair:: Sway',
-          bindings: [makeTransformBinding(hairGroupUuid, 'transform.r.z', [[-0.14, 0, 0.14]], isSet1x3)],
+          bindings: [make1DTransformBinding(hairGroupUuid, 'transform.r.z', [-0.14, 0, 0.14])],
         })
       );
     }
@@ -1154,7 +1163,7 @@ export function exportInochiModel(options) {
         build1DParam({
           uuid: tailParamUuid,
           name: 'Tail:: Sway',
-          bindings: [makeTransformBinding(tailGroupUuid, 'transform.r.z', [[-0.28, 0, 0.28]], isSet1x3)],
+          bindings: [make1DTransformBinding(tailGroupUuid, 'transform.r.z', [-0.28, 0, 0.28])],
         })
       );
     }
@@ -1166,7 +1175,7 @@ export function exportInochiModel(options) {
         build1DParam({
           uuid: earParamUuid,
           name: 'Ear:: Twitch',
-          bindings: earUuids.map((u) => makeTransformBinding(u, 'transform.r.z', [[-0.18, 0, 0.18]], isSet1x3)),
+          bindings: earUuids.map((u) => make1DTransformBinding(u, 'transform.r.z', [-0.18, 0, 0.18])),
         })
       );
     }
@@ -1179,13 +1188,13 @@ export function exportInochiModel(options) {
       rigger: String(options.author || 'QiTide LangRig Studio'),
       artist: String(options.author || 'QiTide LangRig Studio'),
       rights: {
-        allowed_users: 'OnlyAuthor',
-        allow_violence: false,
-        allow_sexual: false,
-        allow_commercial: false,
-        allow_redistribution: false,
-        allow_modification: true,
-        require_attribution: true,
+        allowedUsers: 'OnlyAuthor',
+        allowViolence: false,
+        allowSexual: false,
+        allowCommercial: false,
+        allowRedistribution: 'Prohibited',
+        allowModification: 'AllowPersonal',
+        requireAttribution: true,
       },
       copyright: '',
       licenseURL: '',
@@ -1294,8 +1303,8 @@ function flattenInochiNodes(rootNode) {
     const nType = String(node.type || 'Node');
     if (nType === 'Part' || nType === 'Mask') {
       const texSlots = Array.isArray(node.textures) ? node.textures : [];
-      const albedoIdx = typeof texSlots[0] === 'number' ? texSlots[0] : -1;
-      if (albedoIdx >= 0) {
+      const albedoIdx = typeof texSlots[0] === 'number' ? texSlots[0] : INOCHI_NO_TEXTURE;
+      if (albedoIdx >= 0 && albedoIdx < INOCHI_NO_TEXTURE) {
         parts.push({
           uuid: node.uuid,
           name: String(node.name || `part_${parts.length}`),

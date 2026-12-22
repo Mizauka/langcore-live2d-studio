@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  INOCHI_NO_TEXTURE,
   INOCHI_TEX_PNG,
   INOCHI_TEX_TGA,
   decodeTgaRgba,
@@ -193,6 +194,56 @@ test('QiTide bundled LangRig exports to spec-compliant .inx & .inp and round-tri
       headNode.children.some((n) => n.name === 'head_fin_L_back'),
       'Cat ears (head_fin_L_back) must be parented under Head, not Body!'
     );
+
+    // Strict Inochi2D v0.8.x (fghj / mir.parse!uint) schema invariants:
+    // 1. All uint fields (uuid, textures, mask sources, simplephysics param, mesh indices) must be non-negative uint32/uint16
+    const assertUint32 = (v, label) => {
+      assert.equal(typeof v, 'number', `${label} must be number`);
+      assert.ok(Number.isInteger(v) && v >= 0 && v <= 0xffffffff, `${label}=${v} must be uint32`);
+    };
+    (function checkNode(n) {
+      assertUint32(n.uuid, `node(${n.name}).uuid`);
+      if (n.type === 'Part') {
+        assert.ok(Array.isArray(n.textures) && n.textures.length === 3, `Part(${n.name}).textures must have 3 slots`);
+        for (let s = 0; s < 3; s++) {
+          assertUint32(n.textures[s], `Part(${n.name}).textures[${s}]`);
+        }
+        assert.equal(n.textures[1], INOCHI_NO_TEXTURE, 'Unused emissive slot must be uint.max (4294967295)');
+        assert.equal(n.textures[2], INOCHI_NO_TEXTURE, 'Unused bumpmap slot must be uint.max (4294967295)');
+        assert.equal('emissionStrength' in n, false, 'Omit default emissionStrength to avoid inochi2d 0.8.6/0.8.7 tint typo');
+        for (const m of n.masks || []) {
+          assertUint32(m.source, `Part(${n.name}).mask.source`);
+        }
+        for (const idx of n.mesh?.indices || []) {
+          assert.ok(Number.isInteger(idx) && idx >= 0 && idx <= 0xffff, `Part(${n.name}).mesh index ${idx} must be ushort`);
+        }
+      } else if (n.type === 'SimplePhysics') {
+        assertUint32(n.param, `SimplePhysics(${n.name}).param`);
+      }
+      for (const c of n.children || []) checkNode(c);
+    })(parsed.puppet.nodes);
+
+    // 2. Parameter binding values/isSet matrices must match [xCount][yCount] == [axis_points[0].length][axis_points[1].length]
+    for (const p of parsed.puppet.param || []) {
+      assertUint32(p.uuid, `param(${p.name}).uuid`);
+      assert.ok(p.max[0] > p.min[0] && p.max[1] > p.min[1], `param(${p.name}) must have non-zero axis ranges`);
+      const xCount = p.axis_points[0].length;
+      const yCount = p.axis_points[1].length;
+      for (const b of p.bindings || []) {
+        assertUint32(b.node, `param(${p.name}).binding.node`);
+        assert.equal(b.values.length, xCount, `param(${p.name}).${b.param_name} values X length mismatch`);
+        assert.equal(b.isSet.length, xCount, `param(${p.name}).${b.param_name} isSet X length mismatch`);
+        for (let xi = 0; xi < xCount; xi++) {
+          assert.equal(b.values[xi].length, yCount, `param(${p.name}).${b.param_name} values[${xi}] Y length mismatch`);
+          assert.equal(b.isSet[xi].length, yCount, `param(${p.name}).${b.param_name} isSet[${xi}] Y length mismatch`);
+        }
+      }
+    }
+
+    // 3. PuppetUsageRights uses canonical camelCase keys
+    assert.equal(parsed.puppet.meta.rights.allowedUsers, 'OnlyAuthor');
+    assert.equal(parsed.puppet.meta.rights.allowRedistribution, 'Prohibited');
+    assert.equal(parsed.puppet.meta.rights.allowModification, 'AllowPersonal');
 
     // Also test .inp runtime container export
     const inpPath = path.join(tmpDir, 'qitide.inp');
