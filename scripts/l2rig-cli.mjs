@@ -14,6 +14,7 @@ import {
 } from './l2rig-core.mjs';
 import { importMoc3Model } from './moc3-importer.mjs';
 import { exportInochiModel, importInochiModel } from './inochi-codec.mjs';
+import { discoverExternalExporters, runExternalExporter } from './external-exporters.mjs';
 import { importPsdModel } from './psd-importer.mjs';
 import { importSpineModel } from './spine-importer.mjs';
 
@@ -31,6 +32,8 @@ Offline Manifest & Migration Commands:
   node scripts/l2rig-cli.mjs import-moc3  <model.model3.json|.moc3> --out <dir> [--id <id>] [--name <name>] [--height 1328] [--backend auto|native|cubism-core] [--cubism-core <dll>] [--native-canvas] [--include-hidden]
   node scripts/l2rig-cli.mjs import-inx   <model.inx|.inp> --out <dir> [--id <id>] [--name <name>] [--height 1328] [--native-canvas]
   node scripts/l2rig-cli.mjs export-inx   <model.l2rig.json> --out <file.inx|file.inp|dir> [--format inx|inp] [--id <id>] [--name <name>] [--author <name>] [--no-physics] [--no-params] [--no-ext]
+  node scripts/l2rig-cli.mjs exporters
+  node scripts/l2rig-cli.mjs export-external <model.l2rig.json> --plugin <id> --out <dir|file> [--id <id>] [--name <name>] [--opt key=val ...]
   node scripts/l2rig-cli.mjs import-spine <skeleton.json> --out <dir> [--atlas <file.atlas>] [--images <dir>] [--id <id>] [--name <name>] [--height 1328] [--native-canvas]
   node scripts/l2rig-cli.mjs import-psd   <character.psd> --out <dir> [--id <id>] [--name <name>]
 
@@ -39,6 +42,8 @@ Live Flutter Studio Remote Control (--url http://127.0.0.1:17355):
   node scripts/l2rig-cli.mjs studio load <model.l2rig.json>
   node scripts/l2rig-cli.mjs studio import <model.inx|.inp|.moc3|.model3.json|.json|.atlas|.psd> [--out <dir>] [--name <name>] [--height 1328] [--native-canvas] [--include-hidden] [--backend auto|native|cubism-core]
   node scripts/l2rig-cli.mjs studio export-inx --out <file.inx|file.inp|dir> [--format inx|inp] [--id <id>] [--name <name>] [--author <name>] [--no-physics] [--no-params] [--no-ext]
+  node scripts/l2rig-cli.mjs studio exporters
+  node scripts/l2rig-cli.mjs studio export-external --plugin <id> --out <dir|file> [--id <id>] [--name <name>] [--opt key=val ...]
   node scripts/l2rig-cli.mjs studio rig [--section <dot.path|parts>]
   node scripts/l2rig-cli.mjs studio expr <id>
   node scripts/l2rig-cli.mjs studio params --set ParamAngleZ=20 [--set ...] [--reset]
@@ -337,6 +342,53 @@ function cmdImportInx(args) {
   console.log(JSON.stringify(result, null, 2));
 }
 
+function extractAllFlagValues(args, flagName) {
+  const values = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === flagName && args[i + 1] !== undefined) values.push(args[++i]);
+    else if (args[i].startsWith(`${flagName}=`)) values.push(args[i].slice(flagName.length + 1));
+  }
+  return values;
+}
+
+function parseKeyValOptions(args) {
+  const opts = {};
+  for (const expr of extractAllFlagValues(args, '--opt')) {
+    const eq = expr.indexOf('=');
+    if (eq <= 0) continue;
+    opts[expr.slice(0, eq).trim()] = parseTypedCliValue(expr.slice(eq + 1).trim());
+  }
+  return opts;
+}
+
+function cmdExporters() {
+  const plugins = discoverExternalExporters({ repoRoot: REPO_ROOT });
+  console.log(JSON.stringify({ ok: true, count: plugins.length, exporters: plugins }, null, 2));
+}
+
+function cmdExportExternal(args) {
+  const inputPath = args.find((a) => !a.startsWith('--'));
+  const pluginId = extractFlag(args, '--plugin') || extractFlag(args, '-p');
+  const outPath = extractFlag(args, '--out') || extractFlag(args, '-o');
+  if (!inputPath || !pluginId || !outPath) {
+    console.error(
+      'Usage: node scripts/l2rig-cli.mjs export-external <model.l2rig.json> --plugin <id> --out <dir|file> [--id <id>] [--name <name>] [--opt key=val ...]'
+    );
+    process.exit(1);
+  }
+  const result = runExternalExporter({
+    pluginId,
+    inputPath,
+    outPath,
+    id: extractFlag(args, '--id') || undefined,
+    name: extractFlag(args, '--name') || undefined,
+    options: parseKeyValOptions(args),
+    repoRoot: REPO_ROOT,
+  });
+  console.log(JSON.stringify(result, null, 2));
+  if (!result.ok) process.exit(1);
+}
+
 function cmdExportInx(args) {
   const inputPath = args.find((a) => !a.startsWith('--'));
   const outPath = extractFlag(args, '--out') || extractFlag(args, '-o');
@@ -412,6 +464,31 @@ async function cmdStudio(args) {
         includeExtMeta: !rest.includes('--no-ext'),
       };
       const data = await studioFetch(baseUrl, 'POST', '/api/rig/export-inochi', payload);
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'exporters': {
+      const data = await studioFetch(baseUrl, 'GET', '/api/rig/exporters');
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    case 'export-external': {
+      const pluginId = extractFlag(rest, '--plugin') || extractFlag(rest, '-p');
+      const outRaw = extractFlag(rest, '--out') || extractFlag(rest, '-o');
+      if (!pluginId) {
+        console.error(
+          'Usage: node scripts/l2rig-cli.mjs studio export-external --plugin <id> --out <dir|file> [--id <id>] [--name <name>] [--opt key=val ...]'
+        );
+        process.exit(1);
+      }
+      const payload = {
+        pluginId,
+        outPath: outRaw ? path.resolve(outRaw) : undefined,
+        id: extractFlag(rest, '--id') || undefined,
+        name: extractFlag(rest, '--name') || undefined,
+        options: parseKeyValOptions(rest),
+      };
+      const data = await studioFetch(baseUrl, 'POST', '/api/rig/export-external', payload);
       console.log(JSON.stringify(data, null, 2));
       return;
     }
@@ -856,6 +933,12 @@ async function main() {
     case 'export-inp':
     case 'export-inochi':
       cmdExportInx(rest);
+      break;
+    case 'exporters':
+      cmdExporters();
+      break;
+    case 'export-external':
+      cmdExportExternal(rest);
       break;
     case 'import-spine':
       cmdImportSpine(rest);

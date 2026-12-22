@@ -21,6 +21,8 @@ abstract class StudioControlDelegate {
   Future<Map<String, dynamic>> loadRigPath(String path);
   Future<Map<String, dynamic>> importExternalModel(Map<String, dynamic> body);
   Future<Map<String, dynamic>> exportToInochi(Map<String, dynamic> body);
+  Future<List<Map<String, dynamic>>> listExternalExporters();
+  Future<Map<String, dynamic>> exportToExternal(Map<String, dynamic> body);
   Future<Map<String, dynamic>> saveRig();
   Future<void> applyParamsPatch(
     Map<String, double> patch, {
@@ -363,6 +365,14 @@ class StudioControlServer {
         responseBody = await delegate.exportToInochi(body);
         if (responseBody['ok'] != true) statusCode = 400;
         summary = 'export inochi -> ${responseBody['outPath'] ?? body['outPath'] ?? ''}';
+      } else if (method == 'GET' && path == '/api/rig/exporters') {
+        final exporters = await delegate.listExternalExporters();
+        responseBody = {'ok': true, 'count': exporters.length, 'exporters': exporters};
+        summary = 'exporters (${exporters.length})';
+      } else if (method == 'POST' && path == '/api/rig/export-external') {
+        responseBody = await delegate.exportToExternal(body);
+        if (responseBody['ok'] != true) statusCode = 400;
+        summary = 'export external(${body['pluginId'] ?? ''}) -> ${responseBody['outPath'] ?? ''}';
       } else if (method == 'POST' && path == '/api/rig/save') {
         responseBody = await delegate.saveRig();
         if (responseBody['ok'] != true) statusCode = 500;

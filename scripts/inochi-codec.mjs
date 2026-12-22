@@ -355,6 +355,13 @@ function sanitizeId(raw, fallback = 'inochi_model') {
   return cleaned || fallback;
 }
 
+function sanitizePartIdPreserveCase(raw, fallback = 'part') {
+  const cleaned = String(raw || '')
+    .replace(/[^A-Za-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || fallback;
+}
+
 function round2(n) {
   return Math.round(n * 100) / 100;
 }
@@ -448,6 +455,7 @@ function blitTransformedRgba(dst, dstW, dstH, src, srcW, srcH, cx, cy, scaleX, s
 
 function classifyInochiPart(name, groupPath, bbox, canvasW, canvasH) {
   const full = `${groupPath}/${name}`.toLowerCase();
+  const inHeadTree = /(?:^|\/)(?:head|face|eyes?|brows?|mouth|hair|ears?)(?:$|\/)/i.test(groupPath || '');
   const cx = bbox.x + bbox.w * 0.5;
   const cy = bbox.y + bbox.h * 0.5;
   const side = /(?:^|[_\s\-\/])(?:l|left)(?:$|[_\s\-\/\d])|左/i.test(full)
@@ -458,32 +466,40 @@ function classifyInochiPart(name, groupPath, bbox, canvasW, canvasH) {
         ? 'L'
         : 'R';
 
-  if (/tail|尾巴|しっぽ/.test(full)) return { role: 'tail', group: 'tail', parent: 'body', side: 'C' };
-  if (/ahoge|呆毛|アホ毛/.test(full)) return { role: 'ahoge', group: 'hair', parent: 'head', side: 'C' };
-  if (/ear|耳|ケモ耳/.test(full)) return { role: side === 'L' ? 'ear_L' : 'ear_R', group: 'head', parent: 'head', side };
-  if (/brow|眉/.test(full)) return { role: side === 'L' ? 'brow_L' : 'brow_R', group: 'brows', parent: 'head', side };
-  if (/iris|pupil|瞳|黑眼珠/.test(full)) return { role: side === 'L' ? 'eye_iris_L' : 'eye_iris_R', group: 'eyes', parent: 'head', side };
-  if (/sclera|eye.*white|眼白/.test(full)) return { role: side === 'L' ? 'eye_sclera_L' : 'eye_sclera_R', group: 'eyes', parent: 'head', side };
-  if (/lash|eyelid|眼睫|眼皮|眼线|eye|目|眼/.test(full)) {
-    return { role: side === 'L' ? 'eye_lash_L' : 'eye_lash_R', group: 'eyes', parent: 'head', side };
-  }
-  if (/tongue|舌/.test(full)) return { role: 'mouth_tongue', group: 'mouth', parent: 'head', side: 'C' };
-  if (/mouth|lip|口|嘴/.test(full)) return { role: 'mouth_open', group: 'mouth', parent: 'head', side: 'C' };
-  if (/nose|鼻/.test(full)) return { role: 'nose', group: 'face', parent: 'head', side: 'C' };
-  if (/blush|cheek|腮红|脸红|頬/.test(full)) return { role: 'cheek_blush', group: 'face', parent: 'head', side: 'C' };
-  if (/bang|fringe|front.*hair|刘海|前发|前髪/.test(full)) return { role: 'hair_bangs', group: 'hair', parent: 'head', side: 'C' };
-  if (/side.*hair|hair.*side|侧发|鬓角|横髪/.test(full)) {
-    return { role: side === 'L' ? 'hair_side_L' : 'hair_side_R', group: 'hair', parent: 'head', side };
-  }
-  if (/back.*hair|hair.*back|后发|後髪|长发/.test(full)) return { role: 'hair_back', group: 'hair', parent: 'head', side: 'C' };
-  if (/hair|发|髪/.test(full)) return { role: cy < canvasH * 0.35 ? 'hair_bangs' : 'hair_back', group: 'hair', parent: 'head', side: 'C' };
-  if (/face|head|脸|顔/.test(full)) return { role: 'face_base', group: 'face', parent: 'head', side: 'C' };
-  if (/neck|脖|首/.test(full)) return { role: 'neck', group: 'body', parent: 'body', side: 'C' };
-  if (/arm|hand|sleeve|手|袖|腕/.test(full)) return { role: side === 'L' ? 'arm_L' : 'arm_R', group: 'body', parent: 'body', side };
-  if (/skirt|apron|裙|围裙/.test(full)) return { role: 'skirt', group: 'body', parent: 'body', side: 'C' };
-  if (/leg|foot|shoe|sock|腿|脚|鞋|袜/.test(full)) return { role: side === 'L' ? 'leg_L' : 'leg_R', group: 'body', parent: 'body', side };
-  if (cy < canvasH * 0.42) return { role: 'head_accessory', group: 'head', parent: 'head', side: 'C' };
-  return { role: 'body_part', group: 'body', parent: 'body', side: 'C' };
+  if (/tail|尾巴|しっぽ/.test(full) && !/twintail/.test(full)) return { role: 'TAIL', group: 'accessory', parent: 'body', side: 'C' };
+  if (/twintail|双马尾/.test(full)) return { role: 'TWINTAIL', group: 'hair', parent: 'head', side };
+  if (/ahoge|呆毛|アホ毛/.test(full)) return { role: 'AHOGE', group: 'hair', parent: 'head', side: 'C' };
+  if (/headdress|headband|maid.*head|发箍|头饰|カチューシャ/.test(full)) return { role: 'MAID_HEADDRESS', group: 'accessory', parent: 'head', side: 'C' };
+  if (/head_fin|cat_?ear|kemonomimi|ear|耳|ケモ耳/.test(full)) return { role: 'HEAD_FIN', group: 'accessory', parent: 'head', side };
+  if (/brow|眉/.test(full)) return { role: 'BROW', group: 'face', parent: 'head', side };
+  if (/eye.*closed|closed.*eye|闭眼/.test(full)) return { role: 'EYE_CLOSED', group: 'face', parent: 'head', side };
+  if (/highlight.*sub|sub.*highlight/.test(full)) return { role: 'EYE_HIGHLIGHT_SUB', group: 'face', parent: 'head', side };
+  if (/highlight|高光/.test(full)) return { role: 'EYE_HIGHLIGHT_MAIN', group: 'face', parent: 'head', side };
+  if (/iris|pupil|瞳|黑眼珠/.test(full)) return { role: 'EYE_IRIS', group: 'face', parent: 'head', side };
+  if (/sclera|eye.*white|眼白/.test(full)) return { role: 'EYE_SCLERA', group: 'face', parent: 'head', side };
+  if (/lash.*lower|lower.*lash|下睫/.test(full)) return { role: 'EYE_LASHES_LOWER', group: 'face', parent: 'head', side };
+  if (/crease|双眼皮/.test(full)) return { role: 'EYE_CREASE', group: 'face', parent: 'head', side };
+  if (/lash|eyelid|眼睫|眼皮|眼线|eye|目|眼/.test(full)) return { role: 'EYE_LASHES_UPPER', group: 'face', parent: 'head', side };
+  if (/tongue.*out|吐舌/.test(full)) return { role: 'MOUTH_TONGUE_OUT', group: 'face', parent: 'head', side: 'C' };
+  if (/tongue|舌/.test(full)) return { role: 'MOUTH_TONGUE', group: 'face', parent: 'head', side: 'C' };
+  if (/pout|嘟嘴/.test(full)) return { role: 'MOUTH_POUT', group: 'face', parent: 'head', side: 'C' };
+  if (/mouth.*closed|closed.*mouth|闭嘴/.test(full)) return { role: 'MOUTH_CLOSED', group: 'face', parent: 'head', side: 'C' };
+  if (/mouth|lip|口|嘴/.test(full)) return { role: 'MOUTH_CAVITY', group: 'face', parent: 'head', side: 'C' };
+  if (/nose|鼻/.test(full)) return { role: 'NOSE', group: 'face', parent: 'head', side: 'C' };
+  if (/blush|cheek|腮红|脸红|頬/.test(full)) return { role: 'FACE_BASE', group: 'face', parent: 'head', side: 'C' };
+  if (/bang|fringe|front.*hair|刘海|前发|前髪/.test(full)) return { role: 'HAIR_BANGS', group: 'hair', parent: 'head', side: 'C' };
+  if (/side.*hair|hair.*side|侧发|鬓角|横髪/.test(full)) return { role: 'HAIR_SIDE', group: 'hair', parent: 'head', side };
+  if (/back.*hair|hair.*back|后发|後髪|长发/.test(full)) return { role: 'BACK_HAIR_WARP', group: 'hair', parent: 'head', side: 'C' };
+  if (/hair|发|髪/.test(full)) return { role: cy < canvasH * 0.35 ? 'HAIR_BANGS' : 'BACK_HAIR_WARP', group: 'hair', parent: 'head', side: 'C' };
+  if (/face|head|脸|顔/.test(full)) return { role: 'FACE_BASE', group: 'head', parent: 'head', side: 'C' };
+  if (/neck.*shadow|脖.*影/.test(full)) return { role: 'NECK_SHADOW', group: 'body', parent: 'body', side: 'C' };
+  if (/neck|脖|首/.test(full)) return { role: 'BODY_INNER', group: 'body', parent: 'body', side: 'C' };
+  if (/arm|hand|sleeve|手|袖|腕/.test(full)) return { role: 'ARM_LIMB', group: 'body', parent: 'body', side };
+  if (/skirt|apron|裙|围裙/.test(full)) return { role: 'SKIRT_PLEATED', group: 'body', parent: 'body', side: 'C' };
+  if (/chest|badge|ribbon.*chest|领结|胸/.test(full)) return { role: 'CHEST_ACCESSORY', group: 'accessory', parent: 'body', side: 'C' };
+  if (/body|torso|jacket|shirt|dress|身|衣|服/.test(full)) return { role: 'JACKET_TORSO', group: 'body', parent: 'body', side: 'C' };
+  if (inHeadTree || cy < canvasH * 0.36) return { role: 'MAID_HEADDRESS', group: 'head', parent: 'head', side: 'C' };
+  return { role: 'CLOTH_SWAY', group: 'body', parent: 'body', side: 'C' };
 }
 
 const STANDARD_LANGRIG_PARAMS = [
@@ -687,15 +703,18 @@ export function exportInochiModel(options) {
   };
 
   // Pre-allocate UUIDs for all parts so masks (`clipBy`) can resolve target UUIDs in one pass
-  const orderedParts = [...(rig.parts || [])].sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
+  const orderedParts = (rig.parts || [])
+    .map((p, idx) => ({ p, idx }))
+    .sort((a, b) => (a.p.zIndex ?? a.p.z ?? a.idx) - (b.p.zIndex ?? b.p.z ?? b.idx))
+    .map((x) => x.p);
   for (const part of orderedParts) {
     partUuidById.set(part.id, allocUuid(`part:${part.id}`));
   }
 
   const headPivotX = (rig.anchors?.headPivot?.[0] ?? halfCW) - halfCW;
   const headPivotY = (rig.anchors?.headPivot?.[1] ?? canvasH * 0.34) - halfCH;
-  const bodyPivotX = (rig.anchors?.bodyPivot?.[0] ?? halfCW) - halfCW;
-  const bodyPivotY = (rig.anchors?.bodyPivot?.[1] ?? canvasH * 0.72) - halfCH;
+  const bodyPivotX = (rig.anchors?.bodyPivot?.[0] ?? rig.anchors?.bodyCenter?.[0] ?? halfCW) - halfCW;
+  const bodyPivotY = (rig.anchors?.bodyPivot?.[1] ?? rig.anchors?.bodyCenter?.[1] ?? canvasH * 0.72) - halfCH;
 
   const bodyNodeUuid = 10;
   const headNodeUuid = 20;
@@ -712,9 +731,37 @@ export function exportInochiModel(options) {
   const exportedPartMeta = [];
   const totalParts = orderedParts.length;
 
+  const HEAD_ATTACHED_ROLES = new Set([
+    'FACE_BASE',
+    'NOSE',
+    'BROW',
+    'HEAD_FIN',
+    'MAID_HEADDRESS',
+    'MOUTH_CAVITY',
+    'MOUTH_CLOSED',
+    'MOUTH_POUT',
+    'MOUTH_TONGUE',
+    'MOUTH_TONGUE_OUT',
+    'EYE_SCLERA',
+    'EYE_IRIS',
+    'EYE_LASHES_UPPER',
+    'EYE_LASHES_LOWER',
+    'EYE_CREASE',
+    'EYE_CLOSED',
+    'EYE_HIGHLIGHT_MAIN',
+    'EYE_HIGHLIGHT_SUB',
+    'EYE_STARRY',
+    'HAIR_BANGS',
+    'HAIR_SIDE',
+    'HAIR_BACK_STRAND',
+    'BACK_HAIR_WARP',
+    'AHOGE',
+    'TWINTAIL',
+  ]);
+
   for (let i = 0; i < totalParts; i++) {
     const part = orderedParts[i];
-    const layerName = part.psdLayer || part.id;
+    const layerName = part.layer || part.psdLayer || part.id;
     const layer = layerByName.get(layerName) || layerByName.get(part.id);
     if (!layer) continue;
 
@@ -730,23 +777,43 @@ export function exportInochiModel(options) {
     const worldCx = (layer.left || 0) + tight.x + tight.width * 0.5 - halfCW;
     const worldCy = (layer.top || 0) + tight.y + tight.height * 0.5 - halfCH;
 
-    const parentTag = part.parent || (part.group === 'head' || part.group === 'face' || part.group === 'eyes' || part.group === 'brows' || part.group === 'mouth' || part.group === 'hair' ? 'head' : 'body');
+    const roleUpper = String(part.role || '').toUpperCase();
+    const isTail = roleUpper === 'TAIL' || part.group === 'tail' || (/tail/i.test(part.id) && !/twintail/i.test(part.id));
+    const isEye = roleUpper.startsWith('EYE_') || part.group === 'eyes';
+    const isHair =
+      roleUpper.startsWith('HAIR_') ||
+      roleUpper === 'BACK_HAIR_WARP' ||
+      roleUpper === 'AHOGE' ||
+      roleUpper === 'TWINTAIL' ||
+      part.group === 'hair';
+    const isHead =
+      !isTail &&
+      (part.parent === 'head' ||
+        isEye ||
+        isHair ||
+        HEAD_ATTACHED_ROLES.has(roleUpper) ||
+        part.group === 'head' ||
+        part.group === 'face' ||
+        part.group === 'brows' ||
+        part.group === 'mouth' ||
+        /head_fin|cat_?ear|headdress|brow|mouth|nose|cheek|face/i.test(part.id));
+
     let groupOriginX = bodyPivotX;
     let groupOriginY = bodyPivotY;
     let targetBucket = bodyChildren;
-    if (part.group === 'tail' || /tail/i.test(part.role || part.id)) {
+    if (isTail) {
       groupOriginX = bodyPivotX;
       groupOriginY = bodyPivotY;
       targetBucket = tailChildren;
-    } else if (part.group === 'hair' || /hair|ahoge/i.test(part.role || part.id)) {
+    } else if (isHair) {
       groupOriginX = headPivotX;
       groupOriginY = headPivotY;
       targetBucket = hairChildren;
-    } else if (part.group === 'eyes' || /eye/i.test(part.role || part.id)) {
+    } else if (isEye) {
       groupOriginX = headPivotX;
       groupOriginY = headPivotY;
       targetBucket = eyeChildren;
-    } else if (parentTag === 'head') {
+    } else if (isHead) {
       groupOriginX = headPivotX;
       groupOriginY = headPivotY;
       targetBucket = headChildren;
@@ -792,17 +859,12 @@ export function exportInochiModel(options) {
     };
 
     targetBucket.push(partNode);
+    // Preserve FULL original LangRig part metadata for 100% lossless round-trip!
     exportedPartMeta.push({
-      id: part.id,
+      ...cloneJson(part),
       uuid,
-      role: part.role || '',
-      group: part.group || '',
-      parent: parentTag,
-      z: part.z ?? i,
-      blendMode: part.blendMode || 'normal',
-      clipBy: part.clipBy || null,
-      visible: part.visible !== false,
-      opacity: part.opacity ?? 1.0,
+      zIndex: part.zIndex ?? part.z ?? i,
+      layer: part.id,
     });
   }
 
@@ -1096,7 +1158,9 @@ export function exportInochiModel(options) {
         })
       );
     }
-    const earUuids = exportedPartMeta.filter((p) => /ear_/i.test(p.id) || /ear_/i.test(p.role)).map((p) => p.uuid);
+    const earUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'HEAD_FIN' || /ear_|head_fin/i.test(p.id))
+      .map((p) => p.uuid);
     if (earUuids.length > 0) {
       params.push(
         build1DParam({
@@ -1142,16 +1206,32 @@ export function exportInochiModel(options) {
 
   const extensions = {};
   if (options.includeExtMeta !== false) {
+    let head9AxisData = rig.head9Axis ? cloneJson(rig.head9Axis) : null;
+    if (!head9AxisData && typeof rig.head9AxisRef === 'string' && rig.head9AxisRef.trim()) {
+      const h9Path = path.resolve(rigDir, rig.head9AxisRef.trim());
+      if (fs.existsSync(h9Path)) {
+        try {
+          head9AxisData = JSON.parse(fs.readFileSync(h9Path, 'utf8'));
+        } catch {
+          head9AxisData = null;
+        }
+      }
+    }
     extensions['com.langcore.langrig'] = {
       format: 'langcore-rig',
       version: '1.0.0',
       id: modelId,
       modelName,
+      meta: rig.meta ? cloneJson(rig.meta) : {},
       canvas: { width: canvasW, height: canvasH },
-      anchors: rig.anchors || {},
-      kinematics: rig.kinematics || DEFAULT_KINEMATICS,
-      physics: rig.physics || DEFAULT_PHYSICS_SPEC,
-      expressions: rig.expressions || [],
+      anchors: rig.anchors ? cloneJson(rig.anchors) : {},
+      render: rig.render ? cloneJson(rig.render) : undefined,
+      kinematics: rig.kinematics ? cloneJson(rig.kinematics) : cloneJson(DEFAULT_KINEMATICS),
+      physics: rig.physics ? cloneJson(rig.physics) : cloneJson(DEFAULT_PHYSICS_SPEC),
+      parameters: Array.isArray(rig.parameters) ? cloneJson(rig.parameters) : undefined,
+      expressions: Array.isArray(rig.expressions) ? cloneJson(rig.expressions) : [],
+      tracking: rig.tracking ? cloneJson(rig.tracking) : undefined,
+      ...(head9AxisData ? { head9Axis: head9AxisData } : {}),
       parts: exportedPartMeta,
     };
   }
@@ -1339,7 +1419,11 @@ export function importInochiModel(options) {
   let originShiftX;
   let originShiftY;
 
-  if (langRigExt?.canvas?.width && langRigExt?.canvas?.height && !options.height) {
+  const hasExactExtCanvas =
+    Boolean(langRigExt?.canvas?.width && langRigExt?.canvas?.height) &&
+    (!options.height || Number(options.height) === Math.round(langRigExt.canvas.height));
+
+  if (hasExactExtCanvas) {
     canvasW = Math.round(langRigExt.canvas.width);
     canvasH = Math.round(langRigExt.canvas.height);
     originShiftX = canvasW * 0.5;
@@ -1357,8 +1441,12 @@ export function importInochiModel(options) {
   }
 
   const extPartById = new Map();
+  const extPartByUuid = new Map();
   if (Array.isArray(langRigExt?.parts)) {
-    for (const ep of langRigExt.parts) extPartById.set(ep.id, ep);
+    for (const ep of langRigExt.parts) {
+      if (ep?.id) extPartById.set(ep.id, ep);
+      if (ep?.uuid !== undefined) extPartByUuid.set(ep.uuid, ep);
+    }
   }
 
   const psdLayers = [];
@@ -1366,10 +1454,12 @@ export function importInochiModel(options) {
   const usedIds = new Set();
   const idByUuid = new Map();
 
-  // First pass: assign clean unique LangRig IDs
+  // First pass: assign clean unique LangRig IDs (preserving _L / _R casing!)
   for (let i = 0; i < validParts.length; i++) {
     const p = validParts[i];
-    let baseId = sanitizeId(p.name, `part_${i}`);
+    const extMeta = extPartByUuid.get(p.uuid) || extPartById.get(p.name) || null;
+    const rawId = extMeta?.id || p.name;
+    const baseId = sanitizePartIdPreserveCase(rawId, `part_${i}`);
     let id = baseId;
     let suffix = 2;
     while (usedIds.has(id)) {
@@ -1393,12 +1483,14 @@ export function importInochiModel(options) {
     const tight = cropRgbaTight(fullRgba, canvasW, canvasH);
     if (!tight) continue;
 
-    const extMeta = extPartById.get(p.cleanId) || extPartById.get(p.name) || null;
+    const extMeta = extPartByUuid.get(p.uuid) || extPartById.get(p.cleanId) || extPartById.get(p.name) || null;
     const cls = extMeta
-      ? { role: extMeta.role || 'body_part', group: extMeta.group || 'body', parent: extMeta.parent || 'body', side: 'C' }
+      ? { role: extMeta.role || 'CLOTH_SWAY', group: extMeta.group || 'body', parent: extMeta.parent || 'body', side: 'C' }
       : classifyInochiPart(p.name, p.groupPath, { x: tight.x, y: tight.y, w: tight.width, h: tight.height }, canvasW, canvasH);
 
-    const blendMode = VALID_BLEND_MODES.includes(p.blendMode) ? p.blendMode : 'normal';
+    const blendMode = VALID_BLEND_MODES.includes(extMeta?.blendMode || p.blendMode)
+      ? (extMeta?.blendMode || p.blendMode)
+      : 'normal';
     let clipBy = extMeta?.clipBy || null;
     if (!clipBy && Array.isArray(p.masks) && p.masks.length > 0) {
       const firstMask = p.masks.find((m) => m && m.source !== undefined && idByUuid.has(m.source));
@@ -1422,21 +1514,30 @@ export function importInochiModel(options) {
       rgba: tight.rgba,
     });
 
-    const meshCols = /hair|tail|face|body|skirt/i.test(cls.role) ? 10 : 6;
-    const meshRows = /hair|tail|face|body|skirt/i.test(cls.role) ? 12 : 6;
+    const meshCols = extMeta?.meshCols || (/hair|tail|face|body|skirt/i.test(cls.role) ? 10 : 6);
+    const meshRows = extMeta?.meshRows || (/hair|tail|face|body|skirt/i.test(cls.role) ? 12 : 6);
+    const basePart = extMeta ? cloneJson(extMeta) : {};
+    delete basePart.uuid;
+    delete basePart.psdLayer;
+    delete basePart.z;
+    const restoredPivot =
+      hasExactExtCanvas && Array.isArray(extMeta?.pivot) && extMeta.pivot.length >= 2
+        ? [round2(extMeta.pivot[0]), round2(extMeta.pivot[1])]
+        : [round2(tight.x + tight.width * 0.5), round2(tight.y + tight.height * 0.5)];
     rigParts.push({
+      ...basePart,
       id: p.cleanId,
-      psdLayer: p.cleanId,
+      name: extMeta?.name || p.name,
+      layer: p.cleanId,
       role: cls.role,
       group: cls.group,
-      parent: cls.parent,
-      z: i,
+      zIndex: hasExactExtCanvas && typeof extMeta?.zIndex === 'number' ? extMeta.zIndex : i * 10,
       opacity: round2(p.opacity),
       visible: p.enabled,
       blendMode,
       ...(clipBy ? { clipBy } : {}),
       bounds: { x: tight.x, y: tight.y, w: tight.width, h: tight.height },
-      pivot: [round2(tight.x + tight.width * 0.5), round2(tight.y + tight.height * 0.5)],
+      pivot: restoredPivot,
       meshCols,
       meshRows,
     });
@@ -1451,15 +1552,15 @@ export function importInochiModel(options) {
   }
 
   // Infer anchors (or restore exact anchors from com.langcore.langrig extension)
-  const facePart = rigParts.find((p) => p.role === 'face_base') || rigParts.find((p) => p.parent === 'head');
+  const facePart = rigParts.find((p) => p.role === 'FACE_BASE') || rigParts.find((p) => p.group === 'head');
   const faceCx = facePart ? facePart.bounds.x + facePart.bounds.w * 0.5 : canvasW * 0.5;
   const faceCy = facePart ? facePart.bounds.y + facePart.bounds.h * 0.52 : canvasH * 0.34;
   const faceW = facePart ? facePart.bounds.w : canvasW * 0.28;
   const faceH = facePart ? facePart.bounds.h : canvasH * 0.18;
-  const eyeLPart = rigParts.find((p) => /eye_iris_l|eye_sclera_l|eye_lash_l/i.test(p.role));
-  const eyeRPart = rigParts.find((p) => /eye_iris_r|eye_sclera_r|eye_lash_r/i.test(p.role));
-  const mouthPart = rigParts.find((p) => /mouth_/i.test(p.role));
-  const neckPart = rigParts.find((p) => p.role === 'neck');
+  const eyeLPart = rigParts.find((p) => (p.role === 'EYE_IRIS' || p.role === 'EYE_SCLERA') && /_l\b|_l_/i.test(p.id));
+  const eyeRPart = rigParts.find((p) => (p.role === 'EYE_IRIS' || p.role === 'EYE_SCLERA') && /_r\b|_r_/i.test(p.id));
+  const mouthPart = rigParts.find((p) => String(p.role || '').startsWith('MOUTH_'));
+  const neckPart = rigParts.find((p) => p.role === 'BODY_INNER' || p.role === 'NECK_SHADOW');
   const defaultAnchors = {
     headPivot: [round2(faceCx), round2(faceCy + faceH * 0.32)],
     neckPivot: [
@@ -1481,24 +1582,41 @@ export function importInochiModel(options) {
     ],
     bodyPivot: [round2(canvasW * 0.5), round2(canvasH * 0.72)],
   };
-  const anchors = {
-    ...defaultAnchors,
-    ...(langRigExt?.anchors && typeof langRigExt.anchors === 'object' ? cloneJson(langRigExt.anchors) : {}),
-  };
+  const anchors =
+    hasExactExtCanvas && langRigExt?.anchors && typeof langRigExt.anchors === 'object'
+      ? { ...defaultAnchors, ...cloneJson(langRigExt.anchors) }
+      : defaultAnchors;
 
   const psdFileName = `${modelId}.psd`;
   const psdOutPath = path.join(outDir, psdFileName);
   const psdBuf = writePsdFromLayers({ width: canvasW, height: canvasH, layers: psdLayers });
   fs.writeFileSync(psdOutPath, psdBuf);
 
+  // Restore head9axis.json if embedded in EXT_SECT and canvas matches
+  let head9AxisRef;
+  if (hasExactExtCanvas && langRigExt?.head9Axis && typeof langRigExt.head9Axis === 'object') {
+    const h9Name = 'head9axis.json';
+    fs.writeFileSync(path.join(outDir, h9Name), `${JSON.stringify(langRigExt.head9Axis, null, 2)}\n`, 'utf8');
+    head9AxisRef = h9Name;
+  }
+
+  // Conservative generic kinematics for third-party .inx imports without LangRig extension
+  const genericKinematics = cloneJson(DEFAULT_KINEMATICS);
+  genericKinematics.head.skull3D = false;
+  genericKinematics.head.chinLockStrength = 0;
+  genericKinematics.head.noseProfileShadow = false;
+  genericKinematics.head.faceTurnPlaneShade = false;
+  genericKinematics.mouth.mode = 'classic';
+
   const rig = {
     format: 'langcore-rig',
     version: '1.0.0',
     sourcePsd: psdFileName,
     meta: {
+      ...(langRigExt?.meta && typeof langRigExt.meta === 'object' ? cloneJson(langRigExt.meta) : {}),
       id: modelId,
       name: modelName,
-      version: String(puppet.meta?.version || '1.0.0'),
+      version: String(puppet.meta?.version || langRigExt?.meta?.version || '1.0.0'),
       sourceFormat: path.extname(inputPath).toLowerCase() === '.inp' ? 'inochi2d-inp' : 'inochi2d-inx',
       author: String(puppet.meta?.artist || puppet.meta?.rigger || ''),
       importedAt: new Date().toISOString(),
@@ -1506,13 +1624,19 @@ export function importInochiModel(options) {
     canvas: { width: canvasW, height: canvasH },
     assets: { sourcePsd: psdFileName },
     anchors,
-    kinematics: langRigExt?.kinematics ? cloneJson(langRigExt.kinematics) : cloneJson(DEFAULT_KINEMATICS),
+    ...(langRigExt?.render ? { render: cloneJson(langRigExt.render) } : {}),
+    kinematics: langRigExt?.kinematics ? cloneJson(langRigExt.kinematics) : genericKinematics,
     physics: langRigExt?.physics ? cloneJson(langRigExt.physics) : cloneJson(DEFAULT_PHYSICS_SPEC),
-    parameters: cloneJson(STANDARD_LANGRIG_PARAMS),
+    parameters:
+      Array.isArray(langRigExt?.parameters) && langRigExt.parameters.length > 0
+        ? cloneJson(langRigExt.parameters)
+        : cloneJson(STANDARD_LANGRIG_PARAMS),
     expressions:
       Array.isArray(langRigExt?.expressions) && langRigExt.expressions.length > 0
         ? cloneJson(langRigExt.expressions)
         : cloneJson(DEFAULT_EXPRESSIONS),
+    ...(langRigExt?.tracking ? { tracking: cloneJson(langRigExt.tracking) } : {}),
+    ...(head9AxisRef ? { head9AxisRef } : {}),
     parts: rigParts,
   };
 

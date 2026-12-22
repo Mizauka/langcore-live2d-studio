@@ -15,6 +15,7 @@ import {
   writeInochiBuffer,
 } from '../scripts/inochi-codec.mjs';
 import { validateLangRig } from '../scripts/l2rig-core.mjs';
+import { discoverExternalExporters, runExternalExporter } from '../scripts/external-exporters.mjs';
 import { readPsdLayers } from '../scripts/psd-codec.mjs';
 import { decodePngRgba } from '../scripts/spine-importer.mjs';
 
@@ -158,11 +159,11 @@ test('decodeTgaRgba decodes 32-bit BGRA TGA cleanly and parseInochiBuffer parses
 
     const rig = JSON.parse(fs.readFileSync(res.rigPath, 'utf8'));
     assert.equal(validateLangRig(rig).ok, true);
-    const blush = rig.parts.find((p) => p.id === 'cheekblush');
-    assert.ok(blush, 'Expected CheekBlush part');
+    const blush = rig.parts.find((p) => p.id === 'CheekBlush');
+    assert.ok(blush, 'Expected CheekBlush part with preserved case');
     assert.equal(blush.blendMode, 'multiply');
-    assert.equal(blush.clipBy, 'facebase');
-    assert.equal(blush.role, 'cheek_blush');
+    assert.equal(blush.clipBy, 'FaceBase');
+    assert.equal(blush.role, 'FACE_BASE');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -180,11 +181,18 @@ test('QiTide bundled LangRig exports to spec-compliant .inx & .inp and round-tri
     assert.ok(expRes.paramCount >= 8, `Expected >=8 Inochi2D params, got ${expRes.paramCount}`);
     assert.ok(fs.existsSync(inxPath));
 
-    // Verify binary container magic & structure
+    // Verify binary container magic, Head hierarchy parenting (cat ears under Head!), & structure
     const parsed = parseInochiBuffer(fs.readFileSync(inxPath));
     assert.equal(parsed.puppet.meta.name, expRes.modelName);
     assert.equal(parsed.textures.length, expRes.textureCount);
     assert.ok(parsed.extensions['com.langcore.langrig'], 'Expected com.langcore.langrig extension');
+    assert.ok(parsed.extensions['com.langcore.langrig'].head9Axis, 'Expected head9Axis embedded in EXT_SECT');
+    const bodyNode = parsed.puppet.nodes.children.find((n) => n.name === 'Body');
+    const headNode = bodyNode.children.find((n) => n.name === 'Head');
+    assert.ok(
+      headNode.children.some((n) => n.name === 'head_fin_L_back'),
+      'Cat ears (head_fin_L_back) must be parented under Head, not Body!'
+    );
 
     // Also test .inp runtime container export
     const inpPath = path.join(tmpDir, 'qitide.inp');
@@ -193,9 +201,9 @@ test('QiTide bundled LangRig exports to spec-compliant .inx & .inp and round-tri
     assert.equal(inpRes.format, 'inp');
     assert.ok(fs.existsSync(inpPath));
 
-    // Round-trip import .inx -> new LangRig v1 (.l2rig.json + .psd)
+    // Round-trip import .inx -> new LangRig v1 (.l2rig.json + .psd + head9axis.json) with height=1328 (as Studio does)
     const rtDir = path.join(tmpDir, 'roundtrip');
-    const impRes = importInochiModel({ inputPath: inxPath, outDir: rtDir });
+    const impRes = importInochiModel({ inputPath: inxPath, outDir: rtDir, height: 1328 });
     assert.equal(impRes.ok, true);
     assert.equal(impRes.summary.restoredLangRigExtension, true);
     assert.equal(impRes.summary.importedParts, expRes.partCount);
@@ -203,8 +211,92 @@ test('QiTide bundled LangRig exports to spec-compliant .inx & .inp and round-tri
     const rtRig = JSON.parse(fs.readFileSync(impRes.rigPath, 'utf8'));
     const val = validateLangRig(rtRig);
     assert.equal(val.ok, true, `Round-trip validation errors: ${(val.errors || []).join('; ')}`);
+    assert.equal(rtRig.canvas.width, 996);
+    assert.equal(rtRig.canvas.height, 1328);
+    assert.equal(rtRig.head9AxisRef, 'head9axis.json');
+    assert.ok(fs.existsSync(path.join(rtDir, 'head9axis.json')), 'Expected restored head9axis.json');
+    const earPart = rtRig.parts.find((p) => p.id === 'head_fin_L_back');
+    assert.ok(earPart, 'Expected preserved case ID head_fin_L_back');
+    assert.equal(earPart.role, 'HEAD_FIN');
+    assert.equal(earPart.layer, 'head_fin_L_back');
+    const eyeIris = rtRig.parts.find((p) => p.id === 'eye_L_iris');
+    assert.ok(eyeIris, 'Expected preserved case ID eye_L_iris');
+    assert.equal(eyeIris.role, 'EYE_IRIS');
+    assert.equal(eyeIris.clipBy, 'eye_L_sclera');
     const psd = readPsdLayers(fs.readFileSync(impRes.psdPath));
     assert.ok(psd.layers.length >= expRes.partCount);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('External exporter plugin discovery & execution works cleanly via exporter.plugin.json', () => {
+  const qitideRig = path.join(REPO_ROOT, 'models', 'qitide', 'qitide.l2rig.json');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'langrig-ext-plugin-'));
+  try {
+    const pluginDir = path.join(tmpDir, 'mock-exporter');
+    fs.mkdirSync(pluginDir, { recursive: true });
+    const runnerPath = path.join(pluginDir, 'run.mjs');
+    fs.writeFileSync(
+      runnerPath,
+      `import fs from 'node:fs';
+import path from 'node:path';
+const args = process.argv.slice(2);
+const outIdx = args.indexOf('--out');
+const outDir = outIdx >= 0 ? args[outIdx + 1] : '.';
+fs.mkdirSync(outDir, { recursive: true });
+const outFile = path.join(outDir, 'echo.json');
+fs.writeFileSync(outFile, JSON.stringify({ argv: args }), 'utf8');
+console.log(JSON.stringify({ ok: true, outPath: outDir, echoFile: outFile, argCount: args.length }));
+`,
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(pluginDir, 'exporter.plugin.json'),
+      JSON.stringify(
+        {
+          schema: 'langrig-exporter-plugin/v1',
+          id: 'mock-echo',
+          name: 'Mock Echo Exporter',
+          nameZh: '测试回显导出插件',
+          outputType: 'directory',
+          command: process.execPath,
+          args: [runnerPath, '--input', '{input}', '--out', '{outPath}'],
+          idFlag: '--id',
+          options: [
+            { key: 'quality', type: 'select', flag: '--quality', choices: ['low', 'high'], default: 'high' },
+            { key: 'includePhysics', type: 'bool', flag: '--no-physics', invertBool: true, default: true },
+          ],
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+
+    const discovered = discoverExternalExporters({ repoRoot: tmpDir, extraPaths: [tmpDir] });
+    const mock = discovered.find((p) => p.id === 'mock-echo');
+    assert.ok(mock, 'Expected mock-echo plugin to be discovered');
+    assert.equal(mock.available, true);
+
+    const outDir = path.join(tmpDir, 'export_out');
+    const res = runExternalExporter({
+      pluginId: 'mock-echo',
+      inputPath: qitideRig,
+      outPath: outDir,
+      id: 'qitide_test',
+      options: { quality: 'low', includePhysics: false },
+      repoRoot: tmpDir,
+      extraPaths: [tmpDir],
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.pluginId, 'mock-echo');
+    const echo = JSON.parse(fs.readFileSync(path.join(outDir, 'echo.json'), 'utf8'));
+    assert.ok(echo.argv.includes('--id'));
+    assert.ok(echo.argv.includes('qitide_test'));
+    assert.ok(echo.argv.includes('--quality'));
+    assert.ok(echo.argv.includes('low'));
+    assert.ok(echo.argv.includes('--no-physics'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

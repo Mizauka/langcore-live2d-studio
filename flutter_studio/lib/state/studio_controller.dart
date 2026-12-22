@@ -1625,6 +1625,75 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     }
   }
 
+  List<ExternalExporterPlugin> discoverExternalExporters() {
+    return importer.discoverExternalExporters();
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listExternalExporters() async {
+    return importer.discoverExternalExporters().map((e) => e.toJson()).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> exportToExternal(Map<String, dynamic> body) async {
+    if (exportingInochi) {
+      return {'ok': false, 'error': 'EXPORT_ALREADY_IN_PROGRESS'};
+    }
+    final pluginId = (body['pluginId'] ?? body['plugin'] ?? '').toString().trim();
+    if (pluginId.isEmpty) {
+      return {'ok': false, 'error': 'MISSING_PLUGIN_ID'};
+    }
+    final modelPath = (body['inputPath']?.toString().trim().isNotEmpty == true)
+        ? body['inputPath'].toString().trim()
+        : engineStatus.modelPath.trim();
+    if (modelPath.isEmpty || !File(modelPath).existsSync()) {
+      return {'ok': false, 'error': 'NO_ACTIVE_LANGRIG_MODEL'};
+    }
+
+    final meta = rigManifest['meta'];
+    final defaultId = (meta is Map && meta['id'] is String && (meta['id'] as String).isNotEmpty)
+        ? meta['id'] as String
+        : deriveCleanModelId(modelPath);
+    final rawOut = (body['outPath'] ?? body['outDir'] ?? body['out'] ?? '').toString().trim();
+    final outPath = rawOut.isNotEmpty
+        ? rawOut
+        : '${Directory(ModelImporterService.resolveDefaultImportRoot()).parent.path}${Platform.pathSeparator}exported_$pluginId${Platform.pathSeparator}$defaultId';
+
+    final options = body['options'] is Map
+        ? Map<String, dynamic>.from(body['options'] as Map)
+        : const <String, dynamic>{};
+
+    exportingInochi = true;
+    notifyListeners();
+    try {
+      final res = await importer.runExternalExporter(
+        pluginId: pluginId,
+        inputPath: modelPath,
+        outPath: outPath,
+        id: body['id']?.toString(),
+        name: body['name']?.toString(),
+        options: options,
+      );
+      if (res['ok'] == true) {
+        toast.show(
+          tr('外部插件 ($pluginId) 导出成功：${res['outPath'] ?? outPath}',
+              'External exporter ($pluginId) succeeded: ${res['outPath'] ?? outPath}'),
+          tone: VlToastTone.success,
+        );
+      } else {
+        toast.show(
+          tr('外部插件 ($pluginId) 导出失败：${res['error'] ?? ''}',
+              'External exporter ($pluginId) failed: ${res['error'] ?? ''}'),
+          tone: VlToastTone.error,
+        );
+      }
+      return res;
+    } finally {
+      exportingInochi = false;
+      notifyListeners();
+    }
+  }
+
   @override
   Future<Map<String, dynamic>> saveRig() async {
     final res = await bridge.saveRig();

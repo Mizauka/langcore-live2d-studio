@@ -81,6 +81,30 @@ class _MockDelegate implements StudioControlDelegate {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> listExternalExporters() async {
+    actions.add('list-exporters');
+    return [
+      {
+        'id': 'demo-plugin',
+        'name': 'Demo Local Exporter',
+        'available': true,
+      },
+    ];
+  }
+
+  @override
+  Future<Map<String, dynamic>> exportToExternal(Map<String, dynamic> body) async {
+    final pluginId = (body['pluginId'] ?? '').toString();
+    final outPath = (body['outPath'] ?? '').toString();
+    actions.add('export-external:$pluginId:$outPath');
+    return {
+      'ok': pluginId.isNotEmpty,
+      'pluginId': pluginId,
+      'outPath': outPath,
+    };
+  }
+
+  @override
   Future<Map<String, dynamic>> saveRig() async {
     actions.add('save');
     return {'ok': true};
@@ -451,6 +475,23 @@ void main() {
     expect(exportRes['ok'], isTrue);
     expect(exportRes['format'], 'inx');
     expect(exportRes['partCount'], 83);
+
+    // Local external exporter plugin discovery & execution endpoints
+    final (s19b, exportersRes) = await _httpJson('GET', '$base/api/rig/exporters');
+    expect(s19b, 200);
+    expect(exportersRes['ok'], isTrue);
+    expect(exportersRes['count'], 1);
+    expect((exportersRes['exporters'] as List).first['id'], 'demo-plugin');
+
+    final (s19c, extExportRes) = await _httpJson('POST', '$base/api/rig/export-external', {
+      'pluginId': 'demo-plugin',
+      'outPath': '/tmp/demo_export',
+      'options': {'quality': 'high'},
+    });
+    expect(s19c, 200);
+    expect(extExportRes['ok'], isTrue);
+    expect(extExportRes['pluginId'], 'demo-plugin');
+    expect(extExportRes['outPath'], '/tmp/demo_export');
 
     // Motion playback & stackable expression toggle endpoints
     final (s20, motionRes) = await _httpJson('POST', '$base/api/rig/motion', {

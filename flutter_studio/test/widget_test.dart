@@ -229,15 +229,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('导入模型 / 模型库'), findsNothing);
 
-    // Open Export Inochi2D (.inx / .inp) Dialog via the stage toolbar button
+    // Open Export Model Dialog (Inochi2D + auto-discovered local exporter plugins)
     await tester.tap(find.text('导出 .inx'));
     await tester.pumpAndSettle();
-    expect(find.text('导出为 Inochi2D (.inx / .inp)'), findsOneWidget);
+    expect(find.text('导出模型 · Inochi2D (.inx / .inp)'), findsOneWidget);
+    expect(find.text('导出目标与本地插件'), findsOneWidget);
     expect(find.text('.inx (Inochi Creator 工程)'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.text('关闭'));
     await tester.pumpAndSettle();
-    expect(find.text('导出为 Inochi2D (.inx / .inp)'), findsNothing);
+    expect(find.text('导出模型 · Inochi2D (.inx / .inp)'), findsNothing);
   });
 }

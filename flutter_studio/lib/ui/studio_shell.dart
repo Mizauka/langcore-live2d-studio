@@ -84,8 +84,8 @@ class _StudioShellState extends State<StudioShell> {
       VlCommandItem(
         id: 'export-inochi',
         title: ctrl.tr(
-          '导出为 Inochi2D 开放格式 (.inx / .inp)',
-          'Export to Inochi2D Open Format (.inx / .inp)',
+          '导出模型 (Inochi2D .inx / .inp 及本地导出插件)',
+          'Export Model (Inochi2D .inx / .inp & Local Exporter Plugins)',
         ),
         subtitle: 'Ctrl+Shift+E',
         icon: 'download',

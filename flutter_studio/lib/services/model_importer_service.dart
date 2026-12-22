@@ -532,4 +532,413 @@ class ModelImporterService {
       return {'ok': false, 'error': e.toString()};
     }
   }
+
+  /// Resolves the user-level external exporter plugin directory.
+  static String resolveUserExportersRoot() {
+    final env = Platform.environment;
+    if (Platform.isWindows) {
+      final base = (env['LOCALAPPDATA']?.trim().isNotEmpty == true)
+          ? env['LOCALAPPDATA']!.trim()
+          : (env['APPDATA']?.trim().isNotEmpty == true
+              ? env['APPDATA']!.trim()
+              : Directory.systemTemp.path);
+      return p.join(base, 'QiTideLangRigStudio', 'exporters');
+    }
+    final home = env['HOME']?.trim().isNotEmpty == true
+        ? env['HOME']!.trim()
+        : Directory.systemTemp.path;
+    return p.join(home, '.local', 'share', 'qitide_langrig_studio', 'exporters');
+  }
+
+  static void _collectPluginManifestsFromPath(String rawPath, Set<String> outSet) {
+    final trimmed = rawPath.trim();
+    if (trimmed.isEmpty) return;
+    final type = FileSystemEntity.typeSync(trimmed);
+    if (type == FileSystemEntityType.notFound) return;
+    if (type == FileSystemEntityType.file) {
+      if (trimmed.toLowerCase().endsWith('.json')) {
+        outSet.add(p.normalize(File(trimmed).absolute.path));
+      }
+      return;
+    }
+    if (type != FileSystemEntityType.directory) return;
+
+    final direct = File(p.join(trimmed, 'exporter.plugin.json'));
+    if (direct.existsSync()) {
+      outSet.add(p.normalize(direct.absolute.path));
+    }
+
+    try {
+      for (final entity in Directory(trimmed).listSync(followLinks: false)) {
+        if (entity is! Directory) continue;
+        final name = p.basename(entity.path);
+        if (name.startsWith('.') || name == 'node_modules' || name == 'build') {
+          continue;
+        }
+        final cand = File(p.join(entity.path, 'exporter.plugin.json'));
+        if (cand.existsSync()) {
+          outSet.add(p.normalize(cand.absolute.path));
+        }
+      }
+    } catch (_) {
+      // Ignore unreadable directories
+    }
+  }
+
+  static String? _resolvePluginExecutable(String manifestDir, String rawCommand) {
+    final trimmed = rawCommand.trim();
+    if (trimmed.isEmpty) return null;
+    if (p.isAbsolute(trimmed)) {
+      return File(trimmed).existsSync() ? trimmed : null;
+    }
+    if (trimmed.contains('/') || trimmed.contains('\\') || trimmed.startsWith('.')) {
+      final abs = p.normalize(p.join(manifestDir, trimmed));
+      return File(abs).existsSync() ? abs : null;
+    }
+    // Bare executable name on PATH (e.g. "node", "python")
+    return trimmed;
+  }
+
+  static ExternalExporterPlugin? _parsePluginManifest(String manifestPath) {
+    try {
+      final raw = jsonDecode(File(manifestPath).readAsStringSync());
+      if (raw is! Map<String, dynamic>) return null;
+      final id = (raw['id'] ?? '').toString().trim();
+      final command = (raw['command'] ?? '').toString().trim();
+      if (id.isEmpty || command.isEmpty) return null;
+
+      final manifestDir = p.dirname(manifestPath);
+      String? effectiveCmd = _resolvePluginExecutable(manifestDir, command);
+      final prefixArgs = <String>[];
+      bool available = effectiveCmd != null;
+
+      if (!available && raw['fallbackCommands'] is List) {
+        final fbList = (raw['fallbackCommands'] as List).map((e) => e.toString()).toList();
+        if (fbList.isNotEmpty) {
+          final fbCmd = _resolvePluginExecutable(manifestDir, fbList.first);
+          if (fbCmd != null) {
+            effectiveCmd = fbCmd;
+            for (final arg in fbList.skip(1)) {
+              if (arg.contains('/') ||
+                  arg.contains('\\') ||
+                  arg.endsWith('.mjs') ||
+                  arg.endsWith('.js') ||
+                  arg.endsWith('.py')) {
+                final cand = p.normalize(p.join(manifestDir, arg));
+                prefixArgs.add(File(cand).existsSync() ? cand : arg);
+              } else {
+                prefixArgs.add(arg);
+              }
+            }
+            available = true;
+          }
+        }
+      }
+
+      final options = <ExternalExporterOption>[];
+      if (raw['options'] is List) {
+        for (final item in raw['options'] as List) {
+          if (item is! Map) continue;
+          final key = (item['key'] ?? '').toString().trim();
+          final flag = (item['flag'] ?? '').toString().trim();
+          if (key.isEmpty || flag.isEmpty) continue;
+          final rawType = (item['type'] ?? 'bool').toString();
+          final type = (rawType == 'select' || rawType == 'string') ? rawType : 'bool';
+          final label = (item['label'] ?? key).toString();
+          final labelZh = (item['labelZh'] ?? label).toString();
+          final choices = item['choices'] is List
+              ? (item['choices'] as List).map((e) => e.toString()).toList()
+              : const <String>[];
+          options.add(ExternalExporterOption(
+            key: key,
+            type: type,
+            label: label,
+            labelZh: labelZh,
+            flag: flag,
+            invertBool: item['invertBool'] == true,
+            choices: choices,
+            defaultValue: item['default'],
+          ));
+        }
+      }
+
+      final name = (raw['name'] ?? id).toString().trim();
+      final nameZh = (raw['nameZh'] ?? name).toString().trim();
+      final description = (raw['description'] ?? '').toString();
+      final descriptionZh = (raw['descriptionZh'] ?? description).toString();
+      final outputType = raw['outputType'] == 'file' ? 'file' : 'directory';
+      final defaultOutFolder = (raw['defaultOutFolder'] ?? '').toString().trim().isNotEmpty
+          ? raw['defaultOutFolder'].toString().trim()
+          : 'exported_${id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_')}';
+      final args = raw['args'] is List
+          ? (raw['args'] as List).map((e) => e.toString()).toList()
+          : const <String>['--input', '{input}', '--out', '{outPath}'];
+
+      return ExternalExporterPlugin(
+        id: id,
+        name: name.isNotEmpty ? name : id,
+        nameZh: nameZh.isNotEmpty ? nameZh : name,
+        description: description,
+        descriptionZh: descriptionZh,
+        outputType: outputType,
+        defaultOutFolder: defaultOutFolder,
+        manifestPath: manifestPath,
+        manifestDir: manifestDir,
+        command: command,
+        effectiveCommand: effectiveCmd,
+        commandPrefixArgs: prefixArgs,
+        available: available,
+        args: args,
+        idFlag: (raw['idFlag'] ?? '').toString().trim(),
+        nameFlag: (raw['nameFlag'] ?? '').toString().trim(),
+        options: options,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Discovers locally installed external exporter plugins (`exporter.plugin.json`).
+  List<ExternalExporterPlugin> discoverExternalExporters({List<String> extraPaths = const []}) {
+    final manifestPaths = <String>{};
+
+    for (final ep in extraPaths) {
+      _collectPluginManifestsFromPath(ep, manifestPaths);
+    }
+
+    final envRaw = Platform.environment['LANGRIG_EXTERNAL_EXPORTERS'] ?? '';
+    if (envRaw.trim().isNotEmpty) {
+      final sep = Platform.isWindows ? ';' : ':';
+      for (final seg in envRaw.split(sep)) {
+        _collectPluginManifestsFromPath(seg, manifestPaths);
+      }
+    }
+
+    final cliScript = resolveCliScriptPath();
+    if (cliScript != null) {
+      final repoRoot = File(cliScript).parent.parent.path;
+      _collectPluginManifestsFromPath(p.join(repoRoot, 'exporters'), manifestPaths);
+      final repoParent = Directory(repoRoot).parent.path;
+      if (repoParent != repoRoot) {
+        _collectPluginManifestsFromPath(repoParent, manifestPaths);
+      }
+    }
+
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    _collectPluginManifestsFromPath(p.join(exeDir, 'exporters'), manifestPaths);
+    _collectPluginManifestsFromPath(resolveUserExportersRoot(), manifestPaths);
+
+    final byId = <String, ExternalExporterPlugin>{};
+    for (final mp in manifestPaths) {
+      final parsed = _parsePluginManifest(mp);
+      if (parsed != null && !byId.containsKey(parsed.id)) {
+        byId[parsed.id] = parsed;
+      }
+    }
+    final list = byId.values.toList()..sort((a, b) => a.id.compareTo(b.id));
+    return list;
+  }
+
+  /// Invokes a locally installed external exporter plugin discovered via `exporter.plugin.json`.
+  Future<Map<String, dynamic>> runExternalExporter({
+    required String pluginId,
+    required String inputPath,
+    required String outPath,
+    String? id,
+    String? name,
+    Map<String, dynamic> options = const {},
+    List<String> extraPaths = const [],
+  }) async {
+    final plugins = discoverExternalExporters(extraPaths: extraPaths);
+    ExternalExporterPlugin? plugin;
+    for (final pItem in plugins) {
+      if (pItem.id == pluginId.trim()) {
+        plugin = pItem;
+        break;
+      }
+    }
+    if (plugin == null) {
+      return {
+        'ok': false,
+        'error': 'External exporter plugin not found: "$pluginId". '
+            'Available: ${plugins.map((e) => e.id).join(', ')}',
+      };
+    }
+    if (!plugin.available || plugin.effectiveCommand == null) {
+      return {
+        'ok': false,
+        'pluginId': plugin.id,
+        'error': 'External exporter "${plugin.id}" executable not found: ${plugin.command} '
+            '(manifest: ${plugin.manifestPath})',
+      };
+    }
+
+    final absInput = File(inputPath).absolute.path;
+    final absOut = p.normalize(File(outPath).absolute.path);
+    final outDir = plugin.outputType == 'directory' ? absOut : p.dirname(absOut);
+    await Directory(outDir).create(recursive: true);
+
+    final cleanId = (id ?? '').trim();
+    final cleanName = (name ?? '').trim();
+
+    String subst(String token) => token
+        .replaceAll('{input}', absInput)
+        .replaceAll('{outPath}', absOut)
+        .replaceAll('{outDir}', outDir)
+        .replaceAll('{id}', cleanId)
+        .replaceAll('{name}', cleanName);
+
+    final cliArgs = <String>[
+      ...plugin.commandPrefixArgs,
+      ...plugin.args.map(subst),
+    ];
+
+    if (plugin.idFlag.isNotEmpty && cleanId.isNotEmpty) {
+      cliArgs.addAll([plugin.idFlag, cleanId]);
+    }
+    if (plugin.nameFlag.isNotEmpty && cleanName.isNotEmpty) {
+      cliArgs.addAll([plugin.nameFlag, cleanName]);
+    }
+
+    for (final opt in plugin.options) {
+      final val = options.containsKey(opt.key) ? options[opt.key] : opt.defaultValue;
+      if (opt.type == 'bool') {
+        final truthy = val == true;
+        final shouldAdd = opt.invertBool ? !truthy : truthy;
+        if (shouldAdd) cliArgs.add(opt.flag);
+      } else if (val != null && val.toString().trim().isNotEmpty) {
+        cliArgs.addAll([opt.flag, val.toString().trim()]);
+      }
+    }
+
+    try {
+      final proc = await Process.run(
+        plugin.effectiveCommand!,
+        cliArgs,
+        workingDirectory: plugin.manifestDir,
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      );
+      final stdoutStr = proc.stdout.toString().trim();
+      final stderrStr = proc.stderr.toString().trim();
+      if (proc.exitCode != 0) {
+        final err = [stderrStr, stdoutStr].where((s) => s.isNotEmpty).join('\n');
+        return {
+          'ok': false,
+          'pluginId': plugin.id,
+          'exitCode': proc.exitCode,
+          'error': err.isNotEmpty ? err : 'Plugin exited with code ${proc.exitCode}',
+        };
+      }
+      Map<String, dynamic>? parsed;
+      final jsonStart = stdoutStr.indexOf('{');
+      if (jsonStart >= 0) {
+        try {
+          final decoded = jsonDecode(stdoutStr.substring(jsonStart));
+          if (decoded is Map<String, dynamic>) parsed = decoded;
+        } catch (_) {}
+      }
+      return {
+        'ok': parsed?['ok'] != false,
+        'pluginId': plugin.id,
+        'pluginName': plugin.name,
+        'outPath': parsed?['outPath'] ?? parsed?['outDir'] ?? absOut,
+        ...?parsed,
+        if (parsed == null && stdoutStr.isNotEmpty) 'stdout': stdoutStr,
+      };
+    } catch (e) {
+      return {
+        'ok': false,
+        'pluginId': plugin.id,
+        'error': e.toString(),
+      };
+    }
+  }
+}
+
+class ExternalExporterOption {
+  const ExternalExporterOption({
+    required this.key,
+    required this.type,
+    required this.label,
+    required this.labelZh,
+    required this.flag,
+    this.invertBool = false,
+    this.choices = const [],
+    this.defaultValue,
+  });
+
+  final String key;
+  final String type; // bool | select | string
+  final String label;
+  final String labelZh;
+  final String flag;
+  final bool invertBool;
+  final List<String> choices;
+  final Object? defaultValue;
+
+  Map<String, dynamic> toJson() => {
+        'key': key,
+        'type': type,
+        'label': label,
+        'labelZh': labelZh,
+        'flag': flag,
+        'invertBool': invertBool,
+        if (choices.isNotEmpty) 'choices': choices,
+        'default': ?defaultValue,
+      };
+}
+
+class ExternalExporterPlugin {
+  const ExternalExporterPlugin({
+    required this.id,
+    required this.name,
+    required this.nameZh,
+    required this.description,
+    required this.descriptionZh,
+    required this.outputType,
+    required this.defaultOutFolder,
+    required this.manifestPath,
+    required this.manifestDir,
+    required this.command,
+    required this.effectiveCommand,
+    required this.commandPrefixArgs,
+    required this.available,
+    required this.args,
+    required this.idFlag,
+    required this.nameFlag,
+    required this.options,
+  });
+
+  final String id;
+  final String name;
+  final String nameZh;
+  final String description;
+  final String descriptionZh;
+  final String outputType; // directory | file
+  final String defaultOutFolder;
+  final String manifestPath;
+  final String manifestDir;
+  final String command;
+  final String? effectiveCommand;
+  final List<String> commandPrefixArgs;
+  final bool available;
+  final List<String> args;
+  final String idFlag;
+  final String nameFlag;
+  final List<ExternalExporterOption> options;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'nameZh': nameZh,
+        'description': description,
+        'descriptionZh': descriptionZh,
+        'outputType': outputType,
+        'defaultOutFolder': defaultOutFolder,
+        'manifestPath': manifestPath,
+        'command': command,
+        'available': available,
+        'options': options.map((o) => o.toJson()).toList(),
+      };
 }

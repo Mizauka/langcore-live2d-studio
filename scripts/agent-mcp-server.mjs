@@ -20,6 +20,7 @@ import {
 } from './l2rig-core.mjs';
 import { importMoc3Model } from './moc3-importer.mjs';
 import { exportInochiModel, importInochiModel } from './inochi-codec.mjs';
+import { discoverExternalExporters, runExternalExporter } from './external-exporters.mjs';
 import { importPsdModel } from './psd-importer.mjs';
 import { importSpineModel } from './spine-importer.mjs';
 
@@ -516,6 +517,43 @@ export const TOOLS = [
     },
   },
   {
+    name: 'rig_list_exporters',
+    description:
+      'Discover locally installed external exporter plugins (declarative exporter.plugin.json manifests in sibling directories, LANGRIG_EXTERNAL_EXPORTERS, or user app-data exporters folder).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        fromStudio: {
+          type: 'boolean',
+          description: 'If true, query the running Studio loopback server instead of local Node discovery',
+        },
+      },
+    },
+  },
+  {
+    name: 'rig_export_external',
+    description:
+      'Invoke a locally installed external exporter plugin (discovered via exporter.plugin.json) on either an offline .l2rig.json file or the currently loaded model in running Studio.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        pluginId: { type: 'string', description: 'Plugin ID from rig_list_exporters' },
+        inputPath: {
+          type: 'string',
+          description: 'Optional offline .l2rig.json path (omit to export the currently loaded model in live Studio)',
+        },
+        outPath: { type: 'string', description: 'Output directory or file path' },
+        id: { type: 'string' },
+        name: { type: 'string' },
+        options: {
+          type: 'object',
+          description: 'Key-value map of plugin-specific option overrides declared in exporter.plugin.json',
+        },
+      },
+      required: ['pluginId', 'outPath'],
+    },
+  },
+  {
     name: 'rig_set_skeleton',
     description:
       'Inspect or live-control the active Spine-compatible skeleton in LangRig Studio: switch skins, toggle slot attachments, override bone x/y/rotation/scale, drive 2-bone IK targets/mix/bendDirection, toggle bone/IK debug overlay, or reset overrides. Call with empty args to inspect skeleton state.',
@@ -932,6 +970,30 @@ export async function executeTool(name, args) {
         return { ok: true, status: 200, data: result };
       }
       return callBridge('POST', '/api/rig/export-inochi', safeArgs);
+    }
+
+    case 'rig_list_exporters': {
+      if (safeArgs.fromStudio) {
+        return callBridge('GET', '/api/rig/exporters');
+      }
+      const exporters = discoverExternalExporters({ repoRoot: REPO_ROOT });
+      return { ok: true, status: 200, data: { ok: true, count: exporters.length, exporters } };
+    }
+
+    case 'rig_export_external': {
+      if (typeof safeArgs.inputPath === 'string' && safeArgs.inputPath.trim()) {
+        const result = runExternalExporter({
+          pluginId: safeArgs.pluginId,
+          inputPath: safeArgs.inputPath.trim(),
+          outPath: safeArgs.outPath,
+          id: safeArgs.id,
+          name: safeArgs.name,
+          options: safeArgs.options,
+          repoRoot: REPO_ROOT,
+        });
+        return { ok: Boolean(result.ok), status: result.ok ? 200 : 400, data: result };
+      }
+      return callBridge('POST', '/api/rig/export-external', safeArgs);
     }
 
     case 'rig_set_skeleton': {
