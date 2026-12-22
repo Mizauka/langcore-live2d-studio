@@ -1,0 +1,600 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://langcore.dev/schemas/langrig-v2.schema.json",
+  "title": "LangRig v2 Package Schemas",
+  "description": "Authoritative JSON Schema definitions for LangRig v2 (.l2rig ZIP / directory package files).",
+  "$ref": "#/$defs/Manifest",
+  "$defs": {
+    "BlendMode": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "normal",
+        "darken",
+        "multiply",
+        "color_burn",
+        "linear_burn",
+        "darker_color",
+        "lighten",
+        "screen",
+        "color_dodge",
+        "linear_dodge",
+        "lighter_color",
+        "glow",
+        "overlay",
+        "soft_light",
+        "hard_light",
+        "vivid_light",
+        "linear_light",
+        "pin_light",
+        "hard_mix",
+        "difference",
+        "exclusion",
+        "subtract",
+        "divide",
+        "hue",
+        "saturation",
+        "color",
+        "luminosity"
+      ]
+    },
+    "RelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*\\.\\.(?:/|$))[^\\\\]+$"
+    },
+    "Vec2": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "Rect": {
+      "type": "object",
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "w": { "type": "number", "exclusiveMinimum": 0 },
+        "h": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "Manifest": {
+      "type": "object",
+      "required": ["schema", "id", "name", "version", "canvas", "entrypoints"],
+      "properties": {
+        "schema": { "const": "langrig/2.0" },
+        "id": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_.-]+$" },
+        "name": { "type": "string", "minLength": 1 },
+        "nameZh": { "type": "string" },
+        "version": { "type": "string", "minLength": 1 },
+        "authors": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "license": { "type": "string" },
+        "preview": { "$ref": "#/$defs/RelativePath" },
+        "canvas": {
+          "type": "object",
+          "required": ["width", "height"],
+          "properties": {
+            "width": { "type": "integer", "minimum": 16, "maximum": 16384 },
+            "height": { "type": "integer", "minimum": 16, "maximum": 16384 },
+            "origin": { "type": "string", "enum": ["top-left", "center"], "default": "top-left" },
+            "pixelsPerUnit": { "type": "number", "exclusiveMinimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "artwork": {
+          "type": "object",
+          "properties": {
+            "primary": { "$ref": "#/$defs/RelativePath" },
+            "variants": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/RelativePath" }
+            }
+          },
+          "additionalProperties": false
+        },
+        "entrypoints": {
+          "type": "object",
+          "required": ["graph", "params"],
+          "properties": {
+            "graph": { "$ref": "#/$defs/RelativePath" },
+            "params": { "$ref": "#/$defs/RelativePath" },
+            "physics": { "$ref": "#/$defs/RelativePath" },
+            "semantics": { "$ref": "#/$defs/RelativePath" },
+            "trackingProfile": { "$ref": "#/$defs/RelativePath" },
+            "expressions": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/RelativePath" }
+            },
+            "motions": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/RelativePath" }
+            },
+            "fx": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/RelativePath" }
+            }
+          },
+          "additionalProperties": false
+        },
+        "requiredPlugins": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "legacyCompat": {
+          "type": "object",
+          "properties": {
+            "sourceVersion": { "type": "string" },
+            "proceduralProfile": { "type": "string" },
+            "kinematics": { "type": "object" },
+            "render": { "type": "object" }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "GraphDocument": {
+      "type": "object",
+      "required": ["schema", "nodes"],
+      "properties": {
+        "schema": { "const": "langrig.graph/2.0" },
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/GraphNode" }
+        },
+        "ikConstraints": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/IkConstraint" }
+        },
+        "transformConstraints": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/TransformConstraint" }
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "defaultAttachment": { "type": ["string", "null"] },
+              "boneId": { "type": ["string", "null"] }
+            },
+            "additionalProperties": false
+          }
+        },
+        "skins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "attachments"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "name": { "type": "string" },
+              "attachments": {
+                "type": "object",
+                "additionalProperties": { "type": ["string", "null"] }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "GraphNode": {
+      "type": "object",
+      "required": ["id", "type"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": {
+          "type": "string",
+          "enum": ["group", "mesh_part", "warp_deformer", "bone"]
+        },
+        "name": { "type": "string" },
+        "nameZh": { "type": "string" },
+        "parentId": { "type": ["string", "null"] },
+        "visible": { "type": "boolean", "default": true },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1, "default": 1 },
+        "zIndex": { "type": "number", "default": 0 },
+        "blendMode": { "$ref": "#/$defs/BlendMode" },
+        "transform": {
+          "type": "object",
+          "properties": {
+            "x": { "type": "number", "default": 0 },
+            "y": { "type": "number", "default": 0 },
+            "rotation": { "type": "number", "default": 0 },
+            "scaleX": { "type": "number", "default": 1 },
+            "scaleY": { "type": "number", "default": 1 },
+            "shearX": { "type": "number", "default": 0 },
+            "shearY": { "type": "number", "default": 0 }
+          },
+          "additionalProperties": false
+        },
+        "pivot": { "$ref": "#/$defs/Vec2" },
+        "bounds": { "$ref": "#/$defs/Rect" },
+        "clipBy": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "string", "minLength": 1 },
+            { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          ]
+        },
+        "clipInverted": { "type": "boolean", "default": false },
+        "source": {
+          "type": "object",
+          "properties": {
+            "psd": { "$ref": "#/$defs/RelativePath" },
+            "layerName": { "type": "string" },
+            "layerPath": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "mesh": {
+          "type": "object",
+          "properties": {
+            "cols": { "type": "integer", "minimum": 1, "maximum": 128 },
+            "rows": { "type": "integer", "minimum": 1, "maximum": 128 },
+            "verticesRef": { "$ref": "#/$defs/RelativePath" },
+            "vertices": { "type": "array", "items": { "type": "number" } },
+            "uvs": { "type": "array", "items": { "type": "number" } },
+            "indices": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+          },
+          "additionalProperties": false
+        },
+        "warp": {
+          "type": "object",
+          "required": ["cols", "rows", "bounds"],
+          "properties": {
+            "cols": { "type": "integer", "minimum": 1, "maximum": 32 },
+            "rows": { "type": "integer", "minimum": 1, "maximum": 32 },
+            "bounds": { "$ref": "#/$defs/Rect" }
+          },
+          "additionalProperties": false
+        },
+        "bone": {
+          "type": "object",
+          "properties": {
+            "length": { "type": "number", "minimum": 0, "default": 0 },
+            "inherit": {
+              "type": "string",
+              "enum": ["normal", "noRotation", "noScale", "onlyTranslation"],
+              "default": "normal"
+            }
+          },
+          "additionalProperties": false
+        },
+        "skinning": {
+          "type": "object",
+          "properties": {
+            "mode": { "type": "string", "enum": ["auto_chain", "explicit_weights"] },
+            "boneIds": { "type": "array", "items": { "type": "string" } },
+            "falloff": { "type": "number", "minimum": 0 },
+            "weightsRef": { "$ref": "#/$defs/RelativePath" }
+          },
+          "additionalProperties": false
+        },
+        "slotId": { "type": ["string", "null"] },
+        "attachmentId": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "IkConstraint": {
+      "type": "object",
+      "required": ["id", "bones", "targetBoneId"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "bones": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "targetBoneId": { "type": "string", "minLength": 1 },
+        "mix": { "type": "number", "minimum": 0, "maximum": 1, "default": 1 },
+        "bendDirection": { "type": "integer", "enum": [-1, 1], "default": 1 },
+        "compress": { "type": "boolean", "default": false },
+        "stretch": { "type": "boolean", "default": false }
+      },
+      "additionalProperties": false
+    },
+    "TransformConstraint": {
+      "type": "object",
+      "required": ["id", "bones", "targetBoneId"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "bones": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        },
+        "targetBoneId": { "type": "string", "minLength": 1 },
+        "rotateMix": { "type": "number", "minimum": 0, "maximum": 1, "default": 0 },
+        "translateMix": { "type": "number", "minimum": 0, "maximum": 1, "default": 0 },
+        "scaleMix": { "type": "number", "minimum": 0, "maximum": 1, "default": 0 },
+        "shearMix": { "type": "number", "minimum": 0, "maximum": 1, "default": 0 }
+      },
+      "additionalProperties": false
+    },
+    "ParamsDocument": {
+      "type": "object",
+      "required": ["schema", "parameters", "bindings"],
+      "properties": {
+        "schema": { "const": "langrig.params/2.0" },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "min", "default", "max"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "name": { "type": "string" },
+              "nameZh": { "type": "string" },
+              "group": { "type": "string" },
+              "min": { "type": "number" },
+              "default": { "type": "number" },
+              "max": { "type": "number" },
+              "repeat": { "type": "boolean", "default": false }
+            },
+            "additionalProperties": false
+          }
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "targetNodeId", "property", "inputs", "keyforms"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "targetNodeId": { "type": "string", "minLength": 1 },
+              "property": {
+                "type": "string",
+                "enum": [
+                  "translateX",
+                  "translateY",
+                  "rotation",
+                  "scaleX",
+                  "scaleY",
+                  "opacity",
+                  "zIndexOffset",
+                  "meshDelta",
+                  "warpGrid",
+                  "ikMix",
+                  "slotAttachment"
+                ]
+              },
+              "inputs": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 },
+                "minItems": 1,
+                "maxItems": 3
+              },
+              "combine": {
+                "type": "string",
+                "enum": ["add", "multiply", "override"],
+                "default": "add"
+              },
+              "keyforms": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": ["coords"],
+                  "properties": {
+                    "coords": {
+                      "type": "array",
+                      "items": { "type": "number" },
+                      "minItems": 1,
+                      "maxItems": 3
+                    },
+                    "value": {
+                      "oneOf": [
+                        { "type": "number" },
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "number" } }
+                      ]
+                    },
+                    "valueRef": { "$ref": "#/$defs/RelativePath" }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "PhysicsDocument": {
+      "type": "object",
+      "required": ["schema", "chains"],
+      "properties": {
+        "schema": { "const": "langrig.physics/2.0" },
+        "substepHz": { "type": "integer", "minimum": 60, "maximum": 960, "default": 480 },
+        "gravity": { "$ref": "#/$defs/Vec2" },
+        "wind": { "$ref": "#/$defs/Vec2" },
+        "softLimits": {
+          "type": "object",
+          "properties": {
+            "outKnee": { "type": "number" },
+            "outLimit": { "type": "number" },
+            "brakeStart": { "type": "number" },
+            "brakeEnd": { "type": "number" },
+            "springKnee": { "type": "number" }
+          },
+          "additionalProperties": false
+        },
+        "chains": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "inputs", "pendulums", "outputs"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "name": { "type": "string" },
+              "enabled": { "type": "boolean", "default": true },
+              "asymmetry": {
+                "type": "object",
+                "properties": {
+                  "outwardSign": { "type": "number" },
+                  "inwardKnee": { "type": "number" },
+                  "inwardSpan": { "type": "number" },
+                  "approachStart": { "type": "number" }
+                },
+                "additionalProperties": false
+              },
+              "inputs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["paramId", "weight"],
+                  "properties": {
+                    "paramId": { "type": "string", "minLength": 1 },
+                    "weight": { "type": "number" },
+                    "axis": { "type": "string", "enum": ["x", "y", "angle"], "default": "x" }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "pendulums": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": ["length", "damping", "stiffness"],
+                  "properties": {
+                    "length": { "type": "number", "exclusiveMinimum": 0 },
+                    "reaction": { "type": "number", "default": 1 },
+                    "damping": { "type": "number", "minimum": 0 },
+                    "stiffness": { "type": "number", "minimum": 0 },
+                    "scale": { "type": "number", "default": 1 }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "outputs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["targetType", "targetId", "scale"],
+                  "properties": {
+                    "targetType": { "type": "string", "enum": ["param", "node", "bone"] },
+                    "targetId": { "type": "string", "minLength": 1 },
+                    "property": { "type": "string", "default": "rotation" },
+                    "scale": { "type": "number" },
+                    "vertexWeightMode": { "type": "string", "enum": ["uniform", "rootToTip", "tipOnly"] }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SemanticsDocument": {
+      "type": "object",
+      "required": ["schema"],
+      "properties": {
+        "schema": { "const": "langrig.semantics/2.0" },
+        "anchors": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/Vec2" }
+        },
+        "nodeTags": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "semanticRole": { "type": "string" },
+              "side": { "type": "string", "enum": ["L", "R", "center"] },
+              "tags": { "type": "array", "items": { "type": "string" } },
+              "description": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "kinematicsHints": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "ExpressionDocument": {
+      "type": "object",
+      "required": ["schema", "id", "params"],
+      "properties": {
+        "schema": { "const": "langrig.expression/2.0" },
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "nameZh": { "type": "string" },
+        "fadeInSec": { "type": "number", "minimum": 0, "default": 0.25 },
+        "fadeOutSec": { "type": "number", "minimum": 0, "default": 0.25 },
+        "exclusiveGroup": { "type": ["string", "null"] },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "value"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "value": { "type": "number" },
+              "blend": { "type": "string", "enum": ["override", "add", "multiply"], "default": "override" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "nodeVisibility": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["nodeId", "visible"],
+            "properties": {
+              "nodeId": { "type": "string", "minLength": 1 },
+              "visible": { "type": "boolean" },
+              "opacity": { "type": "number", "minimum": 0, "maximum": 1 }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "TrackingProfileDocument": {
+      "type": "object",
+      "required": ["schema", "mappings"],
+      "properties": {
+        "schema": { "const": "langrig.tracking/2.0" },
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "mappings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source", "targetParamId"],
+            "properties": {
+              "source": { "type": "string", "minLength": 1 },
+              "targetParamId": { "type": "string", "minLength": 1 },
+              "inMin": { "type": "number", "default": 0 },
+              "inMax": { "type": "number", "default": 1 },
+              "outMin": { "type": "number", "default": 0 },
+              "outMax": { "type": "number", "default": 1 },
+              "smoothing": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.15 },
+              "deadzone": { "type": "number", "minimum": 0, "default": 0 },
+              "invert": { "type": "boolean", "default": false }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
