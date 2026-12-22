@@ -86,6 +86,9 @@ class IRhiDevice {
   virtual void* NativeContextPtr() const = 0;
 };
 
+// Enumerates all RHI backends compiled into this binary on the current platform.
+std::vector<BackendKind> ListAvailableRhiBackends();
+
 // Factory for the active platform's default hardware backend (D3D11 on Windows, Metal on macOS, Vulkan on Linux).
 std::unique_ptr<IRhiDevice> CreateDefaultRhiDevice(
     BackendKind preferred = BackendKind::Null,

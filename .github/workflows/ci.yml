@@ -1,8 +1,8 @@
-name: Native CI Checks
+name: LangRig v2 Cross-Platform CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v2-architecture]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -11,12 +11,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-ci-${{ github.ref }}
+  group: langrig-v2-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  langrig-and-mcp:
-    name: Validate LangRig PSD & CLI/MCP Tests
+  langrig-specs-and-v2:
+    name: Validate LangRig v1/v2 Specs, ZIP & CLI/MCP Tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -26,8 +26,59 @@ jobs:
         with:
           node-version: 22
 
-      - name: Validate bundled LangRig v1 + PSD model
+      - name: Validate bundled LangRig model
         run: npm run rig:validate
 
-      - name: Run zero-dependency LangRig, PSD, CLI & MCP unit tests
+      - name: Run LangRig v1/v2, PSD, ZIP, CLI & MCP unit tests
         run: npm test
+
+  dart-domain-and-aot-cli:
+    name: Pure-Dart langrig_domain & AOT CLI (Zero-Node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Pub get, analyze, test & compile AOT langrig binary
+        working-directory: packages/langrig_domain
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart run test/domain_selftest.dart
+          dart compile exe bin/langrig.dart -o langrig
+          ./langrig --help
+
+  native-cpp20-portable:
+    name: C++20 Portable Core & RHI (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Vulkan headers on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev
+
+      - name: Configure C++20 portable core & RHI
+        run: cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build portable_core_selftest
+        run: cmake --build native/build --config Release
+
+      - name: Run portable_core_selftest (Unix)
+        if: runner.os != 'Windows'
+        run: ./native/build/portable_core_selftest
+
+      - name: Run portable_core_selftest (Windows)
+        if: runner.os == 'Windows'
+        run: .\native\build\Release\portable_core_selftest.exe

@@ -38,7 +38,9 @@ add_library(langrig_engine_lib STATIC
   "${LANGRIG_NATIVE_SRC}/d3d11_texture_loader.cpp"
   "${LANGRIG_NATIVE_SRC}/psd_reader.cpp"
   "${LANGRIG_NATIVE_SRC}/vts_udp_tracker.cpp"
+  "${LANGRIG_REPO_ROOT}/native/rhi/rhi_factory.cpp"
   "${LANGRIG_REPO_ROOT}/native/rhi/d3d11/rhi_d3d11.cpp"
+  "${LANGRIG_REPO_ROOT}/native/rhi/vulkan/rhi_vulkan.cpp"
   "spout_sender.cpp"
   "obs_output_window.cpp"
 )
@@ -187,7 +189,9 @@ add_dependencies(${BINARY_NAME} moc3_extractor)
 # ---------------------------------------------------------------------------
 add_executable(rhi_selftest
   "${LANGRIG_REPO_ROOT}/native/tools/rhi_selftest.cpp"
+  "${LANGRIG_REPO_ROOT}/native/rhi/rhi_factory.cpp"
   "${LANGRIG_REPO_ROOT}/native/rhi/d3d11/rhi_d3d11.cpp"
+  "${LANGRIG_REPO_ROOT}/native/rhi/vulkan/rhi_vulkan.cpp"
 )
 target_compile_features(rhi_selftest PRIVATE cxx_std_20)
 if(MSVC)
@@ -217,7 +221,9 @@ add_dependencies(${BINARY_NAME} langrig-core)
 # Cross-process Named Pipe + DXGI Shared NT Handle zero-copy E2E selftest client
 add_executable(core_client_selftest
   "${LANGRIG_REPO_ROOT}/native/tools/core_client_selftest.cpp"
+  "${LANGRIG_REPO_ROOT}/native/rhi/rhi_factory.cpp"
   "${LANGRIG_REPO_ROOT}/native/rhi/d3d11/rhi_d3d11.cpp"
+  "${LANGRIG_REPO_ROOT}/native/rhi/vulkan/rhi_vulkan.cpp"
   "${LANGRIG_NATIVE_SRC}/d3d11_texture_loader.cpp"
 )
 target_compile_features(core_client_selftest PRIVATE cxx_std_20)

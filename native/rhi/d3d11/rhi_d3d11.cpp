@@ -519,17 +519,4 @@ std::unique_ptr<IRhiDevice> WrapD3D11RhiDevice(
   return std::make_unique<D3D11RhiDevice>(ComPtr<ID3D11Device>(device), ComPtr<ID3D11DeviceContext>(context));
 }
 
-std::unique_ptr<IRhiDevice> CreateDefaultRhiDevice(
-    BackendKind preferred,
-    bool enableDebug,
-    std::string* outError) {
-  if (preferred == BackendKind::Null || preferred == BackendKind::D3D11) {
-    return CreateD3D11RhiDevice(enableDebug, outError);
-  }
-  if (outError) {
-    *outError = std::string("RHI_BACKEND_NOT_BUILT_YET:") + BackendKindToString(preferred);
-  }
-  return nullptr;
-}
-
 }  // namespace langrig::rhi
