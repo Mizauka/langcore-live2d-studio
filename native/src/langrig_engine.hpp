@@ -25,6 +25,7 @@
 #include "langrig_skeleton.hpp"
 #include "langrig_types.hpp"
 #include "langrig_zip.hpp"
+#include "../rhi/rhi_device.hpp"
 #include "moc3_motion.hpp"
 #include "moc3_native_parser.hpp"
 #include "moc3_physics.hpp"
@@ -71,6 +72,19 @@ class LangRigEngine {
       const std::wstring& exeDir,
       uint32_t width,
       uint32_t height);
+  bool InitializeWithRhi(
+      rhi::IRhiDevice* rhiDevice,
+      const std::wstring& exeDir,
+      uint32_t width,
+      uint32_t height) {
+    if (!rhiDevice || rhiDevice->Backend() != rhi::BackendKind::D3D11) return false;
+    return Initialize(
+        static_cast<ID3D11Device*>(rhiDevice->NativeDevicePtr()),
+        static_cast<ID3D11DeviceContext*>(rhiDevice->NativeContextPtr()),
+        exeDir,
+        width,
+        height);
+  }
   void Shutdown();
   void OnResize(uint32_t width, uint32_t height);
 

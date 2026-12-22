@@ -37,6 +37,7 @@ add_library(langrig_core STATIC
   "${LANGRIG_NATIVE_SRC}/d3d11_texture_loader.cpp"
   "${LANGRIG_NATIVE_SRC}/psd_reader.cpp"
   "${LANGRIG_NATIVE_SRC}/vts_udp_tracker.cpp"
+  "${LANGRIG_REPO_ROOT}/native/rhi/d3d11/rhi_d3d11.cpp"
   "spout_sender.cpp"
   "obs_output_window.cpp"
   "stage_swapchain_window.cpp"
@@ -60,6 +61,7 @@ endif()
 target_include_directories(langrig_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}"
   "${LANGRIG_NATIVE_SRC}"
+  "${LANGRIG_REPO_ROOT}/native"
   "${LANGRIG_JSON_INCLUDE}"
 )
 
@@ -157,3 +159,19 @@ target_link_libraries(moc3_extractor PRIVATE
   ole32
 )
 add_dependencies(${BINARY_NAME} moc3_extractor)
+
+# ---------------------------------------------------------------------------
+# Phase 2 RHI Hardware Selftest (Cross-Device DXGI Shared NT Handle + Shaders)
+# ---------------------------------------------------------------------------
+add_executable(rhi_selftest
+  "${LANGRIG_REPO_ROOT}/native/tools/rhi_selftest.cpp"
+  "${LANGRIG_REPO_ROOT}/native/rhi/d3d11/rhi_d3d11.cpp"
+)
+target_compile_features(rhi_selftest PRIVATE cxx_std_20)
+if(MSVC)
+  target_compile_options(rhi_selftest PRIVATE /utf-8 /W3 /EHsc)
+endif()
+target_include_directories(rhi_selftest PRIVATE "${LANGRIG_REPO_ROOT}/native")
+target_compile_definitions(rhi_selftest PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(rhi_selftest PRIVATE d3d11 dxgi d3dcompiler)
+add_dependencies(${BINARY_NAME} rhi_selftest)
