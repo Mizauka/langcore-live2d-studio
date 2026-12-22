@@ -21,7 +21,7 @@ enum ModelSourceFormat {
       };
 
   String label({required bool zh}) => switch (this) {
-        ModelSourceFormat.langRig => zh ? 'LangRig 原生 (.l2rig.json)' : 'LangRig Native (.l2rig.json)',
+        ModelSourceFormat.langRig => zh ? 'LangRig 原生 (.l2rig / .l2rig.json)' : 'LangRig Native (.l2rig / .l2rig.json)',
         ModelSourceFormat.inochi => zh ? 'Inochi2D 开放格式 (.inx / .inp)' : 'Inochi2D Open Puppet (.inx / .inp)',
         ModelSourceFormat.cubismMoc3 => zh ? 'Live2D Cubism (.moc3 / .model3.json)' : 'Live2D Cubism (.moc3 / .model3.json)',
         ModelSourceFormat.spine => zh ? 'Spine 骨骼动画 (.json / .atlas)' : 'Spine Skeleton (.json / .atlas)',
@@ -108,7 +108,18 @@ ModelSourceFormat detectModelFormat(String rawPath) {
   final trimmed = rawPath.trim();
   if (trimmed.isEmpty) return ModelSourceFormat.unknown;
   final lower = trimmed.toLowerCase();
-  if (lower.endsWith('.l2rig.json')) return ModelSourceFormat.langRig;
+  if (lower.endsWith('.l2rig') || lower.endsWith('.l2rig.json')) return ModelSourceFormat.langRig;
+  if (lower.endsWith('manifest.json') || FileSystemEntity.isDirectorySync(trimmed)) {
+    final manifestFile = FileSystemEntity.isDirectorySync(trimmed)
+        ? File(p.join(trimmed, 'manifest.json'))
+        : File(trimmed);
+    if (manifestFile.existsSync()) {
+      try {
+        final head = utf8.decode(manifestFile.openSync().readSync(512), allowMalformed: true);
+        if (head.contains('"langrig/2.0"')) return ModelSourceFormat.langRig;
+      } catch (_) {}
+    }
+  }
   if (lower.endsWith('.inx') || lower.endsWith('.inp')) {
     return ModelSourceFormat.inochi;
   }

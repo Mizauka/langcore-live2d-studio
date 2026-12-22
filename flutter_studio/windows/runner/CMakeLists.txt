@@ -25,6 +25,8 @@ add_library(langrig_core STATIC
   "${LANGRIG_NATIVE_SRC}/langrig_simd_avx2.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_skeleton.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_physics.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_zip.cpp"
+  "${LANGRIG_NATIVE_SRC}/langrig_graph.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_loader.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_engine.cpp"
   "${LANGRIG_NATIVE_SRC}/langrig_moc3_runtime.cpp"

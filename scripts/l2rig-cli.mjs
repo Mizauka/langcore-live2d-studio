@@ -15,6 +15,12 @@ import {
 import { importMoc3Model } from './moc3-importer.mjs';
 import { exportInochiModel, importInochiModel } from './inochi-codec.mjs';
 import { discoverExternalExporters, runExternalExporter } from './external-exporters.mjs';
+import {
+  migrateV1ToV2,
+  packDirectoryToL2Rig,
+  unpackL2RigToDirectory,
+  validateLangRigV2,
+} from './l2rig-v2.mjs';
 import { importPsdModel } from './psd-importer.mjs';
 import { importSpineModel } from './spine-importer.mjs';
 
@@ -34,6 +40,10 @@ Offline Manifest & Migration Commands:
   node scripts/l2rig-cli.mjs export-inx   <model.l2rig.json> --out <file.inx|file.inp|dir> [--format inx|inp] [--id <id>] [--name <name>] [--author <name>] [--no-physics] [--no-params] [--no-ext]
   node scripts/l2rig-cli.mjs exporters
   node scripts/l2rig-cli.mjs export-external <model.l2rig.json> --plugin <id> --out <dir|file> [--id <id>] [--name <name>] [--opt key=val ...]
+  node scripts/l2rig-cli.mjs migrate-v2 <model.l2rig.json> --out <model.l2rig|dir> [--dir]
+  node scripts/l2rig-cli.mjs pack-v2 <dir> --out <model.l2rig>
+  node scripts/l2rig-cli.mjs unpack-v2 <model.l2rig> --out <dir>
+  node scripts/l2rig-cli.mjs validate-v2 <model.l2rig|dir>
   node scripts/l2rig-cli.mjs import-spine <skeleton.json> --out <dir> [--atlas <file.atlas>] [--images <dir>] [--id <id>] [--name <name>] [--height 1328] [--native-canvas]
   node scripts/l2rig-cli.mjs import-psd   <character.psd> --out <dir> [--id <id>] [--name <name>]
 
@@ -387,6 +397,49 @@ function cmdExportExternal(args) {
   });
   console.log(JSON.stringify(result, null, 2));
   if (!result.ok) process.exit(1);
+}
+
+function cmdMigrateV2(args) {
+  const inputPath = args.find((a) => !a.startsWith('--'));
+  const outPath = extractFlag(args, '--out') || extractFlag(args, '-o');
+  if (!inputPath || !outPath) {
+    console.error('Usage: node scripts/l2rig-cli.mjs migrate-v2 <model.l2rig.json> --out <model.l2rig|dir> [--dir]');
+    process.exit(1);
+  }
+  const packZip = !args.includes('--dir') && outPath.toLowerCase().endsWith('.l2rig');
+  const result = migrateV1ToV2({ inputPath, outPath, packZip });
+  console.log(JSON.stringify(result, null, 2));
+}
+
+function cmdPackV2(args) {
+  const dirPath = args.find((a) => !a.startsWith('--'));
+  const outPath = extractFlag(args, '--out') || extractFlag(args, '-o');
+  if (!dirPath || !outPath) {
+    console.error('Usage: node scripts/l2rig-cli.mjs pack-v2 <v2-dir> --out <model.l2rig>');
+    process.exit(1);
+  }
+  console.log(JSON.stringify(packDirectoryToL2Rig(dirPath, outPath), null, 2));
+}
+
+function cmdUnpackV2(args) {
+  const zipPath = args.find((a) => !a.startsWith('--'));
+  const outDir = extractFlag(args, '--out') || extractFlag(args, '-o');
+  if (!zipPath || !outDir) {
+    console.error('Usage: node scripts/l2rig-cli.mjs unpack-v2 <model.l2rig> --out <dir>');
+    process.exit(1);
+  }
+  console.log(JSON.stringify(unpackL2RigToDirectory(zipPath, outDir), null, 2));
+}
+
+function cmdValidateV2(args) {
+  const pkgPath = args.find((a) => !a.startsWith('--'));
+  if (!pkgPath) {
+    console.error('Usage: node scripts/l2rig-cli.mjs validate-v2 <model.l2rig|dir>');
+    process.exit(1);
+  }
+  const res = validateLangRigV2(pkgPath);
+  console.log(JSON.stringify(res, null, 2));
+  if (!res.ok) process.exit(1);
 }
 
 function cmdExportInx(args) {
@@ -939,6 +992,18 @@ async function main() {
       break;
     case 'export-external':
       cmdExportExternal(rest);
+      break;
+    case 'migrate-v2':
+      cmdMigrateV2(rest);
+      break;
+    case 'pack-v2':
+      cmdPackV2(rest);
+      break;
+    case 'unpack-v2':
+      cmdUnpackV2(rest);
+      break;
+    case 'validate-v2':
+      cmdValidateV2(rest);
       break;
     case 'import-spine':
       cmdImportSpine(rest);

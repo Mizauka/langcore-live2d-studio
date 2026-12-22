@@ -1758,9 +1758,9 @@ struct LangRigFlutterBridge::Impl {
         return std::nullopt;
       }
       COMDLG_FILTERSPEC filters[] = {
-          {L"All Supported Models (*.l2rig.json;*.inx;*.inp;*.model3.json;*.moc3;*.json;*.atlas;*.psd)",
-           L"*.l2rig.json;*.inx;*.inp;*.model3.json;*.moc3;*.json;*.atlas;*.psd"},
-          {L"LangRig Character Model (*.l2rig.json)", L"*.l2rig.json"},
+          {L"All Supported Models (*.l2rig;*.l2rig.json;*.inx;*.inp;*.model3.json;*.moc3;*.json;*.atlas;*.psd)",
+           L"*.l2rig;*.l2rig.json;*.inx;*.inp;*.model3.json;*.moc3;*.json;*.atlas;*.psd"},
+          {L"LangRig Character Package (*.l2rig;*.l2rig.json)", L"*.l2rig;*.l2rig.json"},
           {L"Inochi2D Open Puppet (*.inx;*.inp)", L"*.inx;*.inp"},
           {L"Live2D Cubism (*.model3.json;*.moc3)", L"*.model3.json;*.moc3"},
           {L"Spine Skeleton (*.json;*.atlas)", L"*.json;*.atlas"},
@@ -1787,7 +1787,7 @@ struct LangRigFlutterBridge::Impl {
     if (method == "pickModelFile") {
       const std::string title_u8 = GetMapString(
           args, "title",
-          "打开或导入模型 (.l2rig.json / .inx / .inp / .moc3 / Spine / .psd)");
+          "打开或导入模型 (.l2rig / .l2rig.json / .inx / .inp / .moc3 / Spine / .psd)");
       std::wstring title_w;
       {
         int n = MultiByteToWideChar(CP_UTF8, 0, title_u8.data(),
@@ -1886,7 +1886,7 @@ struct LangRigFlutterBridge::Impl {
     if (method == "openModelDialog") {
       // Never hold engine_mutex while modal OS file dialog is displayed!
       auto picked = ShowMultiModelPicker(
-          L"打开或导入模型 (.l2rig.json / .inx / .inp / .moc3 / Spine / .psd)");
+          L"打开或导入模型 (.l2rig / .l2rig.json / .inx / .inp / .moc3 / Spine / .psd)");
       if (picked.has_value()) {
         const auto u8 = picked->u8string();
         std::string path_str(u8.begin(), u8.end());
@@ -1894,8 +1894,8 @@ struct LangRigFlutterBridge::Impl {
         std::transform(lower.begin(), lower.end(), lower.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         const bool is_langrig =
-            lower.size() >= 11 &&
-            lower.compare(lower.size() - 11, 11, ".l2rig.json") == 0;
+            (lower.size() >= 6 && lower.compare(lower.size() - 6, 6, ".l2rig") == 0) ||
+            (lower.size() >= 11 && lower.compare(lower.size() - 11, 11, ".l2rig.json") == 0);
         if (!is_langrig) {
           json res = {
               {"ok", true},

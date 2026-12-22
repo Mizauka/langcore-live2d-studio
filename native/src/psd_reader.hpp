@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -70,6 +71,22 @@ std::filesystem::path ResolveModelPartsCacheDir(
 bool EnsurePsdPartsCached(
     const std::string& modelId,
     const std::filesystem::path& psdPath,
+    const std::vector<PsdPartRequest>& requests,
+    bool forceRebuild,
+    PsdCacheResult& outResult,
+    std::string* outError = nullptr);
+
+/**
+ * Memory/Archive-backed variant of EnsurePsdPartsCached (for `.l2rig` ZIP packages).
+ * Checks the disk cache FIRST using (cacheKeyPath, psdSize, mtimeTicks); only invokes
+ * `loadPsdBytes` on a cache miss so repeated loads of a `.l2rig` archive incur zero ZIP inflate!
+ */
+bool EnsurePsdPartsCachedFromProvider(
+    const std::string& modelId,
+    const std::filesystem::path& cacheKeyPath,
+    uint64_t psdSize,
+    int64_t mtimeTicks,
+    const std::function<bool(std::vector<uint8_t>&, std::string*)>& loadPsdBytes,
     const std::vector<PsdPartRequest>& requests,
     bool forceRebuild,
     PsdCacheResult& outResult,

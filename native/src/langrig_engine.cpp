@@ -1150,25 +1150,41 @@ bool LangRigEngine::LoadModelInternal(
     return false;
   }
   std::error_code ec;
-  if (!std::filesystem::is_regular_file(l2rigPath, ec)) {
+  const bool isV2Package = PackageFs::IsLangRigV2Path(l2rigPath);
+  if (!isV2Package && !std::filesystem::is_regular_file(l2rigPath, ec)) {
     if (outError) *outError = "MODEL_FILE_NOT_FOUND";
     return false;
   }
-  std::ifstream ifs(l2rigPath, std::ios::binary);
-  if (!ifs) {
-    if (outError) *outError = "MODEL_OPEN_FAILED";
-    return false;
-  }
-  nlohmann::json parsed = nlohmann::json::parse(ifs, nullptr, false);
-  if (parsed.is_discarded() || !parsed.is_object()) {
-    if (outError) *outError = "MODEL_JSON_PARSE_ERROR";
-    return false;
-  }
 
-  const auto baseDir = l2rigPath.parent_path();
+  nlohmann::json parsed;
   RigManifest nextManifest;
-  if (!ParseRigJsonIntoManifest(parsed, baseDir, nextManifest, outError)) {
-    return false;
+  PackageFs nextPkgFs;
+  RigGraphRuntime nextV2Graph;
+  bool nextV2LegacyCompat = false;
+  std::filesystem::path baseDir = l2rigPath.parent_path();
+
+  if (isV2Package) {
+    if (!nextPkgFs.Open(l2rigPath, outError)) {
+      return false;
+    }
+    if (!nextV2Graph.LoadFromPackage(nextPkgFs, nextManifest, parsed, nextV2LegacyCompat, outError)) {
+      return false;
+    }
+    baseDir = nextPkgFs.IsArchive() ? l2rigPath.parent_path() : nextPkgFs.RootPath();
+  } else {
+    std::ifstream ifs(l2rigPath, std::ios::binary);
+    if (!ifs) {
+      if (outError) *outError = "MODEL_OPEN_FAILED";
+      return false;
+    }
+    parsed = nlohmann::json::parse(ifs, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object()) {
+      if (outError) *outError = "MODEL_JSON_PARSE_ERROR";
+      return false;
+    }
+    if (!ParseRigJsonIntoManifest(parsed, baseDir, nextManifest, outError)) {
+      return false;
+    }
   }
 
   // Native Zero-DLL .moc3 runtime path (100% original Cubism deformers, blendshapes & .physics3.json!)
@@ -1233,9 +1249,30 @@ bool LangRigEngine::LoadModelInternal(
       r.allowAlphaCrop = !computeNeedAlpha(pm, classified);
       reqs.push_back(std::move(r));
     }
-    if (!qitide::EnsurePsdPartsCached(
-            nextManifest.id, resolvedPsdPath, reqs, forceRebuildCache, psdCache, outError)) {
-      return false;
+    if (isV2Package && nextPkgFs.IsArchive()) {
+      std::filesystem::path cacheKeyPath;
+      uint64_t psdSz = 0;
+      int64_t psdMtime = 0;
+      if (!nextPkgFs.GetEntryFingerprint(nextManifest.sourcePsd, cacheKeyPath, psdSz, psdMtime)) {
+        if (outError) *outError = "V2_ARCHIVE_PSD_NOT_FOUND:" + nextManifest.sourcePsd;
+        return false;
+      }
+      auto loader = [&](std::vector<uint8_t>& outBytes, std::string* err) -> bool {
+        return nextPkgFs.ReadBytes(nextManifest.sourcePsd, outBytes, err);
+      };
+      if (!qitide::EnsurePsdPartsCachedFromProvider(
+              nextManifest.id, cacheKeyPath, psdSz, psdMtime, loader, reqs, forceRebuildCache, psdCache, outError)) {
+        return false;
+      }
+      resolvedPsdPath.clear();
+    } else {
+      if (isV2Package) {
+        resolvedPsdPath = nextPkgFs.ResolveDiskPath(nextManifest.sourcePsd);
+      }
+      if (!qitide::EnsurePsdPartsCached(
+              nextManifest.id, resolvedPsdPath, reqs, forceRebuildCache, psdCache, outError)) {
+        return false;
+      }
     }
     usePsdCache = true;
     // Sync bounds if artist painted outside old layer bounds in Photoshop/CSP/Krita
@@ -1258,13 +1295,19 @@ bool LangRigEngine::LoadModelInternal(
   }
 
   ReleaseParts();
+  pkgFs_ = std::move(nextPkgFs);
+  v2Graph_ = std::move(nextV2Graph);
+  v2PackageActive_ = isV2Package;
+  v2PureDataDriven_ = isV2Package && !nextV2LegacyCompat;
   manifest_ = std::move(nextManifest);
   manifest_.parts = sorted;
   rawRigJson_ = std::move(parsed);
   currentModelPath_ = std::filesystem::weakly_canonical(l2rigPath, ec);
-  lastRigWriteTime_ = std::filesystem::last_write_time(currentModelPath_, ec);
+  if (ec) currentModelPath_ = l2rigPath;
+  lastRigWriteTime_ = std::filesystem::last_write_time(
+      (isV2Package && !pkgFs_.IsArchive()) ? (pkgFs_.RootPath() / L"manifest.json") : currentModelPath_, ec);
   currentHead9AxisPath_.clear();
-  if (!manifest_.head9AxisRef.empty()) {
+  if (!manifest_.head9AxisRef.empty() && !isV2Package) {
     currentHead9AxisPath_ = baseDir / std::filesystem::u8path(manifest_.head9AxisRef);
     lastH9WriteTime_ = std::filesystem::last_write_time(currentHead9AxisPath_, ec);
   }
@@ -1272,9 +1315,11 @@ bool LangRigEngine::LoadModelInternal(
   currentPartsCacheDir_.clear();
   lastLoadWasCacheHit_ = false;
   if (usePsdCache) {
-    currentSourcePsdPath_ = std::filesystem::weakly_canonical(resolvedPsdPath, ec);
-    if (ec) currentSourcePsdPath_ = resolvedPsdPath;
-    lastPsdWriteTime_ = std::filesystem::last_write_time(currentSourcePsdPath_, ec);
+    if (!resolvedPsdPath.empty()) {
+      currentSourcePsdPath_ = std::filesystem::weakly_canonical(resolvedPsdPath, ec);
+      if (ec) currentSourcePsdPath_ = resolvedPsdPath;
+      lastPsdWriteTime_ = std::filesystem::last_write_time(currentSourcePsdPath_, ec);
+    }
     currentPartsCacheDir_ = psdCache.cacheDir;
     lastLoadWasCacheHit_ = psdCache.cacheHit;
   }
@@ -1762,6 +1807,9 @@ bool LangRigEngine::LoadModelInternal(
   lastSkeletonPoseVersion_ = 0;
   BuildDerivedCaches();
   BindSkeletonToParts();
+  if (v2PackageActive_) {
+    v2Graph_.BindEnginePartIndices(partIndexById_);
+  }
   BuildCoMovingBakedStacks();
   modelLoaded_ = true;
   return true;
@@ -3430,6 +3478,7 @@ void LangRigEngine::SetPhysicsConfig(const PhysicsConfig& cfg) {
 
 void LangRigEngine::ResetPhysics() {
   physics_.Reset();
+  v2Graph_.ResetPhysics();
   moc3Physics_.Reset();
   SnapSmoothedCamera();
 }
@@ -6969,8 +7018,97 @@ void LangRigEngine::DrawPartMesh(
   }
 }
 
+void LangRigEngine::UpdatePureV2GraphDeformation(const ParamValues& params, float dt, bool runPhysics) {
+  if (!modelLoaded_ || parts_.empty() || !v2Graph_.IsLoaded()) {
+    hasDeformedFrame_ = false;
+    return;
+  }
+
+  std::vector<std::string> exprIds = activeExpressions_;
+  if (exprIds.empty() && !activeExpression_.empty() && activeExpression_ != "default") {
+    exprIds.push_back(activeExpression_);
+  }
+  v2Graph_.EvaluateFrame(
+      dt, params, uiCustomParams_, exprIds, runPhysics && physicsCfg_.enabled, v2PartStates_, parts_.size());
+
+  const bool hasSkel = skeleton_.HasSkeleton();
+  const SkinBoneMatrix2D* boneWorld = hasSkel ? skeleton_.WorldMatrices() : nullptr;
+  const SkinBoneMatrix2D* boneDelta = hasSkel ? skeleton_.DeltaMatrices() : nullptr;
+  const size_t boneCount = hasSkel ? skeleton_.BoneCount() : 0;
+
+  for (size_t idx = 0; idx < parts_.size(); ++idx) {
+    auto& part = parts_[idx];
+    const auto& st = v2PartStates_[idx];
+    part.liveOpacity = st.visible ? st.opacity : 0.0f;
+    part.liveLedGlow = 0.0f;
+    part.liveCheekBlush = 0.0f;
+    part.liveSparkleBoost = 0.0f;
+    part.attrsChangedThisFrame = true;
+
+    RigGraphRuntime::DeformVerticesFromState(st, part.basePositions, part.deformedPositions);
+
+    if (hasSkel && part.hasLbsSkinning && !part.skinBoneIdx0.empty()) {
+      const size_t vc = part.deformedPositions.size() / 2;
+      for (size_t v = 0; v < vc; ++v) {
+        const float dx = part.deformedPositions[v * 2] - part.basePositions[v * 2];
+        const float dy = part.deformedPositions[v * 2 + 1] - part.basePositions[v * 2 + 1];
+        float sx = 0.0f, sy = 0.0f;
+        auto accum = [&](uint16_t bi, float lx, float ly, float w) {
+          if (w > 1e-5f && bi < boneCount) {
+            float wx = 0.0f, wy = 0.0f;
+            boneWorld[bi].TransformPoint(lx, ly, wx, wy);
+            sx += wx * w;
+            sy += wy * w;
+          }
+        };
+        accum(part.skinBoneIdx0[v], part.skinLocalX0[v], part.skinLocalY0[v], part.skinWeight0[v]);
+        accum(part.skinBoneIdx1[v], part.skinLocalX1[v], part.skinLocalY1[v], part.skinWeight1[v]);
+        accum(part.skinBoneIdx2[v], part.skinLocalX2[v], part.skinLocalY2[v], part.skinWeight2[v]);
+        accum(part.skinBoneIdx3[v], part.skinLocalX3[v], part.skinLocalY3[v], part.skinWeight3[v]);
+        part.deformedPositions[v * 2] = sx + dx;
+        part.deformedPositions[v * 2 + 1] = sy + dy;
+      }
+    } else if (hasSkel && part.rigidBoneIndex >= 0 && static_cast<size_t>(part.rigidBoneIndex) < boneCount) {
+      const auto& dm = boneDelta[part.rigidBoneIndex];
+      const size_t vc = part.deformedPositions.size() / 2;
+      for (size_t v = 0; v < vc; ++v) {
+        float ox = 0.0f, oy = 0.0f;
+        dm.TransformPoint(part.deformedPositions[v * 2], part.deformedPositions[v * 2 + 1], ox, oy);
+        part.deformedPositions[v * 2] = ox;
+        part.deformedPositions[v * 2 + 1] = oy;
+      }
+    }
+
+    part.hasValidDeform = true;
+    const size_t dstOff = static_cast<size_t>(part.baseVertexLocation) * 2;
+    if (dstOff + part.deformedPositions.size() <= sharedStagingPos_.size()) {
+      std::memcpy(
+          sharedStagingPos_.data() + dstOff,
+          part.deformedPositions.data(),
+          part.deformedPositions.size() * sizeof(float));
+    }
+  }
+  sharedVbDirty_ = true;
+
+  drawOrder_.resize(parts_.size());
+  for (size_t i = 0; i < parts_.size(); ++i) drawOrder_[i] = i;
+  std::stable_sort(drawOrder_.begin(), drawOrder_.end(), [&](size_t a, size_t b) {
+    return (parts_[a].meta.zIndex + v2PartStates_[a].zIndexOffset) <
+           (parts_[b].meta.zIndex + v2PartStates_[b].zIndexOffset);
+  });
+  hasSortedDrawOrder_ = true;
+  lastDeformedParams_ = params;
+  hasDeformedFrame_ = true;
+  lastFrameVisualChanged_ = true;
+  totalStepFrames_++;
+}
+
 void LangRigEngine::UpdateFrameDeformation(
     const ParamValues& params, float timeSec, bool active9Axis, bool forceExact) {
+  if (v2PureDataDriven_) {
+    UpdatePureV2GraphDeformation(params, forceExact ? 0.0f : v2LastDt_, !forceExact);
+    return;
+  }
   if (!modelLoaded_ || parts_.empty()) {
     hasDeformedFrame_ = false;
     return;
@@ -8559,6 +8697,7 @@ bool LangRigEngine::StepAndDeform(float dt) {
 
   // ZERO positive floor on dt so Unlimited FPS never advances elapsedSec_ faster than wall-clock!
   const float safeDt = ClampF(dt, 0.0f, 0.05f);
+  v2LastDt_ = safeDt;
   elapsedSec_ += static_cast<double>(safeDt);
   StepDragCamera(safeDt);
 

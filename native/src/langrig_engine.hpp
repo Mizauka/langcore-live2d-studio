@@ -18,11 +18,13 @@
 #include <nlohmann/json.hpp>
 
 #include "d3d11_texture_loader.hpp"
+#include "langrig_graph.hpp"
 #include "langrig_math.hpp"
 #include "langrig_physics.hpp"
 #include "langrig_postfx.hpp"
 #include "langrig_skeleton.hpp"
 #include "langrig_types.hpp"
+#include "langrig_zip.hpp"
 #include "moc3_motion.hpp"
 #include "moc3_native_parser.hpp"
 #include "moc3_physics.hpp"
@@ -891,6 +893,14 @@ class LangRigEngine {
 
   // Spine-compatible Skeleton Runtime + Debug Overlay Buffers
   SkeletonRuntime skeleton_;
+  // LangRig v2 Package (.l2rig ZIP or isomorphic directory) + Pure Data-Driven Graph Runtime
+  PackageFs pkgFs_;
+  RigGraphRuntime v2Graph_;
+  bool v2PackageActive_ = false;
+  bool v2PureDataDriven_ = false;
+  float v2LastDt_ = 0.0f;
+  std::vector<V2EvaluatedPartState> v2PartStates_;
+  void UpdatePureV2GraphDeformation(const ParamValues& params, float dt, bool runPhysics);
   uint64_t lastSkeletonPoseVersion_ = 0;
   bool skeletonChangedThisFrame_ = false;
   Microsoft::WRL::ComPtr<ID3D11Buffer> skeletonOverlayPosVb_;
