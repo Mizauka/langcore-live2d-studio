@@ -367,8 +367,89 @@ function round2(n) {
   return Math.round(n * 100) / 100;
 }
 
+function round3(n) {
+  return Math.round(n * 1000) / 1000;
+}
+
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
+}
+
+function buildProceduralBlushLayer(rig, faceLayer, canvasW, canvasH) {
+  const fLeft = faceLayer.left || 0;
+  const fTop = faceLayer.top || 0;
+  const fw = Math.max(32, faceLayer.width || canvasW * 0.18);
+  const fh = Math.max(32, faceLayer.height || canvasH * 0.16);
+
+  const eyeR = Array.isArray(rig.anchors?.eyeRCenter) && rig.anchors.eyeRCenter.length >= 2
+    ? rig.anchors.eyeRCenter
+    : [fLeft + fw * 0.3, fTop + fh * 0.58];
+  const eyeL = Array.isArray(rig.anchors?.eyeLCenter) && rig.anchors.eyeLCenter.length >= 2
+    ? rig.anchors.eyeLCenter
+    : [fLeft + fw * 0.7, fTop + fh * 0.58];
+  const mouth = Array.isArray(rig.anchors?.mouthCenter) && rig.anchors.mouthCenter.length >= 2
+    ? rig.anchors.mouthCenter
+    : [fLeft + fw * 0.5, fTop + fh * 0.83];
+
+  const leftEyeX = Math.min(eyeR[0], eyeL[0]);
+  const rightEyeX = Math.max(eyeR[0], eyeL[0]);
+  const eyeMidY = (eyeR[1] + eyeL[1]) * 0.5;
+  const eyeSpan = Math.max(24, rightEyeX - leftEyeX);
+
+  const cheekY = eyeMidY + Math.max(12, (mouth[1] - eyeMidY) * 0.56);
+  const cheekLX = leftEyeX - eyeSpan * 0.14;
+  const cheekRX = rightEyeX + eyeSpan * 0.14;
+  const rx = Math.max(12, eyeSpan * 0.38);
+  const ry = Math.max(8, eyeSpan * 0.22);
+
+  const left = Math.max(0, Math.floor(cheekLX - rx * 1.65));
+  const right = Math.min(canvasW, Math.ceil(cheekRX + rx * 1.65));
+  const top = Math.max(0, Math.floor(cheekY - ry * 1.75));
+  const bottom = Math.min(canvasH, Math.ceil(cheekY + ry * 1.75));
+  const width = Math.max(4, right - left);
+  const height = Math.max(4, bottom - top);
+
+  const rgba = new Uint8Array(width * height * 4);
+  const centers = [cheekLX, cheekRX];
+  const slashOffsets = [-0.36, 0.0, 0.36];
+
+  for (let y = 0; y < height; y++) {
+    const wy = top + y + 0.5;
+    for (let x = 0; x < width; x++) {
+      const wx = left + x + 0.5;
+      let softA = 0;
+      let lineA = 0;
+      for (const cx of centers) {
+        const dx = (wx - cx) / rx;
+        const dy = (wy - cheekY) / ry;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 2.4) {
+          const edgeFade = clamp(1 - (Math.sqrt(d2) - 1.15) / 0.4, 0, 1);
+          const g = Math.exp(-1.95 * d2) * edgeFade * 0.68;
+          if (g > softA) softA = g;
+          if (d2 < 0.58) {
+            const env = Math.max(0, 1 - d2 / 0.58);
+            for (const so of slashOffsets) {
+              // Subtle 35-deg anime cheek blush strokes inside the soft glow
+              const distLine = Math.abs((dx - so) * 0.82 + dy * 0.48);
+              const stroke = Math.exp(-(distLine * distLine) / (2 * 0.055 * 0.055)) * env * 0.38;
+              if (stroke > lineA) lineA = stroke;
+            }
+          }
+        }
+      }
+      const totalA = clamp(softA + lineA * (1 - softA * 0.4), 0, 0.88);
+      if (totalA > 0.004) {
+        const di = (y * width + x) * 4;
+        const lineMix = clamp(lineA / Math.max(0.01, totalA), 0, 1);
+        rgba[di] = Math.round(255 - lineMix * 12);
+        rgba[di + 1] = Math.round(114 - lineMix * 24);
+        rgba[di + 2] = Math.round(128 - lineMix * 14);
+        rgba[di + 3] = Math.round(totalA * 255);
+      }
+    }
+  }
+  return { left, top, width, height, rgba };
 }
 
 export function premultiplyRgba(rgba) {
@@ -824,7 +905,12 @@ export function exportInochiModel(options) {
   const eyeChildren = [];
 
   const exportedPartMeta = [];
+  const syntheticPartUuids = [];
   const totalParts = orderedParts.length;
+  let faceBaseUuid = null;
+  let faceBaseZsort = 0;
+  let faceBaseLayer = null;
+  let hasExistingBlush = false;
 
   const HEAD_ATTACHED_ROLES = new Set([
     'FACE_BASE',
@@ -935,6 +1021,18 @@ export function exportInochiModel(options) {
     const zsort = round2((totalParts - 1 - i) * 1.0);
     const blendMode = LANGRIG_TO_INOCHI_BLEND[part.blendMode || 'normal'] || 'Normal';
     const uuid = partUuidById.get(part.id);
+    if (roleUpper === 'FACE_BASE' && faceBaseUuid === null) {
+      faceBaseUuid = uuid;
+      faceBaseZsort = zsort;
+      faceBaseLayer = {
+        left: (layer.left || 0) + tight.x,
+        top: (layer.top || 0) + tight.y,
+        width: tight.width,
+        height: tight.height,
+      };
+    } else if (roleUpper === 'BLUSH') {
+      hasExistingBlush = true;
+    }
 
     const masks = [];
     if (part.clipBy && partUuidById.has(part.clipBy)) {
@@ -992,12 +1090,52 @@ export function exportInochiModel(options) {
     });
   }
 
+  // Synthesize a soft dual-cheek blush layer clipped to face_base when the model has no dedicated
+  // BLUSH PSD layer (e.g. LangRig models where blush is rendered via the GLSL cheekBlush uniform).
+  let syntheticBlushUuid = null;
+  if (includeParams && !hasExistingBlush && faceBaseUuid !== null && faceBaseLayer) {
+    const blushLayer = buildProceduralBlushLayer(rig, faceBaseLayer, canvasW, canvasH);
+    const blushTight = cropRgbaTight(blushLayer.rgba, blushLayer.width, blushLayer.height);
+    if (blushTight) {
+      const blushTexIdx = textures.length;
+      textures.push({
+        index: blushTexIdx,
+        encoding: INOCHI_TEX_PNG,
+        data: encodePngRgba(premultiplyRgba(blushTight.rgba), blushTight.width, blushTight.height),
+      });
+      syntheticBlushUuid = allocUuid('part:blush_auto');
+      syntheticPartUuids.push(syntheticBlushUuid);
+      const blushWorldCx = blushLayer.left + blushTight.x + blushTight.width * 0.5 - halfCW;
+      const blushWorldCy = blushLayer.top + blushTight.y + blushTight.height * 0.5 - halfCH;
+      headChildren.push({
+        uuid: syntheticBlushUuid,
+        name: 'blush_auto',
+        type: 'Part',
+        enabled: true,
+        zsort: round2(faceBaseZsort - 0.5),
+        transform: {
+          trans: [round2(blushWorldCx - headPivotX), round2(blushWorldCy - headPivotY), 0],
+          rot: [0, 0, 0],
+          scale: [1, 1],
+        },
+        lockToRoot: false,
+        textures: [blushTexIdx, INOCHI_NO_TEXTURE, INOCHI_NO_TEXTURE],
+        blend_mode: 'Normal',
+        tint: [1, 1, 1],
+        screenTint: [0, 0, 0],
+        mask_threshold: 0.15,
+        opacity: 1.0,
+        masks: [{ source: faceBaseUuid, mode: 'Mask' }],
+        mesh: buildGridMesh(blushTight.width, blushTight.height, 4, 2),
+      });
+    }
+  }
+
   // Optional SimplePhysics nodes placed on parent (Head / Body) rather than inside the driven
   // Hair / Tail group so physics drivers never feed back into their own anchor.
   const includePhysics = options.includePhysics !== false;
   const hairParamUuid = allocUuid('param:Hair::Sway');
   const tailParamUuid = allocUuid('param:Tail::Sway');
-  const earParamUuid = allocUuid('param:Ear::Twitch');
 
   if (includePhysics && hairChildren.length > 0) {
     headChildren.push({
@@ -1127,14 +1265,33 @@ export function exportInochiModel(options) {
     children: [bodyNode],
   };
 
-  // Standard Inochi2D parameter bindings derived from LangRig kinematics & expression roles
+  // Standard Inochi2D parameter bindings, native animations, and Inochi Session tracking presets
   const params = [];
+  const animations = {};
+  const sessionTrackingBindings = [];
+  const sessionAnimationControls = [];
+  const paramMetaByName = new Map();
+
+  const registerParam = (paramObj) => {
+    params.push(paramObj);
+    paramMetaByName.set(paramObj.name, {
+      uuid: paramObj.uuid,
+      name: paramObj.name,
+      isVec2: Boolean(paramObj.is_vec2),
+      min: paramObj.min,
+      max: paramObj.max,
+      defaults: paramObj.defaults,
+    });
+    return paramObj;
+  };
+
   if (includeParams) {
     const k = rig.kinematics || DEFAULT_KINEMATICS;
     const headShiftX = round2((k.headYawShiftPx ?? 24) * 0.9);
     const headShiftY = round2((k.headPitchShiftPx ?? 18) * 0.9);
     const headRollRad = round2(((k.headRollMaxDeg ?? 18) * Math.PI) / 180);
     const bodyShiftX = round2((k.bodyYawShiftPx ?? 16) * 0.85);
+    const bodyShiftY = round2((k.bodyPitchShiftPx ?? 10) * 0.65);
     const bodyRollRad = round2(((k.bodyRollMaxDeg ?? 8) * Math.PI) / 180);
 
     const isSet3x3 = [
@@ -1143,19 +1300,62 @@ export function exportInochiModel(options) {
       [true, true, true],
     ];
 
+    const isLeftSide = (p) => /(?:^|_)l(?:$|_)/i.test(p.id) || String(p.side || '').toUpperCase() === 'L';
+    const isRightSide = (p) => /(?:^|_)r(?:$|_)/i.test(p.id) || String(p.side || '').toUpperCase() === 'R';
+    const partsByRole = (...roles) => {
+      const set = new Set(roles);
+      return exportedPartMeta.filter((p) => set.has(String(p.role || '').toUpperCase()));
+    };
+
     const angleOpacityParts = exportedPartMeta.filter((p) => p.angleOpacity && typeof p.angleOpacity === 'object');
     const headAxisX = angleOpacityParts.length > 0 ? [0, 0.25, 0.4, 0.5, 0.6, 0.75, 1] : [0, 0.5, 1];
     const headAxisY = [0, 0.5, 1];
     const headIsSet = headAxisX.map(() => headAxisY.map(() => true));
-    const headTxValues = headAxisX.map((ax) => {
-      const tx = round2((-1 + ax * 2) * headShiftX);
-      return headAxisY.map(() => tx);
+    const makeHeadShiftMatrix = (sx, sy) => ({
+      tx: headAxisX.map((ax) => {
+        const v = round2((-1 + ax * 2) * sx);
+        return headAxisY.map(() => v);
+      }),
+      ty: headAxisX.map(() => headAxisY.map((ay) => round2((1 - ay * 2) * sy))),
     });
-    const headTyValues = headAxisX.map(() => headAxisY.map((ay) => round2((1 - ay * 2) * headShiftY)));
+    const headBaseShift = makeHeadShiftMatrix(headShiftX, headShiftY);
     const headBindings = [
-      makeTransformBinding(headNodeUuid, 'transform.t.x', headTxValues, headIsSet),
-      makeTransformBinding(headNodeUuid, 'transform.t.y', headTyValues, headIsSet),
+      makeTransformBinding(headNodeUuid, 'transform.t.x', headBaseShift.tx, headIsSet),
+      makeTransformBinding(headNodeUuid, 'transform.t.y', headBaseShift.ty, headIsSet),
     ];
+
+    // 2.5D head-turn parallax across facial features, bangs, ears, and back hair
+    const addHeadParallax = (uuids, xFactor, yFactor, scaleXEdge = 1.0) => {
+      if (!uuids || uuids.length === 0) return;
+      const mat = makeHeadShiftMatrix(headShiftX * xFactor, headShiftY * yFactor);
+      const sxMat =
+        Math.abs(scaleXEdge - 1.0) > 1e-3
+          ? headAxisX.map((ax) => {
+              const turn = Math.abs(-1 + ax * 2);
+              const sx = round3(1 - (1 - scaleXEdge) * turn * turn);
+              return headAxisY.map(() => sx);
+            })
+          : null;
+      for (const u of uuids) {
+        if (Math.abs(xFactor) > 1e-3) headBindings.push(makeTransformBinding(u, 'transform.t.x', mat.tx, headIsSet));
+        if (Math.abs(yFactor) > 1e-3) headBindings.push(makeTransformBinding(u, 'transform.t.y', mat.ty, headIsSet));
+        if (sxMat) headBindings.push(makeTransformBinding(u, 'transform.s.x', sxMat, headIsSet));
+      }
+    };
+
+    const faceFeatureUuids = [
+      ...(eyeChildren.length > 0 ? [eyesGroupUuid] : []),
+      ...partsByRole('NOSE', 'BROW', 'MOUTH_CLOSED', 'MOUTH_CAVITY', 'MOUTH_TONGUE', 'MOUTH_POUT', 'MOUTH_TONGUE_OUT', 'MOUTH_TEETH', 'BLUSH').map((p) => p.uuid),
+      ...(syntheticBlushUuid !== null ? [syntheticBlushUuid] : []),
+    ];
+    addHeadParallax(faceFeatureUuids, 0.36, 0.3);
+    if (faceBaseUuid !== null) {
+      addHeadParallax([faceBaseUuid], 0.0, 0.0, 0.95);
+    }
+    addHeadParallax(partsByRole('HAIR_BANGS', 'AHOGE', 'TWINTAIL').map((p) => p.uuid), 0.22, 0.16);
+    addHeadParallax(partsByRole('HEAD_FIN', 'CAT_EAR', 'MAID_HEADDRESS').map((p) => p.uuid), -0.22, -0.16);
+    addHeadParallax(partsByRole('BACK_HAIR_WARP', 'HAIR_BACK_STRAND').map((p) => p.uuid), -0.4, -0.18);
+
     for (const part of angleOpacityParts) {
       const opMatrix = headAxisX.map((ax) => {
         const angleXDeg = (-1 + ax * 2) * 30;
@@ -1167,18 +1367,22 @@ export function exportInochiModel(options) {
       headBindings.push(makeTransformBinding(part.uuid, 'opacity', opMatrix, headIsSet));
     }
 
-    params.push(
+    const headYawPitchParam = registerParam(
       build2DParam({
         uuid: allocUuid('param:Head::Yaw-Pitch'),
         name: 'Head:: Yaw-Pitch',
         axisPoints: [headAxisX, headAxisY],
         bindings: headBindings,
-      }),
+      })
+    );
+    const headRollParam = registerParam(
       build1DParam({
         uuid: allocUuid('param:Head::Roll'),
         name: 'Head:: Roll',
         bindings: [make1DTransformBinding(headNodeUuid, 'transform.r.z', [-headRollRad, 0, headRollRad])],
-      }),
+      })
+    );
+    const bodyYawPitchParam = registerParam(
       build2DParam({
         uuid: allocUuid('param:Body::Yaw-Pitch'),
         name: 'Body:: Yaw-Pitch',
@@ -1193,8 +1397,20 @@ export function exportInochiModel(options) {
             ],
             isSet3x3
           ),
+          makeTransformBinding(
+            bodyNodeUuid,
+            'transform.t.y',
+            [
+              [bodyShiftY, 0, -bodyShiftY],
+              [bodyShiftY, 0, -bodyShiftY],
+              [bodyShiftY, 0, -bodyShiftY],
+            ],
+            isSet3x3
+          ),
         ],
-      }),
+      })
+    );
+    const bodyRollParam = registerParam(
       build1DParam({
         uuid: allocUuid('param:Body::Roll'),
         name: 'Body:: Roll',
@@ -1202,9 +1418,32 @@ export function exportInochiModel(options) {
       })
     );
 
-    // Eye blink, gaze, and starry expression bindings (strictly separating open vs closed vs starry)
-    const isLeftSide = (p) => /(?:^|_)l(?:$|_)/i.test(p.id) || String(p.side || '').toUpperCase() === 'L';
-    const isRightSide = (p) => /(?:^|_)r(?:$|_)/i.test(p.id) || String(p.side || '').toUpperCase() === 'R';
+    const armLUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'ARM_LIMB' && isLeftSide(p))
+      .map((p) => p.uuid);
+    const armRUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'ARM_LIMB' && isRightSide(p))
+      .map((p) => p.uuid);
+
+    const breathParam = registerParam(
+      build1DParam({
+        uuid: allocUuid('param:Body::Breath'),
+        name: 'Body:: Breath',
+        min: 0,
+        max: 1,
+        def: 0,
+        axisPoints: [0, 1],
+        bindings: [
+          make1DTransformBinding(bodyNodeUuid, 'transform.t.y', [0, -6]),
+          make1DTransformBinding(bodyNodeUuid, 'transform.s.y', [1.0, 1.012]),
+          make1DTransformBinding(headNodeUuid, 'transform.t.y', [0, -3]),
+          ...armLUuids.map((u) => make1DTransformBinding(u, 'transform.r.z', [0, -0.028])),
+          ...armRUuids.map((u) => make1DTransformBinding(u, 'transform.r.z', [0, 0.028])),
+        ],
+      })
+    );
+
+    // Eye blink, smile, gaze, and starry expression bindings (strictly separating open vs closed vs starry)
     const OPEN_EYE_ROLES = new Set([
       'EYE_SCLERA',
       'EYE_IRIS',
@@ -1234,6 +1473,30 @@ export function exportInochiModel(options) {
     const eyeRCreaseUuids = exportedPartMeta
       .filter((p) => String(p.role || '').toUpperCase() === 'EYE_CREASE' && isRightSide(p))
       .map((p) => p.uuid);
+    const eyeLLowerLashUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'EYE_LASHES_LOWER' && isLeftSide(p))
+      .map((p) => p.uuid);
+    const eyeRLowerLashUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'EYE_LASHES_LOWER' && isRightSide(p))
+      .map((p) => p.uuid);
+    const eyeLUpperLashUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'EYE_LASHES_UPPER' && isLeftSide(p))
+      .map((p) => p.uuid);
+    const eyeRUpperLashUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'EYE_LASHES_UPPER' && isRightSide(p))
+      .map((p) => p.uuid);
+    const eyeLInnerUuids = exportedPartMeta
+      .filter((p) => {
+        const r = String(p.role || '').toUpperCase();
+        return (r === 'EYE_SCLERA' || r === 'EYE_IRIS' || r === 'EYE_PUPIL' || r === 'EYE_HIGHLIGHT_MAIN' || r === 'EYE_HIGHLIGHT_SUB') && isLeftSide(p);
+      })
+      .map((p) => p.uuid);
+    const eyeRInnerUuids = exportedPartMeta
+      .filter((p) => {
+        const r = String(p.role || '').toUpperCase();
+        return (r === 'EYE_SCLERA' || r === 'EYE_IRIS' || r === 'EYE_PUPIL' || r === 'EYE_HIGHLIGHT_MAIN' || r === 'EYE_HIGHLIGHT_SUB') && isRightSide(p);
+      })
+      .map((p) => p.uuid);
     const eyeLStarryUuids = exportedPartMeta
       .filter((p) => String(p.role || '').toUpperCase() === 'EYE_STARRY' && isLeftSide(p))
       .map((p) => p.uuid);
@@ -1250,7 +1513,7 @@ export function exportInochiModel(options) {
       })
       .map((p) => p.uuid);
 
-    params.push(
+    const eyeLBlinkParam = registerParam(
       build1DParam({
         uuid: allocUuid('param:Eye::Left::Blink'),
         name: 'Eye:: Left:: Blink',
@@ -1267,7 +1530,9 @@ export function exportInochiModel(options) {
           ...eyeLCreaseUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.35, 1.0, 1.0])),
           ...eyeLStarryUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.0, 1.0, 1.0])),
         ],
-      }),
+      })
+    );
+    const eyeRBlinkParam = registerParam(
       build1DParam({
         uuid: allocUuid('param:Eye::Right::Blink'),
         name: 'Eye:: Right:: Blink',
@@ -1284,7 +1549,59 @@ export function exportInochiModel(options) {
           ...eyeRCreaseUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.35, 1.0, 1.0])),
           ...eyeRStarryUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.0, 1.0, 1.0])),
         ],
-      }),
+      })
+    );
+    const eyeLSmileParam =
+      eyeLOpenUuids.length > 0 || eyeLClosedUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Eye::Left::Smile'),
+              name: 'Eye:: Left:: Smile',
+              min: 0,
+              max: 1,
+              def: 0,
+              axisPoints: [0, 1],
+              bindings: [
+                ...eyeLLowerLashUuids.flatMap((u) => [
+                  make1DTransformBinding(u, 'transform.t.y', [0, -4.5]),
+                  make1DTransformBinding(u, 'transform.s.y', [1.0, 1.25]),
+                ]),
+                ...eyeLUpperLashUuids.flatMap((u) => [
+                  make1DTransformBinding(u, 'transform.t.y', [0, 1.8]),
+                  make1DTransformBinding(u, 'transform.s.y', [1.0, 0.88]),
+                ]),
+                ...eyeLInnerUuids.map((u) => make1DTransformBinding(u, 'transform.s.y', [1.0, 0.88])),
+                ...eyeLClosedUuids.map((u) => make1DTransformBinding(u, 'transform.t.y', [0, -2.5])),
+              ],
+            })
+          )
+        : null;
+    const eyeRSmileParam =
+      eyeROpenUuids.length > 0 || eyeRClosedUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Eye::Right::Smile'),
+              name: 'Eye:: Right:: Smile',
+              min: 0,
+              max: 1,
+              def: 0,
+              axisPoints: [0, 1],
+              bindings: [
+                ...eyeRLowerLashUuids.flatMap((u) => [
+                  make1DTransformBinding(u, 'transform.t.y', [0, -4.5]),
+                  make1DTransformBinding(u, 'transform.s.y', [1.0, 1.25]),
+                ]),
+                ...eyeRUpperLashUuids.flatMap((u) => [
+                  make1DTransformBinding(u, 'transform.t.y', [0, 1.8]),
+                  make1DTransformBinding(u, 'transform.s.y', [1.0, 0.88]),
+                ]),
+                ...eyeRInnerUuids.map((u) => make1DTransformBinding(u, 'transform.s.y', [1.0, 0.88])),
+                ...eyeRClosedUuids.map((u) => make1DTransformBinding(u, 'transform.t.y', [0, -2.5])),
+              ],
+            })
+          )
+        : null;
+    const eyeGazeParam = registerParam(
       build2DParam({
         uuid: allocUuid('param:Eye::Gaze'),
         name: 'Eye:: Gaze',
@@ -1313,21 +1630,22 @@ export function exportInochiModel(options) {
       })
     );
 
-    if (eyeStarryUuids.length > 0) {
-      params.push(
-        build1DParam({
-          uuid: allocUuid('param:Eye::Starry'),
-          name: 'Eye:: Starry',
-          min: 0,
-          max: 1,
-          def: 0,
-          axisPoints: [0, 1],
-          bindings: eyeStarryUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.0, 1.0])),
-        })
-      );
-    }
+    const eyeStarryParam =
+      eyeStarryUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Eye::Starry'),
+              name: 'Eye:: Starry',
+              min: 0,
+              max: 1,
+              def: 0,
+              axisPoints: [0, 1],
+              bindings: eyeStarryUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.0, 1.0])),
+            })
+          )
+        : null;
 
-    // Mouth Open, Pout, and Tongue Out bindings (cross-fading closed vs open/pout/tongue)
+    // Mouth Open, Shape, X, Pout, and Tongue Out bindings (cross-fading closed vs open/pout/tongue)
     const mouthClosedUuids = exportedPartMeta
       .filter((p) => String(p.role || '').toUpperCase() === 'MOUTH_CLOSED')
       .map((p) => p.uuid);
@@ -1343,8 +1661,9 @@ export function exportInochiModel(options) {
     const mouthTongueOutUuids = exportedPartMeta
       .filter((p) => String(p.role || '').toUpperCase() === 'MOUTH_TONGUE_OUT')
       .map((p) => p.uuid);
+    const allMouthUuids = [...mouthClosedUuids, ...mouthOpenUuids, ...mouthPoutUuids, ...mouthTongueOutUuids];
 
-    params.push(
+    const mouthOpenParam = registerParam(
       build1DParam({
         uuid: allocUuid('param:Mouth::Open'),
         name: 'Mouth:: Open',
@@ -1356,46 +1675,109 @@ export function exportInochiModel(options) {
           ...mouthClosedUuids.map((u) => make1DTransformBinding(u, 'opacity', [1.0, 0.0, 0.0])),
           ...mouthOpenUuids.flatMap((u) => [
             make1DTransformBinding(u, 'opacity', [0.0, 1.0, 1.0]),
-            make1DTransformBinding(u, 'transform.s.y', [0.18, 0.35, 1.0]),
+            make1DTransformBinding(u, 'transform.s.y', [0.18, 0.38, 1.08]),
           ]),
         ],
       })
     );
 
-    if (mouthPoutUuids.length > 0) {
-      params.push(
-        build1DParam({
-          uuid: allocUuid('param:Mouth::Pout'),
-          name: 'Mouth:: Pout',
-          min: 0,
-          max: 1,
-          def: 0,
-          axisPoints: [0, 1],
-          bindings: [
-            ...mouthPoutUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.0, 1.0])),
-            ...mouthClosedUuids.map((u) => make1DTransformBinding(u, 'opacity', [1.0, 0.0])),
-            ...mouthOpenUuids.map((u) => make1DTransformBinding(u, 'opacity', [1.0, 0.0])),
-          ],
-        })
-      );
-    }
+    const mouthShapeParam =
+      mouthClosedUuids.length > 0 || mouthOpenUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Mouth::Shape'),
+              name: 'Mouth:: Shape',
+              min: -1,
+              max: 1,
+              def: 0,
+              axisPoints: [0, 0.5, 1],
+              bindings: [
+                ...mouthClosedUuids.flatMap((u) => [
+                  make1DTransformBinding(u, 'transform.s.x', [0.78, 1.0, 1.2]),
+                  make1DTransformBinding(u, 'transform.t.y', [1.8, 0, -1.6]),
+                ]),
+                ...mouthOpenUuids.flatMap((u) => [
+                  make1DTransformBinding(u, 'transform.s.x', [0.74, 1.0, 1.18]),
+                  make1DTransformBinding(u, 'transform.t.y', [1.4, 0, -1.2]),
+                ]),
+              ],
+            })
+          )
+        : null;
 
-    if (mouthTongueOutUuids.length > 0) {
-      params.push(
-        build1DParam({
-          uuid: allocUuid('param:Mouth::Tongue'),
-          name: 'Mouth:: Tongue',
-          min: 0,
-          max: 1,
-          def: 0,
-          axisPoints: [0, 1],
-          bindings: [
-            ...mouthTongueOutUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.0, 1.0])),
-            ...mouthClosedUuids.map((u) => make1DTransformBinding(u, 'opacity', [1.0, 0.0])),
-          ],
-        })
-      );
-    }
+    const mouthXParam =
+      allMouthUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Mouth::X'),
+              name: 'Mouth:: X',
+              min: -1,
+              max: 1,
+              def: 0,
+              axisPoints: [0, 0.5, 1],
+              bindings: allMouthUuids.map((u) => make1DTransformBinding(u, 'transform.t.x', [-5.5, 0, 5.5])),
+            })
+          )
+        : null;
+
+    const mouthPoutParam =
+      mouthPoutUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Mouth::Pout'),
+              name: 'Mouth:: Pout',
+              min: 0,
+              max: 1,
+              def: 0,
+              axisPoints: [0, 1],
+              bindings: [
+                ...mouthPoutUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.0, 1.0])),
+                ...mouthClosedUuids.map((u) => make1DTransformBinding(u, 'opacity', [1.0, 0.0])),
+                ...mouthOpenUuids.map((u) => make1DTransformBinding(u, 'opacity', [1.0, 0.0])),
+              ],
+            })
+          )
+        : null;
+
+    const mouthTongueParam =
+      mouthTongueOutUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Mouth::Tongue'),
+              name: 'Mouth:: Tongue',
+              min: 0,
+              max: 1,
+              def: 0,
+              axisPoints: [0, 1],
+              bindings: [
+                ...mouthTongueOutUuids.flatMap((u) => [
+                  make1DTransformBinding(u, 'opacity', [0.0, 1.0]),
+                  make1DTransformBinding(u, 'transform.t.y', [-3.0, 2.0]),
+                ]),
+                ...mouthClosedUuids.map((u) => make1DTransformBinding(u, 'opacity', [1.0, 0.0])),
+              ],
+            })
+          )
+        : null;
+
+    const blushUuids = [
+      ...partsByRole('BLUSH').map((p) => p.uuid),
+      ...(syntheticBlushUuid !== null ? [syntheticBlushUuid] : []),
+    ];
+    const blushParam =
+      blushUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Face::Blush'),
+              name: 'Face:: Blush',
+              min: 0,
+              max: 1,
+              def: 0,
+              axisPoints: [0, 1],
+              bindings: blushUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.0, 0.88])),
+            })
+          )
+        : null;
 
     const browLUuids = exportedPartMeta
       .filter((p) => String(p.role || '').toUpperCase() === 'BROW' && isLeftSide(p))
@@ -1403,27 +1785,127 @@ export function exportInochiModel(options) {
     const browRUuids = exportedPartMeta
       .filter((p) => String(p.role || '').toUpperCase() === 'BROW' && isRightSide(p))
       .map((p) => p.uuid);
-    if (browLUuids.length > 0) {
-      params.push(
+    const browLYParam =
+      browLUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Brow::Left::Y'),
+              name: 'Brow:: Left:: Y',
+              bindings: browLUuids.map((u) => make1DTransformBinding(u, 'transform.t.y', [8, 0, -8])),
+            })
+          )
+        : null;
+    const browRYParam =
+      browRUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Brow::Right::Y'),
+              name: 'Brow:: Right:: Y',
+              bindings: browRUuids.map((u) => make1DTransformBinding(u, 'transform.t.y', [8, 0, -8])),
+            })
+          )
+        : null;
+    const browLAngleParam =
+      browLUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Brow::Left::Angle'),
+              name: 'Brow:: Left:: Angle',
+              bindings: browLUuids.map((u) => make1DTransformBinding(u, 'transform.r.z', [-0.22, 0, 0.22])),
+            })
+          )
+        : null;
+    const browRAngleParam =
+      browRUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Brow::Right::Angle'),
+              name: 'Brow:: Right:: Angle',
+              bindings: browRUuids.map((u) => make1DTransformBinding(u, 'transform.r.z', [0.22, 0, -0.22])),
+            })
+          )
+        : null;
+
+    const earLUuids = exportedPartMeta
+      .filter((p) => (String(p.role || '').toUpperCase() === 'HEAD_FIN' || String(p.role || '').toUpperCase() === 'CAT_EAR' || /ear_|head_fin/i.test(p.id)) && isLeftSide(p))
+      .map((p) => p.uuid);
+    const earRUuids = exportedPartMeta
+      .filter((p) => (String(p.role || '').toUpperCase() === 'HEAD_FIN' || String(p.role || '').toUpperCase() === 'CAT_EAR' || /ear_|head_fin/i.test(p.id)) && isRightSide(p))
+      .map((p) => p.uuid);
+    const earLParam =
+      earLUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Ear::Left'),
+              name: 'Ear:: Left',
+              bindings: earLUuids.flatMap((u) => [
+                make1DTransformBinding(u, 'transform.r.z', [-0.26, 0, 0.22]),
+                make1DTransformBinding(u, 'transform.t.y', [8, 0, -4]),
+              ]),
+            })
+          )
+        : null;
+    const earRParam =
+      earRUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Ear::Right'),
+              name: 'Ear:: Right',
+              bindings: earRUuids.flatMap((u) => [
+                make1DTransformBinding(u, 'transform.r.z', [0.26, 0, -0.22]),
+                make1DTransformBinding(u, 'transform.t.y', [8, 0, -4]),
+              ]),
+            })
+          )
+        : null;
+
+    const armLParam =
+      armLUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Arm::Left'),
+              name: 'Arm:: Left',
+              bindings: armLUuids.map((u) => make1DTransformBinding(u, 'transform.r.z', [-0.18, 0, 0.18])),
+            })
+          )
+        : null;
+    const armRParam =
+      armRUuids.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Arm::Right'),
+              name: 'Arm:: Right',
+              bindings: armRUuids.map((u) => make1DTransformBinding(u, 'transform.r.z', [0.18, 0, -0.18])),
+            })
+          )
+        : null;
+
+    const tailPosParam =
+      tailChildren.length > 0
+        ? registerParam(
+            build1DParam({
+              uuid: allocUuid('param:Tail::Pos'),
+              name: 'Tail:: Pos',
+              bindings: [make1DTransformBinding(tailGroupUuid, 'transform.r.z', [-0.34, 0, 0.34])],
+            })
+          )
+        : null;
+    if (tailChildren.length > 0) {
+      registerParam(
         build1DParam({
-          uuid: allocUuid('param:Brow::Left::Y'),
-          name: 'Brow:: Left:: Y',
-          bindings: browLUuids.map((u) => make1DTransformBinding(u, 'transform.t.y', [8, 0, -8])),
-        })
-      );
-    }
-    if (browRUuids.length > 0) {
-      params.push(
-        build1DParam({
-          uuid: allocUuid('param:Brow::Right::Y'),
-          name: 'Brow:: Right:: Y',
-          bindings: browRUuids.map((u) => make1DTransformBinding(u, 'transform.t.y', [8, 0, -8])),
+          uuid: allocUuid('param:Tail::Side'),
+          name: 'Tail:: Side',
+          min: -1,
+          max: 1,
+          def: 1,
+          axisPoints: [0, 0.5, 1],
+          bindings: [make1DTransformBinding(tailGroupUuid, 'transform.s.x', [-1, 1, 1])],
         })
       );
     }
 
     if (hairChildren.length > 0) {
-      params.push(
+      registerParam(
         build1DParam({
           uuid: hairParamUuid,
           name: 'Hair:: Sway',
@@ -1432,7 +1914,7 @@ export function exportInochiModel(options) {
       );
     }
     if (tailChildren.length > 0) {
-      params.push(
+      registerParam(
         build1DParam({
           uuid: tailParamUuid,
           name: 'Tail:: Sway',
@@ -1440,18 +1922,232 @@ export function exportInochiModel(options) {
         })
       );
     }
-    const earUuids = exportedPartMeta
-      .filter((p) => String(p.role || '').toUpperCase() === 'HEAD_FIN' || /ear_|head_fin/i.test(p.id))
-      .map((p) => p.uuid);
-    if (earUuids.length > 0) {
-      params.push(
-        build1DParam({
-          uuid: earParamUuid,
-          name: 'Ear:: Twitch',
-          bindings: earUuids.map((u) => make1DTransformBinding(u, 'transform.r.z', [-0.18, 0, 0.18])),
-        })
-      );
+
+    // -----------------------------------------------------------------------
+    // Native Inochi2D Animations (Idle + Actions + Expressions)
+    // Always use merge_mode: "Forced" to avoid inochi2d v0.8.x Combinator.add vec2 bug.
+    // -----------------------------------------------------------------------
+    const makeAnimLane = (paramObj, targetAxis, keyframes, interpolation = 'Linear') => ({
+      interpolation,
+      uuid: paramObj.uuid,
+      target: targetAxis,
+      merge_mode: 'Forced',
+      keyframes: keyframes.map(([frame, value, tension = 0.5]) => ({
+        frame: Math.round(frame),
+        value: round3(clamp(value, paramObj.min[targetAxis], paramObj.max[targetAxis])),
+        tension,
+      })),
+    });
+
+    // 1. Idle (6.0s smooth breathing + alive arm/ear/tail sway; never touches tracked Head/Eye/Mouth)
+    const idleLanes = [];
+    const breathFrames = [];
+    for (let f = 0; f <= 360; f += 30) {
+      const s = 0.5 - 0.5 * Math.cos((2 * Math.PI * f) / 360);
+      breathFrames.push([f, s]);
     }
+    idleLanes.push(makeAnimLane(breathParam, 0, breathFrames));
+    if (armLParam) idleLanes.push(makeAnimLane(armLParam, 0, [[0, 0], [90, 0.14], [180, 0], [270, -0.06], [360, 0]]));
+    if (armRParam) idleLanes.push(makeAnimLane(armRParam, 0, [[0, 0], [90, 0.14], [180, 0], [270, -0.06], [360, 0]]));
+    if (tailPosParam) idleLanes.push(makeAnimLane(tailPosParam, 0, [[0, 0], [90, 0.36], [180, 0], [270, -0.36], [360, 0]]));
+    if (earLParam) idleLanes.push(makeAnimLane(earLParam, 0, [[0, 0], [120, 0.1], [240, -0.04], [360, 0]]));
+    if (earRParam) idleLanes.push(makeAnimLane(earRParam, 0, [[0, 0], [150, 0.09], [270, -0.04], [360, 0]]));
+    animations.Idle = {
+      timestep: 0.0166667,
+      additive: false,
+      animationWeight: 1.0,
+      length: 360,
+      leadIn: -1,
+      leadOut: -1,
+      lanes: idleLanes,
+    };
+    sessionAnimationControls.push({
+      name: 'Idle',
+      loop: true,
+      triggerType: 'Event',
+      playEvent: 3, // TriggerEvent.Load (1) | TriggerEvent.Idle (2) -> auto-plays on load
+      stopEvent: 0,
+      fullStopEvent: 0,
+    });
+
+    // 2. Auto Blink (4.0s natural blink loop; opt-in when no face tracker is connected)
+    animations['Auto Blink'] = {
+      timestep: 0.0166667,
+      additive: false,
+      animationWeight: 1.0,
+      length: 240,
+      leadIn: -1,
+      leadOut: -1,
+      lanes: [
+        makeAnimLane(eyeLBlinkParam, 0, [[0, 1], [192, 1], [198, 0], [202, 0], [210, 1], [240, 1]]),
+        makeAnimLane(eyeRBlinkParam, 0, [[0, 1], [192, 1], [198, 0], [202, 0], [210, 1], [240, 1]]),
+      ],
+    };
+    sessionAnimationControls.push({ name: 'Auto Blink', loop: true, triggerType: 'None' });
+
+    // 3. One-shot Actions: Ear Twitch & Tail Wag
+    if (earLParam || earRParam) {
+      const earLanes = [];
+      if (earLParam) earLanes.push(makeAnimLane(earLParam, 0, [[0, 0], [6, 0.8], [14, -0.55], [22, 0.45], [32, -0.2], [44, 0]]));
+      if (earRParam) earLanes.push(makeAnimLane(earRParam, 0, [[0, 0], [8, -0.25], [18, 0.7], [28, -0.4], [38, 0.2], [48, 0]]));
+      animations['Ear Twitch'] = {
+        timestep: 0.0166667,
+        additive: false,
+        animationWeight: 1.0,
+        length: 48,
+        leadIn: -1,
+        leadOut: -1,
+        lanes: earLanes,
+      };
+      sessionAnimationControls.push({ name: 'Ear Twitch', loop: false, triggerType: 'None' });
+    }
+    if (tailPosParam) {
+      animations['Tail Wag'] = {
+        timestep: 0.0166667,
+        additive: false,
+        animationWeight: 1.0,
+        length: 90,
+        leadIn: -1,
+        leadOut: -1,
+        lanes: [
+          makeAnimLane(tailPosParam, 0, [[0, 0], [12, 0.85], [28, -0.85], [44, 0.85], [60, -0.85], [75, 0.4], [90, 0]]),
+        ],
+      };
+      sessionAnimationControls.push({ name: 'Tail Wag', loop: false, triggerType: 'None' });
+    }
+
+    // 4. Expression Toggle Animations from rig.expressions (with smooth leadIn=8 / leadOut=52 fade)
+    const langRigToInochiParam = {
+      ParamEyeLOpen: eyeLBlinkParam,
+      ParamEyeROpen: eyeRBlinkParam,
+      ParamEyeLSmile: eyeLSmileParam,
+      ParamEyeRSmile: eyeRSmileParam,
+      ParamEyeStarry: eyeStarryParam,
+      ParamBrowLY: browLYParam,
+      ParamBrowRY: browRYParam,
+      ParamBrowLAngle: browLAngleParam,
+      ParamBrowRAngle: browRAngleParam,
+      ParamMouthOpenY: mouthOpenParam,
+      ParamMouthForm: mouthShapeParam,
+      ParamMouthPucker: mouthPoutParam,
+      ParamMouthX: mouthXParam,
+      ParamMouthTongueOut: mouthTongueParam,
+      ParamCheek: blushParam,
+      ParamEarL: earLParam,
+      ParamEarR: earRParam,
+      ParamTailPos: tailPosParam,
+    };
+
+    const sourceExpressions =
+      Array.isArray(rig.expressions) && rig.expressions.length > 0 ? rig.expressions : DEFAULT_EXPRESSIONS;
+    let hasTongueExpression = false;
+
+    const addExpressionAnim = (rawLabel, rawParamMap) => {
+      const lanes = [];
+      const seenUuids = new Set();
+      for (const [lrKey, rawVal] of Object.entries(rawParamMap || {})) {
+        const target = langRigToInochiParam[lrKey];
+        if (!target || seenUuids.has(target.uuid)) continue;
+        const numVal = typeof rawVal === 'number' ? rawVal : typeof rawVal?.value === 'number' ? rawVal.value : null;
+        if (numVal === null || !Number.isFinite(numVal)) continue;
+        const clampedVal = clamp(numVal, target.min[0], target.max[0]);
+        const defVal = target.defaults[0];
+        if (Math.abs(clampedVal - defVal) < 0.02) continue;
+        seenUuids.add(target.uuid);
+        if (lrKey === 'ParamMouthTongueOut' && clampedVal > 0.3) hasTongueExpression = true;
+        lanes.push(
+          makeAnimLane(target, 0, [
+            [0, defVal],
+            [8, clampedVal],
+            [52, clampedVal],
+            [60, defVal],
+          ])
+        );
+      }
+      if (lanes.length === 0) return;
+      const animName = `Expr: ${String(rawLabel || 'Expression').trim()}`;
+      if (animations[animName]) return;
+      animations[animName] = {
+        timestep: 0.0166667,
+        additive: false,
+        animationWeight: 1.0,
+        length: 60,
+        leadIn: 8,
+        leadOut: 52,
+        lanes,
+      };
+      sessionAnimationControls.push({ name: animName, loop: true, triggerType: 'None' });
+    };
+
+    for (const ex of sourceExpressions) {
+      if (!ex || ex.id === 'default') continue;
+      addExpressionAnim(ex.name || ex.id, ex.params || {});
+    }
+    if (!hasTongueExpression && mouthTongueParam) {
+      addExpressionAnim('Tongue Out', {
+        ParamEyeLOpen: 0.94,
+        ParamEyeROpen: 0.0,
+        ParamEyeLSmile: 0.45,
+        ParamEyeRSmile: 0.85,
+        ParamMouthOpenY: 0.65,
+        ParamMouthTongueOut: 1.0,
+        ParamCheek: 0.68,
+      });
+    }
+
+    // -----------------------------------------------------------------------
+    // Inochi Session v0.8.7 Pre-Wired Tracking Bindings (universal facetrack-d names)
+    // Compatible with VTube Studio iOS/Android, OpenSeeFace, iFacialMocap, MeowFace, VMC.
+    // -----------------------------------------------------------------------
+    const sourceDisplayFor = (sourceName, sourceType) => {
+      switch (sourceType) {
+        case 'BonePosX': return `${sourceName} (X)`;
+        case 'BonePosY': return `${sourceName} (Y)`;
+        case 'BonePosZ': return `${sourceName} (Z)`;
+        case 'BoneRotRoll': return `${sourceName} (Roll)`;
+        case 'BoneRotPitch': return `${sourceName} (Pitch)`;
+        case 'BoneRotYaw': return `${sourceName} (Yaw)`;
+        default: return sourceName;
+      }
+    };
+    const addTrackingBinding = (paramObj, axis, sourceName, sourceType, inRange, outRange, dampenLevel = 2, inverse = false) => {
+      if (!paramObj) return;
+      const bindingName = paramObj.is_vec2 ? `${paramObj.name} (${axis === 0 ? 'X' : 'Y'})` : paramObj.name;
+      sessionTrackingBindings.push({
+        name: bindingName,
+        sourceName,
+        sourceDisplayName: sourceDisplayFor(sourceName, sourceType),
+        sourceType,
+        bindingType: 'RatioBinding',
+        param: paramObj.uuid,
+        axis,
+        dampenLevel,
+        inverse,
+        inRange,
+        outRange,
+      });
+    };
+
+    addTrackingBinding(headYawPitchParam, 0, 'Head', 'BoneRotYaw', [-30, 30], [-1, 1], 3, false);
+    addTrackingBinding(headYawPitchParam, 1, 'Head', 'BoneRotPitch', [-25, 25], [-1, 1], 3, false);
+    addTrackingBinding(headRollParam, 0, 'Head', 'BoneRotRoll', [-30, 30], [-1, 1], 3, false);
+    addTrackingBinding(bodyYawPitchParam, 0, 'Head', 'BoneRotYaw', [-35, 35], [-1, 1], 5, false);
+    addTrackingBinding(bodyYawPitchParam, 1, 'Head', 'BoneRotPitch', [-30, 30], [-1, 1], 5, false);
+    addTrackingBinding(bodyRollParam, 0, 'Head', 'BoneRotRoll', [-35, 35], [-1, 1], 5, false);
+    addTrackingBinding(eyeLBlinkParam, 0, 'ftEyeBlinkLeft', 'Blendshape', [0, 1], [0, 1], 1, true);
+    addTrackingBinding(eyeRBlinkParam, 0, 'ftEyeBlinkRight', 'Blendshape', [0, 1], [0, 1], 1, true);
+    addTrackingBinding(eyeLSmileParam, 0, 'MouthSmileLeft', 'Blendshape', [0.25, 0.9], [0, 1], 3, false);
+    addTrackingBinding(eyeRSmileParam, 0, 'MouthSmileRight', 'Blendshape', [0.25, 0.9], [0, 1], 3, false);
+    addTrackingBinding(eyeGazeParam, 0, 'ftEyeXLeft', 'Blendshape', [-1, 1], [-1, 1], 2, false);
+    addTrackingBinding(eyeGazeParam, 1, 'ftEyeYLeft', 'Blendshape', [-1, 1], [-1, 1], 2, false);
+    addTrackingBinding(mouthOpenParam, 0, 'ftMouthOpen', 'Blendshape', [0, 1], [0, 1], 1, false);
+    addTrackingBinding(mouthShapeParam, 0, 'ftMouthEmotion', 'Blendshape', [-1, 1], [-1, 1], 2, false);
+    addTrackingBinding(mouthXParam, 0, 'ftMouthX', 'Blendshape', [-1, 1], [-1, 1], 2, false);
+    addTrackingBinding(mouthPoutParam, 0, 'MouthPucker', 'Blendshape', [0.2, 0.95], [0, 1], 2, false);
+    addTrackingBinding(mouthTongueParam, 0, 'TongueOut', 'Blendshape', [0.15, 0.9], [0, 1], 2, false);
+    addTrackingBinding(browLYParam, 0, 'BrowInnerUp', 'Blendshape', [0, 1], [-0.3, 1], 3, false);
+    addTrackingBinding(browRYParam, 0, 'BrowInnerUp', 'Blendshape', [0, 1], [-0.3, 1], 3, false);
+    addTrackingBinding(blushParam, 0, 'MouthSmileLeft', 'Blendshape', [0.5, 1.0], [0, 0.75], 6, false);
   }
 
   const puppet = {
@@ -1483,10 +2179,16 @@ export function exportInochiModel(options) {
     nodes: rootNode,
     param: params,
     automation: [],
-    animations: {},
+    animations,
   };
 
   const extensions = {};
+  if (includeParams && sessionTrackingBindings.length > 0) {
+    extensions['com.inochi2d.inochi-session.bindings'] = sessionTrackingBindings;
+  }
+  if (includeParams && sessionAnimationControls.length > 0) {
+    extensions['com.inochi2d.inochi-session.animations'] = sessionAnimationControls;
+  }
   if (options.includeExtMeta !== false) {
     let head9AxisData = rig.head9Axis ? cloneJson(rig.head9Axis) : null;
     if (!head9AxisData && typeof rig.head9AxisRef === 'string' && rig.head9AxisRef.trim()) {
@@ -1514,6 +2216,7 @@ export function exportInochiModel(options) {
       expressions: Array.isArray(rig.expressions) ? cloneJson(rig.expressions) : [],
       tracking: rig.tracking ? cloneJson(rig.tracking) : undefined,
       ...(head9AxisData ? { head9Axis: head9AxisData } : {}),
+      ...(syntheticPartUuids.length > 0 ? { syntheticPartUuids } : {}),
       parts: exportedPartMeta,
     };
   }
@@ -1532,6 +2235,8 @@ export function exportInochiModel(options) {
     partCount: exportedPartMeta.length,
     textureCount: textures.length,
     paramCount: params.length,
+    animationCount: Object.keys(animations).length,
+    trackingBindingCount: sessionTrackingBindings.length,
     hasExtMeta: options.includeExtMeta !== false,
   };
 }
@@ -1673,7 +2378,12 @@ export function importInochiModel(options) {
   let maxY = -Infinity;
   const validParts = [];
 
+  const syntheticUuids = new Set(
+    Array.isArray(langRigExt?.syntheticPartUuids) ? langRigExt.syntheticPartUuids : []
+  );
+
   for (const p of rawParts) {
+    if (syntheticUuids.has(p.uuid)) continue;
     const tex = decodedTextures.get(p.albedoIdx);
     if (!tex) continue;
     const hw = tex.width * 0.5 * Math.abs(p.wsx || 1);

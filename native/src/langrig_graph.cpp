@@ -813,6 +813,13 @@ bool RigGraphRuntime::LoadFromPackage(
           if (auto legacyPid = ParamIdFromName(op.paramId)) {
             legacyPreset.params[*legacyPid] = op.value;
           }
+          ExpressionParamOp rawOp;
+          rawOp.value = op.value;
+          rawOp.blend = (op.blend == V2CombineMode::Add)
+                            ? ExpressionBlendMode::Add
+                            : (op.blend == V2CombineMode::Multiply ? ExpressionBlendMode::Multiply
+                                                                   : ExpressionBlendMode::Overwrite);
+          legacyPreset.rawParams[op.paramId] = rawOp;
           ed.params.push_back(std::move(op));
         }
       }

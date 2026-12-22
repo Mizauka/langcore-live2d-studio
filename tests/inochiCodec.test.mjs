@@ -304,6 +304,7 @@ test('QiTide bundled LangRig exports to spec-compliant .inx & .inp and round-tri
       'mouth_lip_open',
       'mouth_pout',
       'mouth_tongue_out',
+      'blush_auto',
       'hair_side_R_outer_far608',
       'hair_side_L_outer_far994',
     ]) {
@@ -324,6 +325,40 @@ test('QiTide bundled LangRig exports to spec-compliant .inx & .inp and round-tri
     // 6. SimplePhysics nodes should live on parent (Head / Body), not inside driven Hair / Tail groups
     assert.ok(headNode.children.some((n) => n.type === 'SimplePhysics' && n.name === 'Hair Physics'));
     assert.ok(bodyNode.children.some((n) => n.type === 'SimplePhysics' && n.name === 'Tail Physics'));
+
+    // 7. Native Inochi2D animations (Idle, Auto Blink, Ear Twitch, Tail Wag + all Expr:*) &
+    //    Inochi Session EXT_SECT pre-wired tracking bindings and animation controls
+    const paramUuidSet = new Set((parsed.puppet.param || []).map((p) => p.uuid));
+    assert.ok(expRes.animationCount >= 10, `Expected >=10 exported Inochi2D animations, got ${expRes.animationCount}`);
+    assert.ok(expRes.trackingBindingCount >= 12, `Expected >=12 pre-wired tracking bindings, got ${expRes.trackingBindingCount}`);
+    for (const reqAnim of ['Idle', 'Auto Blink', 'Ear Twitch', 'Tail Wag', 'Expr: Happy', 'Expr: Pout / Shy', 'Expr: Starry / Wow', 'Expr: Tongue Out']) {
+      const anim = parsed.puppet.animations?.[reqAnim];
+      assert.ok(anim, `Expected native Inochi2D animation "${reqAnim}"`);
+      assert.ok(anim.length > 0 && Array.isArray(anim.lanes) && anim.lanes.length > 0, `Animation "${reqAnim}" must have lanes`);
+      for (const lane of anim.lanes) {
+        assertUint32(lane.uuid, `anim(${reqAnim}).lane.uuid`);
+        assert.ok(paramUuidSet.has(lane.uuid), `anim(${reqAnim}).lane.uuid=${lane.uuid} must match a puppet parameter`);
+        assert.equal(lane.merge_mode, 'Forced', `anim(${reqAnim}) must use Forced merge_mode (avoids inochi2d v0.8 vec2 bug)`);
+        assert.ok(Array.isArray(lane.keyframes) && lane.keyframes.length >= 2, `anim(${reqAnim}) lane must have >=2 keyframes`);
+        for (const kf of lane.keyframes) {
+          assert.ok(Number.isInteger(kf.frame) && kf.frame >= 0 && kf.frame <= anim.length, `Invalid keyframe frame ${kf.frame}`);
+          assert.ok(Number.isFinite(kf.value), `Invalid keyframe value ${kf.value}`);
+        }
+      }
+    }
+    const sessionBindings = parsed.extensions['com.inochi2d.inochi-session.bindings'];
+    assert.ok(Array.isArray(sessionBindings) && sessionBindings.length >= 12, 'Expected pre-wired Inochi Session tracking bindings');
+    for (const tb of sessionBindings) {
+      assertUint32(tb.param, `sessionBinding(${tb.name}).param`);
+      assert.ok(paramUuidSet.has(tb.param), `sessionBinding(${tb.name}).param must match a puppet parameter`);
+      assert.equal(tb.bindingType, 'RatioBinding');
+      assert.ok(Array.isArray(tb.inRange) && tb.inRange.length === 2);
+      assert.ok(Array.isArray(tb.outRange) && tb.outRange.length === 2);
+    }
+    const sessionAnimCtrls = parsed.extensions['com.inochi2d.inochi-session.animations'];
+    assert.ok(Array.isArray(sessionAnimCtrls) && sessionAnimCtrls.length >= 10, 'Expected Inochi Session animation controls');
+    const idleCtrl = sessionAnimCtrls.find((a) => a.name === 'Idle');
+    assert.ok(idleCtrl && idleCtrl.loop === true && idleCtrl.triggerType === 'Event' && idleCtrl.playEvent === 3, 'Idle animation must auto-play on Load|Idle');
 
     // Also test .inp runtime container export
     const inpPath = path.join(tmpDir, 'qitide.inp');
