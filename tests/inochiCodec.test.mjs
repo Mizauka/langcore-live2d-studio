@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  INOCHI_TEX_PNG,
+  INOCHI_TEX_TGA,
+  decodeTgaRgba,
+  encodePngRgba,
+  exportInochiModel,
+  importInochiModel,
+  parseInochiBuffer,
+  writeInochiBuffer,
+} from '../scripts/inochi-codec.mjs';
+import { validateLangRig } from '../scripts/l2rig-core.mjs';
+import { readPsdLayers } from '../scripts/psd-codec.mjs';
+import { decodePngRgba } from '../scripts/spine-importer.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
+
+function makeUncompressedTga32(width, height, rgba) {
+  const hdr = Buffer.alloc(18, 0);
+  hdr[2] = 2; // uncompressed true-color
+  hdr.writeUInt16LE(width, 12);
+  hdr.writeUInt16LE(height, 14);
+  hdr[16] = 32; // 32-bit BGRA
+  hdr[17] = 0x28; // top-left origin + 8-bit alpha
+  const body = Buffer.alloc(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    body[i * 4] = rgba[i * 4 + 2]; // B
+    body[i * 4 + 1] = rgba[i * 4 + 1]; // G
+    body[i * 4 + 2] = rgba[i * 4]; // R
+    body[i * 4 + 3] = rgba[i * 4 + 3]; // A
+  }
+  return Buffer.concat([hdr, body]);
+}
+
+test('encodePngRgba & decodePngRgba round-trip exact RGBA pixels losslessly', () => {
+  const w = 16;
+  const h = 12;
+  const rgba = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      rgba[i] = (x * 17) & 0xff;
+      rgba[i + 1] = (y * 23) & 0xff;
+      rgba[i + 2] = ((x + y) * 11) & 0xff;
+      rgba[i + 3] = x === 0 ? 0 : 255;
+    }
+  }
+  const png = encodePngRgba(rgba, w, h);
+  assert.equal(png[0], 0x89);
+  const decoded = decodePngRgba(png);
+  assert.equal(decoded.width, w);
+  assert.equal(decoded.height, h);
+  assert.deepEqual(decoded.rgba, rgba);
+});
+
+test('decodeTgaRgba decodes 32-bit BGRA TGA cleanly and parseInochiBuffer parses third-party .inx with TGA + masks', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'langrig-inx-tga-'));
+  try {
+    const faceRgba = new Uint8Array(64 * 64 * 4);
+    const blushRgba = new Uint8Array(32 * 16 * 4);
+    for (let i = 0; i < 64 * 64; i++) {
+      faceRgba[i * 4] = 250;
+      faceRgba[i * 4 + 1] = 220;
+      faceRgba[i * 4 + 2] = 200;
+      faceRgba[i * 4 + 3] = 255;
+    }
+    for (let i = 0; i < 32 * 16; i++) {
+      blushRgba[i * 4] = 240;
+      blushRgba[i * 4 + 1] = 100;
+      blushRgba[i * 4 + 2] = 120;
+      blushRgba[i * 4 + 3] = 200;
+    }
+
+    const tgaBuf = makeUncompressedTga32(64, 64, faceRgba);
+    const decTga = decodeTgaRgba(tgaBuf);
+    assert.equal(decTga.width, 64);
+    assert.equal(decTga.height, 64);
+    assert.deepEqual(decTga.rgba, faceRgba);
+
+    const pngBuf = encodePngRgba(blushRgba, 32, 16);
+    const inxBuf = writeInochiBuffer({
+      puppet: {
+        meta: { name: 'ThirdPartyPuppet', version: '1.0.0', artist: 'OpenArtist' },
+        physics: { pixelsPerMeter: 1000, gravity: 9.8 },
+        nodes: {
+          uuid: 1,
+          name: 'Root',
+          type: 'Node',
+          enabled: true,
+          zsort: 0,
+          transform: { trans: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1] },
+          children: [
+            {
+              uuid: 100,
+              name: 'FaceBase',
+              type: 'Part',
+              enabled: true,
+              zsort: 5,
+              transform: { trans: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1] },
+              textures: [0, -1, -1],
+              blend_mode: 'Normal',
+              opacity: 1.0,
+              masks: [],
+            },
+            {
+              uuid: 101,
+              name: 'CheekBlush',
+              type: 'Part',
+              enabled: true,
+              zsort: 1,
+              transform: { trans: [0, 8, 0], rot: [0, 0, 0], scale: [1, 1] },
+              textures: [1, -1, -1],
+              blend_mode: 'Multiply',
+              opacity: 0.75,
+              masks: [{ source: 100, mode: 'Mask' }],
+            },
+            {
+              uuid: 102,
+              name: 'HairPhys',
+              type: 'SimplePhysics',
+              enabled: true,
+              gravity: 1.0,
+              length: 120,
+              frequency: 1.5,
+              angle_damping: 0.4,
+              length_damping: 0.5,
+            },
+          ],
+        },
+        param: [],
+      },
+      textures: [
+        { encoding: INOCHI_TEX_TGA, data: tgaBuf },
+        { encoding: INOCHI_TEX_PNG, data: pngBuf },
+      ],
+    });
+
+    assert.equal(inxBuf.subarray(0, 8).toString('ascii'), 'TRNSRTS\0');
+    const parsed = parseInochiBuffer(inxBuf);
+    assert.equal(parsed.textures.length, 2);
+    assert.equal(parsed.textures[0].encoding, INOCHI_TEX_TGA);
+    assert.equal(parsed.textures[1].encoding, INOCHI_TEX_PNG);
+
+    const inxPath = path.join(tmpDir, 'third_party.inx');
+    fs.writeFileSync(inxPath, inxBuf);
+    const outDir = path.join(tmpDir, 'imported');
+    const res = importInochiModel({ inputPath: inxPath, outDir, height: 512 });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.summary.importedParts, 2);
+    assert.equal(res.summary.inochiPhysicsNodes, 1);
+
+    const rig = JSON.parse(fs.readFileSync(res.rigPath, 'utf8'));
+    assert.equal(validateLangRig(rig).ok, true);
+    const blush = rig.parts.find((p) => p.id === 'cheekblush');
+    assert.ok(blush, 'Expected CheekBlush part');
+    assert.equal(blush.blendMode, 'multiply');
+    assert.equal(blush.clipBy, 'facebase');
+    assert.equal(blush.role, 'cheek_blush');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('QiTide bundled LangRig exports to spec-compliant .inx & .inp and round-trips cleanly back to validated LangRig', () => {
+  const qitideRig = path.join(REPO_ROOT, 'models', 'qitide', 'qitide.l2rig.json');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'langrig-qitide-inx-'));
+  try {
+    const inxPath = path.join(tmpDir, 'qitide.inx');
+    const expRes = exportInochiModel({ inputPath: qitideRig, outPath: inxPath, format: 'inx' });
+    assert.equal(expRes.ok, true);
+    assert.equal(expRes.format, 'inx');
+    assert.ok(expRes.partCount >= 75, `Expected >=75 exported parts, got ${expRes.partCount}`);
+    assert.ok(expRes.paramCount >= 8, `Expected >=8 Inochi2D params, got ${expRes.paramCount}`);
+    assert.ok(fs.existsSync(inxPath));
+
+    // Verify binary container magic & structure
+    const parsed = parseInochiBuffer(fs.readFileSync(inxPath));
+    assert.equal(parsed.puppet.meta.name, expRes.modelName);
+    assert.equal(parsed.textures.length, expRes.textureCount);
+    assert.ok(parsed.extensions['com.langcore.langrig'], 'Expected com.langcore.langrig extension');
+
+    // Also test .inp runtime container export
+    const inpPath = path.join(tmpDir, 'qitide.inp');
+    const inpRes = exportInochiModel({ inputPath: qitideRig, outPath: inpPath, format: 'inp' });
+    assert.equal(inpRes.ok, true);
+    assert.equal(inpRes.format, 'inp');
+    assert.ok(fs.existsSync(inpPath));
+
+    // Round-trip import .inx -> new LangRig v1 (.l2rig.json + .psd)
+    const rtDir = path.join(tmpDir, 'roundtrip');
+    const impRes = importInochiModel({ inputPath: inxPath, outDir: rtDir });
+    assert.equal(impRes.ok, true);
+    assert.equal(impRes.summary.restoredLangRigExtension, true);
+    assert.equal(impRes.summary.importedParts, expRes.partCount);
+
+    const rtRig = JSON.parse(fs.readFileSync(impRes.rigPath, 'utf8'));
+    const val = validateLangRig(rtRig);
+    assert.equal(val.ok, true, `Round-trip validation errors: ${(val.errors || []).join('; ')}`);
+    const psd = readPsdLayers(fs.readFileSync(impRes.psdPath));
+    assert.ok(psd.layers.length >= expRes.partCount);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

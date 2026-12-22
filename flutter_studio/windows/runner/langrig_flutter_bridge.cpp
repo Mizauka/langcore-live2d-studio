@@ -1758,9 +1758,10 @@ struct LangRigFlutterBridge::Impl {
         return std::nullopt;
       }
       COMDLG_FILTERSPEC filters[] = {
-          {L"All Supported Models (*.l2rig.json;*.model3.json;*.moc3;*.json;*.atlas;*.psd)",
-           L"*.l2rig.json;*.model3.json;*.moc3;*.json;*.atlas;*.psd"},
+          {L"All Supported Models (*.l2rig.json;*.inx;*.inp;*.model3.json;*.moc3;*.json;*.atlas;*.psd)",
+           L"*.l2rig.json;*.inx;*.inp;*.model3.json;*.moc3;*.json;*.atlas;*.psd"},
           {L"LangRig Character Model (*.l2rig.json)", L"*.l2rig.json"},
+          {L"Inochi2D Open Puppet (*.inx;*.inp)", L"*.inx;*.inp"},
           {L"Live2D Cubism (*.model3.json;*.moc3)", L"*.model3.json;*.moc3"},
           {L"Spine Skeleton (*.json;*.atlas)", L"*.json;*.atlas"},
           {L"Photoshop Character PSD (*.psd)", L"*.psd"},
@@ -1786,7 +1787,7 @@ struct LangRigFlutterBridge::Impl {
     if (method == "pickModelFile") {
       const std::string title_u8 = GetMapString(
           args, "title",
-          "打开或导入模型 (.l2rig.json / .moc3 / .model3.json / Spine / .psd)");
+          "打开或导入模型 (.l2rig.json / .inx / .inp / .moc3 / Spine / .psd)");
       std::wstring title_w;
       {
         int n = MultiByteToWideChar(CP_UTF8, 0, title_u8.data(),
@@ -1885,7 +1886,7 @@ struct LangRigFlutterBridge::Impl {
     if (method == "openModelDialog") {
       // Never hold engine_mutex while modal OS file dialog is displayed!
       auto picked = ShowMultiModelPicker(
-          L"打开或导入模型 (.l2rig.json / .moc3 / .model3.json / Spine / .psd)");
+          L"打开或导入模型 (.l2rig.json / .inx / .inp / .moc3 / Spine / .psd)");
       if (picked.has_value()) {
         const auto u8 = picked->u8string();
         std::string path_str(u8.begin(), u8.end());
@@ -2539,37 +2540,6 @@ struct LangRigFlutterBridge::Impl {
           rig.RenderSheetToPng(fs::u8path(spec_str), fs::u8path(out_str), &err);
       json res = {{"ok", ok}, {"error", err}, {"path", out_str}};
       result->Success(flutter::EncodableValue(res.dump()));
-      return;
-    }
-
-    if (method == "exportToMoc3") {
-      const std::string out_dir_str = GetMapString(args, "outDir");
-      if (out_dir_str.empty()) {
-        result->Success(flutter::EncodableValue(
-            json{{"ok", false}, {"error", "MISSING_OUT_DIR"}}.dump()));
-        return;
-      }
-      langrig::Moc3ExportOptions opts;
-      opts.modelId = GetMapString(args, "id");
-      opts.modelName = GetMapString(args, "name");
-      opts.atlasSize = static_cast<uint32_t>(
-          std::clamp(GetMapInt(args, "atlasSize", 2048), 512, 4096));
-      opts.includePhysics = GetMapBool(args, "includePhysics", true);
-      opts.includeExpressions = GetMapBool(args, "includeExpressions", true);
-      opts.includeCdi = GetMapBool(args, "includeCdi", true);
-      opts.includeVtubeJson = GetMapBool(args, "includeVtubeJson", true);
-      opts.includeIdleMotion = GetMapBool(args, "includeIdleMotion", true);
-
-      std::lock_guard<PriorityEngineMutex> lock(engine_mutex);
-      json report;
-      std::string err;
-      const bool ok = rig.ExportToMoc3(fs::u8path(out_dir_str), opts, &report, &err);
-      if (!ok) {
-        result->Success(flutter::EncodableValue(
-            json{{"ok", false}, {"error", err.empty() ? "EXPORT_MOC3_FAILED" : err}}.dump()));
-        return;
-      }
-      result->Success(flutter::EncodableValue(report.dump()));
       return;
     }
 

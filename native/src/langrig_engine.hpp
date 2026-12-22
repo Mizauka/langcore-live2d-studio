@@ -29,18 +29,6 @@
 
 namespace langrig {
 
-struct Moc3ExportOptions {
-  std::string modelId;
-  std::string modelName;
-  uint32_t atlasSize = 2048;
-  uint32_t atlasPadding = 4;
-  bool includePhysics = true;
-  bool includeExpressions = true;
-  bool includeCdi = true;
-  bool includeVtubeJson = true;
-  bool includeIdleMotion = true;
-};
-
 struct alignas(16) VSConstants {
   float canvasSize[2];
   float viewportSize[2];
@@ -200,13 +188,6 @@ class LangRigEngine {
       const std::filesystem::path& outPngPath,
       std::string* outError = nullptr);
 
-  // Pure C++20 Zero-DLL LangRig v1 -> Live2D .moc3 (v3) Binary Exporter
-  bool ExportToMoc3(
-      const std::filesystem::path& outDir,
-      const Moc3ExportOptions& options,
-      nlohmann::json* outReport = nullptr,
-      std::string* outError = nullptr);
-
   bool IsModelLoaded() const { return modelLoaded_; }
   bool LastFrameVisualChanged() const { return lastFrameVisualChanged_; }
   void MarkVisualDirty() { lastRenderHadDirtyView_ = true; }
@@ -222,6 +203,7 @@ class LangRigEngine {
   void TrimDxgiDevice();
 
  private:
+  friend struct RigExporterFriend;
   enum class BustMode : uint8_t { NONE = 0, SOFT = 1, RIGID = 2 };
 
   struct TailSpineMetrics {

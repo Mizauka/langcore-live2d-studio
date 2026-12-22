@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 
 enum ModelSourceFormat {
   langRig,
+  inochi,
   cubismMoc3,
   spine,
   psd,
@@ -12,6 +13,7 @@ enum ModelSourceFormat {
 
   String get id => switch (this) {
         ModelSourceFormat.langRig => 'langrig',
+        ModelSourceFormat.inochi => 'inochi',
         ModelSourceFormat.cubismMoc3 => 'moc3',
         ModelSourceFormat.spine => 'spine',
         ModelSourceFormat.psd => 'psd',
@@ -20,6 +22,7 @@ enum ModelSourceFormat {
 
   String label({required bool zh}) => switch (this) {
         ModelSourceFormat.langRig => zh ? 'LangRig 原生 (.l2rig.json)' : 'LangRig Native (.l2rig.json)',
+        ModelSourceFormat.inochi => zh ? 'Inochi2D 开放格式 (.inx / .inp)' : 'Inochi2D Open Puppet (.inx / .inp)',
         ModelSourceFormat.cubismMoc3 => zh ? 'Live2D Cubism (.moc3 / .model3.json)' : 'Live2D Cubism (.moc3 / .model3.json)',
         ModelSourceFormat.spine => zh ? 'Spine 骨骼动画 (.json / .atlas)' : 'Spine Skeleton (.json / .atlas)',
         ModelSourceFormat.psd => zh ? 'Photoshop 多图层 (.psd)' : 'Photoshop Layered (.psd)',
@@ -106,6 +109,9 @@ ModelSourceFormat detectModelFormat(String rawPath) {
   if (trimmed.isEmpty) return ModelSourceFormat.unknown;
   final lower = trimmed.toLowerCase();
   if (lower.endsWith('.l2rig.json')) return ModelSourceFormat.langRig;
+  if (lower.endsWith('.inx') || lower.endsWith('.inp')) {
+    return ModelSourceFormat.inochi;
+  }
   if (lower.endsWith('.model3.json') || lower.endsWith('.moc3')) {
     return ModelSourceFormat.cubismMoc3;
   }
@@ -247,7 +253,7 @@ class ModelImporterService {
         ok: false,
         format: format,
         error: 'Unsupported model file format: ${p.basename(request.inputPath)}. '
-            'Supported: .l2rig.json, .model3.json, .moc3, Spine .json/.atlas, .psd',
+            'Supported: .l2rig.json, .inx, .inp, .model3.json, .moc3, Spine .json/.atlas, .psd',
       );
     }
 
@@ -362,6 +368,20 @@ class ModelImporterService {
         args.addAll(['--images', request.imagesDir!.trim()]);
       }
       if (request.nativeCanvas) args.add('--native-canvas');
+    } else if (format == ModelSourceFormat.inochi) {
+      args.addAll([
+        'import-inx',
+        effectiveInput,
+        '--out',
+        outDir,
+        '--id',
+        modelId,
+        '--name',
+        modelName,
+        '--height',
+        '${request.height.clamp(256, 4096)}',
+      ]);
+      if (request.nativeCanvas) args.add('--native-canvas');
     } else if (format == ModelSourceFormat.psd) {
       args.addAll([
         'import-psd',
@@ -447,6 +467,69 @@ class ModelImporterService {
         format: format,
         error: e.toString(),
       );
+    }
+  }
+
+  /// Exports a LangRig v1 manifest (.l2rig.json + .psd) into an open-source
+  /// Inochi2D `.inx` (Inochi Creator project) or `.inp` (Inochi Session puppet).
+  Future<Map<String, dynamic>> exportInochiModel({
+    required String inputPath,
+    required String outPath,
+    String format = 'inx',
+    String? id,
+    String? name,
+    String? author,
+    bool includePhysics = true,
+    bool includeParams = true,
+    bool includeExtMeta = true,
+  }) async {
+    final cliScript = resolveCliScriptPath();
+    if (cliScript == null) {
+      return {
+        'ok': false,
+        'error': 'Could not locate scripts/l2rig-cli.mjs relative to Studio executable or working directory.',
+      };
+    }
+    final args = <String>[
+      cliScript,
+      'export-inx',
+      inputPath,
+      '--out',
+      outPath,
+      '--format',
+      format.toLowerCase() == 'inp' ? 'inp' : 'inx',
+    ];
+    if (id != null && id.trim().isNotEmpty) args.addAll(['--id', id.trim()]);
+    if (name != null && name.trim().isNotEmpty) args.addAll(['--name', name.trim()]);
+    if (author != null && author.trim().isNotEmpty) args.addAll(['--author', author.trim()]);
+    if (!includePhysics) args.add('--no-physics');
+    if (!includeParams) args.add('--no-params');
+    if (!includeExtMeta) args.add('--no-ext');
+
+    try {
+      final proc = await Process.run(
+        'node',
+        args,
+        workingDirectory: File(cliScript).parent.parent.path,
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      );
+      if (proc.exitCode != 0) {
+        final errText = '${proc.stderr}\n${proc.stdout}'.trim();
+        return {
+          'ok': false,
+          'error': errText.isNotEmpty ? errText : 'Inochi2D exporter exited with code ${proc.exitCode}',
+        };
+      }
+      final stdoutStr = proc.stdout.toString().trim();
+      final jsonStart = stdoutStr.indexOf('{');
+      if (jsonStart >= 0) {
+        final decoded = jsonDecode(stdoutStr.substring(jsonStart));
+        if (decoded is Map<String, dynamic>) return decoded;
+      }
+      return {'ok': true, 'outPath': outPath, 'format': format};
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
     }
   }
 }

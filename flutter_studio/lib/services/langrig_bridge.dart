@@ -376,31 +376,6 @@ class LangRigBridge {
     return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
   }
 
-  Future<Map<String, dynamic>> exportToMoc3({
-    required String outDir,
-    String? id,
-    String? name,
-    int atlasSize = 2048,
-    bool includePhysics = true,
-    bool includeExpressions = true,
-    bool includeCdi = true,
-    bool includeVtubeJson = true,
-    bool includeIdleMotion = true,
-  }) async {
-    final raw = await _safeInvokeString('exportToMoc3', {
-      'outDir': outDir,
-      if (id != null && id.isNotEmpty) 'id': id,
-      if (name != null && name.isNotEmpty) 'name': name,
-      'atlasSize': atlasSize,
-      'includePhysics': includePhysics,
-      'includeExpressions': includeExpressions,
-      'includeCdi': includeCdi,
-      'includeVtubeJson': includeVtubeJson,
-      'includeIdleMotion': includeIdleMotion,
-    });
-    return _tryDecodeMap(raw) ?? {'ok': false, 'error': 'UNAVAILABLE'};
-  }
-
   Future<void> _safeInvoke(String method, [Map<String, dynamic>? args]) async {
     try {
       await _channel.invokeMethod<dynamic>(method, args);

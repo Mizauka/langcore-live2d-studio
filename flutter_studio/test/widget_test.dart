@@ -180,9 +180,11 @@ void main() {
     expect(find.text('已自动记忆'), findsOneWidget);
   });
 
-  testWidgets('Import Model Dialog opens cleanly and detectModelFormat recognizes .moc3 / Spine / .psd',
+  testWidgets('Import Model Dialog opens cleanly and detectModelFormat recognizes .inx / .inp / .moc3 / Spine / .psd',
       (WidgetTester tester) async {
     expect(detectModelFormat('foo/bar.l2rig.json'), ModelSourceFormat.langRig);
+    expect(detectModelFormat('foo/puppet.inx'), ModelSourceFormat.inochi);
+    expect(detectModelFormat('foo/puppet.inp'), ModelSourceFormat.inochi);
     expect(detectModelFormat('foo/Hiyori.model3.json'), ModelSourceFormat.cubismMoc3);
     expect(detectModelFormat('foo/Hiyori.moc3'), ModelSourceFormat.cubismMoc3);
     expect(detectModelFormat('foo/hero.atlas'), ModelSourceFormat.spine);
@@ -216,7 +218,8 @@ void main() {
     await tester.tap(find.text('导入'));
     await tester.pumpAndSettle();
     expect(find.text('导入模型 / 模型库'), findsOneWidget);
-    expect(find.text('Live2D .moc3 / .model3.json (零DLL)'), findsOneWidget);
+    expect(find.text('Inochi2D .inx / .inp (开放标准)'), findsOneWidget);
+    expect(find.text('Live2D .moc3 / .model3.json (只读迁移)'), findsOneWidget);
     expect(find.text('Spine .json / .atlas'), findsOneWidget);
     expect(find.text('Photoshop .psd'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -226,15 +229,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('导入模型 / 模型库'), findsNothing);
 
-    // Open Export .moc3 Dialog via the stage toolbar button
-    await tester.tap(find.text('导出 .moc3'));
+    // Open Export Inochi2D (.inx / .inp) Dialog via the stage toolbar button
+    await tester.tap(find.text('导出 .inx'));
     await tester.pumpAndSettle();
-    expect(find.text('导出为 Live2D Cubism (.moc3)'), findsOneWidget);
-    expect(find.text('2048×2048 (推荐)'), findsOneWidget);
+    expect(find.text('导出为 Inochi2D (.inx / .inp)'), findsOneWidget);
+    expect(find.text('.inx (Inochi Creator 工程)'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.text('关闭'));
     await tester.pumpAndSettle();
-    expect(find.text('导出为 Live2D Cubism (.moc3)'), findsNothing);
+    expect(find.text('导出为 Inochi2D (.inx / .inp)'), findsNothing);
   });
 }

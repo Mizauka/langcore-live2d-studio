@@ -1,0 +1,1552 @@
+/**
+ * Zero-dependency Inochi2D (.inx / .inp) Bidirectional Codec for LangRig v1
+ *
+ * Implements the open BSD-2-Clause Inochi2D v0.8/1.0 binary container format:
+ *   - Header:   "TRNSRTS\0" (8 bytes) + UInt32BE jsonLength + UTF-8 puppet JSON
+ *   - Textures: "TEX_SECT"  (8 bytes) + UInt32BE count + [UInt32BE len + UInt8 enc (0=PNG, 1=TGA, 2=BC7) + bytes]*
+ *   - Vendor:   "EXT_SECT"  (8 bytes, optional) + UInt32BE count + [UInt32BE nameLen + name + UInt32BE dataLen + json]*
+ *
+ * Capabilities:
+ *   1. `parseInochiBuffer(buf)`  — parses any `.inx` (Inochi Creator project) or `.inp` (Inochi Session puppet)
+ *   2. `writeInochiBuffer(data)` — serializes spec-compliant `.inx` / `.inp` binary containers
+ *   3. `importInochiModel(opts)` — imports `.inx`/`.inp` -> standard PSD-backed LangRig v1 (`.l2rig.json` + `.psd`)
+ *   4. `exportInochiModel(opts)` — exports LangRig v1 (`.l2rig.json` + `.psd`) -> `.inx` or `.inp`
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import {
+  DEFAULT_KINEMATICS,
+  DEFAULT_PHYSICS_SPEC,
+  VALID_BLEND_MODES,
+  cloneJson,
+  validateLangRig,
+} from './l2rig-core.mjs';
+import { readPsdLayers, writePsdFromLayers } from './psd-codec.mjs';
+import { decodePngRgba } from './spine-importer.mjs';
+
+const INOCHI_MAGIC = Buffer.from('TRNSRTS\0', 'ascii');
+const TEX_SECT_MAGIC = Buffer.from('TEX_SECT', 'ascii');
+const EXT_SECT_MAGIC = Buffer.from('EXT_SECT', 'ascii');
+
+export const INOCHI_TEX_PNG = 0;
+export const INOCHI_TEX_TGA = 1;
+export const INOCHI_TEX_BC7 = 2;
+
+// ---------------------------------------------------------------------------
+// 1. Zero-Dependency Lossless PNG Encoder (RGBA8) & TGA Decoder (24/32-bit)
+// ---------------------------------------------------------------------------
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function makePngChunk(type, data) {
+  const typeBuf = Buffer.from(type, 'ascii');
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32BE(data.length, 0);
+  const crcInput = Buffer.concat([typeBuf, data]);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(crcInput), 0);
+  return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
+}
+
+export function encodePngRgba(rgba, width, height) {
+  const w = Math.max(1, Math.round(width));
+  const h = Math.max(1, Math.round(height));
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const stride = w * 4;
+  const raw = Buffer.alloc(h * (1 + stride));
+  for (let y = 0; y < h; y++) {
+    const rowStart = y * (1 + stride);
+    raw[rowStart] = 1; // Sub filter for fast, compact anime lineart compression
+    const srcOff = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const cur = rgba[srcOff + x] || 0;
+      const left = x >= 4 ? rgba[srcOff + x - 4] || 0 : 0;
+      raw[rowStart + 1 + x] = (cur - left) & 0xff;
+    }
+  }
+  const idat = zlib.deflateSync(raw, { level: 6 });
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    makePngChunk('IHDR', ihdr),
+    makePngChunk('IDAT', idat),
+    makePngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+export function decodeTgaRgba(buf) {
+  if (!Buffer.isBuffer(buf)) buf = Buffer.from(buf);
+  if (buf.length < 18) throw new Error('Invalid TGA header (too short)');
+  const idLen = buf[0];
+  const colorMapType = buf[1];
+  const imageType = buf[2];
+  const colorMapLen = buf.readUInt16LE(5);
+  const colorMapDepth = buf[7];
+  const width = buf.readUInt16LE(12);
+  const height = buf.readUInt16LE(14);
+  const bpp = buf[16];
+  const desc = buf[17];
+
+  if (width <= 0 || height <= 0) throw new Error('Invalid TGA dimensions');
+  if (imageType !== 2 && imageType !== 10) {
+    throw new Error(`Unsupported TGA imageType=${imageType} (expected 2 or 10)`);
+  }
+  if (bpp !== 24 && bpp !== 32) {
+    throw new Error(`Unsupported TGA bpp=${bpp} (expected 24 or 32)`);
+  }
+
+  const bytesPerPx = bpp / 8;
+  const colorMapBytes = colorMapType ? colorMapLen * Math.ceil(colorMapDepth / 8) : 0;
+  let off = 18 + idLen + colorMapBytes;
+  const pixelCount = width * height;
+  const raw = new Uint8Array(pixelCount * 4);
+
+  let pxIdx = 0;
+  if (imageType === 2) {
+    while (pxIdx < pixelCount && off + bytesPerPx <= buf.length) {
+      const b = buf[off++];
+      const g = buf[off++];
+      const r = buf[off++];
+      const a = bytesPerPx === 4 ? buf[off++] : 255;
+      const di = pxIdx * 4;
+      raw[di] = r;
+      raw[di + 1] = g;
+      raw[di + 2] = b;
+      raw[di + 3] = a;
+      pxIdx++;
+    }
+  } else {
+    // RLE compressed
+    while (pxIdx < pixelCount && off < buf.length) {
+      const hdr = buf[off++];
+      const count = (hdr & 0x7f) + 1;
+      if ((hdr & 0x80) !== 0) {
+        if (off + bytesPerPx > buf.length) break;
+        const b = buf[off++];
+        const g = buf[off++];
+        const r = buf[off++];
+        const a = bytesPerPx === 4 ? buf[off++] : 255;
+        for (let k = 0; k < count && pxIdx < pixelCount; k++) {
+          const di = pxIdx * 4;
+          raw[di] = r;
+          raw[di + 1] = g;
+          raw[di + 2] = b;
+          raw[di + 3] = a;
+          pxIdx++;
+        }
+      } else {
+        for (let k = 0; k < count && pxIdx < pixelCount && off + bytesPerPx <= buf.length; k++) {
+          const b = buf[off++];
+          const g = buf[off++];
+          const r = buf[off++];
+          const a = bytesPerPx === 4 ? buf[off++] : 255;
+          const di = pxIdx * 4;
+          raw[di] = r;
+          raw[di + 1] = g;
+          raw[di + 2] = b;
+          raw[di + 3] = a;
+          pxIdx++;
+        }
+      }
+    }
+  }
+
+  const topOrigin = (desc & 0x20) !== 0;
+  if (topOrigin) {
+    return { width, height, rgba: raw };
+  }
+  const flipped = new Uint8Array(pixelCount * 4);
+  const rowBytes = width * 4;
+  for (let y = 0; y < height; y++) {
+    const srcOff = (height - 1 - y) * rowBytes;
+    flipped.set(raw.subarray(srcOff, srcOff + rowBytes), y * rowBytes);
+  }
+  return { width, height, rgba: flipped };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Inochi2D Binary Container Parser & Writer (.inx / .inp)
+// ---------------------------------------------------------------------------
+
+export function parseInochiBuffer(buf) {
+  if (!Buffer.isBuffer(buf)) buf = Buffer.from(buf);
+  if (buf.length < 24 || !buf.subarray(0, 8).equals(INOCHI_MAGIC)) {
+    throw new Error('Invalid Inochi2D file: missing "TRNSRTS\\0" magic header.');
+  }
+
+  let off = 8;
+  const jsonLen = buf.readUInt32BE(off);
+  off += 4;
+  if (off + jsonLen > buf.length) {
+    throw new Error(`Truncated Inochi2D JSON payload (expected ${jsonLen} bytes).`);
+  }
+  const jsonStr = buf.subarray(off, off + jsonLen).toString('utf8');
+  off += jsonLen;
+  const puppet = JSON.parse(jsonStr);
+
+  const textures = [];
+  if (off + 12 <= buf.length && buf.subarray(off, off + 8).equals(TEX_SECT_MAGIC)) {
+    off += 8;
+    const texCount = buf.readUInt32BE(off);
+    off += 4;
+    for (let i = 0; i < texCount; i++) {
+      if (off + 5 > buf.length) break;
+      const texLen = buf.readUInt32BE(off);
+      off += 4;
+      const encoding = buf[off++];
+      if (off + texLen > buf.length) {
+        throw new Error(`Truncated Inochi2D texture #${i} (expected ${texLen} bytes).`);
+      }
+      const data = Buffer.from(buf.subarray(off, off + texLen));
+      off += texLen;
+      textures.push({ index: i, encoding, data });
+    }
+  }
+
+  const extensions = {};
+  if (off + 12 <= buf.length && buf.subarray(off, off + 8).equals(EXT_SECT_MAGIC)) {
+    off += 8;
+    const extCount = buf.readUInt32BE(off);
+    off += 4;
+    for (let i = 0; i < extCount; i++) {
+      if (off + 4 > buf.length) break;
+      const nameLen = buf.readUInt32BE(off);
+      off += 4;
+      if (off + nameLen + 4 > buf.length) break;
+      const name = buf.subarray(off, off + nameLen).toString('utf8');
+      off += nameLen;
+      const dataLen = buf.readUInt32BE(off);
+      off += 4;
+      if (off + dataLen > buf.length) break;
+      const rawExt = buf.subarray(off, off + dataLen).toString('utf8');
+      off += dataLen;
+      try {
+        extensions[name] = JSON.parse(rawExt);
+      } catch {
+        extensions[name] = rawExt;
+      }
+    }
+  }
+
+  return { puppet, textures, extensions };
+}
+
+export function writeInochiBuffer({ puppet, textures = [], extensions = {} }) {
+  const chunks = [];
+  const jsonBuf = Buffer.from(JSON.stringify(puppet), 'utf8');
+  const jsonLenBuf = Buffer.alloc(4);
+  jsonLenBuf.writeUInt32BE(jsonBuf.length, 0);
+  chunks.push(INOCHI_MAGIC, jsonLenBuf, jsonBuf);
+
+  const texCountBuf = Buffer.alloc(4);
+  texCountBuf.writeUInt32BE(textures.length, 0);
+  chunks.push(TEX_SECT_MAGIC, texCountBuf);
+  for (const tex of textures) {
+    const data = Buffer.isBuffer(tex.data) ? tex.data : Buffer.from(tex.data);
+    const hdr = Buffer.alloc(5);
+    hdr.writeUInt32BE(data.length, 0);
+    hdr[4] = tex.encoding ?? INOCHI_TEX_PNG;
+    chunks.push(hdr, data);
+  }
+
+  const extEntries = Object.entries(extensions || {});
+  if (extEntries.length > 0) {
+    const extCountBuf = Buffer.alloc(4);
+    extCountBuf.writeUInt32BE(extEntries.length, 0);
+    chunks.push(EXT_SECT_MAGIC, extCountBuf);
+    for (const [name, payload] of extEntries) {
+      const nameBuf = Buffer.from(String(name), 'utf8');
+      const dataBuf = Buffer.from(
+        typeof payload === 'string' ? payload : JSON.stringify(payload),
+        'utf8'
+      );
+      const nLen = Buffer.alloc(4);
+      nLen.writeUInt32BE(nameBuf.length, 0);
+      const dLen = Buffer.alloc(4);
+      dLen.writeUInt32BE(dataBuf.length, 0);
+      chunks.push(nLen, nameBuf, dLen, dataBuf);
+    }
+  }
+
+  return Buffer.concat(chunks);
+}
+
+// ---------------------------------------------------------------------------
+// 3. Shared Helpers: Blend Modes, Cropping, Resampling, Classification
+// ---------------------------------------------------------------------------
+
+const INOCHI_TO_LANGRIG_BLEND = {
+  Normal: 'normal',
+  Multiply: 'multiply',
+  Screen: 'screen',
+  Overlay: 'overlay',
+  Darken: 'darken',
+  Lighten: 'lighten',
+  ColorDodge: 'color_dodge',
+  ColorBurn: 'color_burn',
+  LinearDodge: 'linear_dodge',
+  AddGlow: 'linear_dodge',
+  Add: 'linear_dodge',
+  HardLight: 'hard_light',
+  SoftLight: 'soft_light',
+  Difference: 'difference',
+  Exclusion: 'exclusion',
+  Subtract: 'subtract',
+  Inverse: 'difference',
+};
+
+const LANGRIG_TO_INOCHI_BLEND = {
+  normal: 'Normal',
+  multiply: 'Multiply',
+  screen: 'Screen',
+  overlay: 'Overlay',
+  darken: 'Darken',
+  lighten: 'Lighten',
+  color_dodge: 'ColorDodge',
+  color_burn: 'ColorBurn',
+  linear_dodge: 'LinearDodge',
+  lighter_color: 'Lighten',
+  darker_color: 'Darken',
+  linear_burn: 'ColorBurn',
+  hard_light: 'HardLight',
+  soft_light: 'SoftLight',
+  vivid_light: 'HardLight',
+  linear_light: 'LinearDodge',
+  pin_light: 'Overlay',
+  hard_mix: 'HardLight',
+  difference: 'Difference',
+  exclusion: 'Exclusion',
+  subtract: 'Subtract',
+  divide: 'Screen',
+};
+
+function sanitizeId(raw, fallback = 'inochi_model') {
+  const cleaned = String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || fallback;
+}
+
+function round2(n) {
+  return Math.round(n * 100) / 100;
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function cropRgbaTight(rgba, width, height) {
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y++) {
+    const row = y * width * 4;
+    for (let x = 0; x < width; x++) {
+      if (rgba[row + x * 4 + 3] > 2) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) return null;
+  const pad = 2;
+  const x0 = Math.max(0, minX - pad);
+  const y0 = Math.max(0, minY - pad);
+  const x1 = Math.min(width - 1, maxX + pad);
+  const y1 = Math.min(height - 1, maxY + pad);
+  const cw = x1 - x0 + 1;
+  const ch = y1 - y0 + 1;
+  const out = new Uint8Array(cw * ch * 4);
+  for (let y = 0; y < ch; y++) {
+    const srcOff = ((y0 + y) * width + x0) * 4;
+    out.set(rgba.subarray(srcOff, srcOff + cw * 4), y * cw * 4);
+  }
+  return { x: x0, y: y0, width: cw, height: ch, rgba: out };
+}
+
+function blitTransformedRgba(dst, dstW, dstH, src, srcW, srcH, cx, cy, scaleX, scaleY, rotRad) {
+  if (srcW <= 0 || srcH <= 0) return;
+  const halfW = srcW * 0.5;
+  const halfH = srcH * 0.5;
+  const cos = Math.cos(rotRad);
+  const sin = Math.sin(rotRad);
+  const sx = Math.abs(scaleX) < 1e-4 ? 1e-4 : scaleX;
+  const sy = Math.abs(scaleY) < 1e-4 ? 1e-4 : scaleY;
+
+  const corners = [
+    [-halfW * sx, -halfH * sy],
+    [halfW * sx, -halfH * sy],
+    [halfW * sx, halfH * sy],
+    [-halfW * sx, halfH * sy],
+  ].map(([lx, ly]) => [cx + lx * cos - ly * sin, cy + lx * sin + ly * cos]);
+
+  const minX = Math.max(0, Math.floor(Math.min(...corners.map((c) => c[0]))));
+  const maxX = Math.min(dstW - 1, Math.ceil(Math.max(...corners.map((c) => c[0]))));
+  const minY = Math.max(0, Math.floor(Math.min(...corners.map((c) => c[1]))));
+  const maxY = Math.min(dstH - 1, Math.ceil(Math.max(...corners.map((c) => c[1]))));
+
+  for (let dy = minY; dy <= maxY; dy++) {
+    const ry = dy + 0.5 - cy;
+    for (let dx = minX; dx <= maxX; dx++) {
+      const rx = dx + 0.5 - cx;
+      const lx = (rx * cos + ry * sin) / sx + halfW;
+      const ly = (-rx * sin + ry * cos) / sy + halfH;
+      if (lx < 0 || ly < 0 || lx >= srcW || ly >= srcH) continue;
+      const x0 = Math.floor(lx);
+      const y0 = Math.floor(ly);
+      const x1 = Math.min(srcW - 1, x0 + 1);
+      const y1 = Math.min(srcH - 1, y0 + 1);
+      const fx = lx - x0;
+      const fy = ly - y0;
+      const i00 = (y0 * srcW + x0) * 4;
+      const i10 = (y0 * srcW + x1) * 4;
+      const i01 = (y1 * srcW + x0) * 4;
+      const i11 = (y1 * srcW + x1) * 4;
+      const w00 = (1 - fx) * (1 - fy);
+      const w10 = fx * (1 - fy);
+      const w01 = (1 - fx) * fy;
+      const w11 = fx * fy;
+      const di = (dy * dstW + dx) * 4;
+      dst[di] = Math.round(src[i00] * w00 + src[i10] * w10 + src[i01] * w01 + src[i11] * w11);
+      dst[di + 1] = Math.round(src[i00 + 1] * w00 + src[i10 + 1] * w10 + src[i01 + 1] * w01 + src[i11 + 1] * w11);
+      dst[di + 2] = Math.round(src[i00 + 2] * w00 + src[i10 + 2] * w10 + src[i01 + 2] * w01 + src[i11 + 2] * w11);
+      dst[di + 3] = Math.round(src[i00 + 3] * w00 + src[i10 + 3] * w10 + src[i01 + 3] * w01 + src[i11 + 3] * w11);
+    }
+  }
+}
+
+function classifyInochiPart(name, groupPath, bbox, canvasW, canvasH) {
+  const full = `${groupPath}/${name}`.toLowerCase();
+  const cx = bbox.x + bbox.w * 0.5;
+  const cy = bbox.y + bbox.h * 0.5;
+  const side = /(?:^|[_\s\-\/])(?:l|left)(?:$|[_\s\-\/\d])|左/i.test(full)
+    ? 'L'
+    : /(?:^|[_\s\-\/])(?:r|right)(?:$|[_\s\-\/\d])|右/i.test(full)
+      ? 'R'
+      : cx >= canvasW * 0.5
+        ? 'L'
+        : 'R';
+
+  if (/tail|尾巴|しっぽ/.test(full)) return { role: 'tail', group: 'tail', parent: 'body', side: 'C' };
+  if (/ahoge|呆毛|アホ毛/.test(full)) return { role: 'ahoge', group: 'hair', parent: 'head', side: 'C' };
+  if (/ear|耳|ケモ耳/.test(full)) return { role: side === 'L' ? 'ear_L' : 'ear_R', group: 'head', parent: 'head', side };
+  if (/brow|眉/.test(full)) return { role: side === 'L' ? 'brow_L' : 'brow_R', group: 'brows', parent: 'head', side };
+  if (/iris|pupil|瞳|黑眼珠/.test(full)) return { role: side === 'L' ? 'eye_iris_L' : 'eye_iris_R', group: 'eyes', parent: 'head', side };
+  if (/sclera|eye.*white|眼白/.test(full)) return { role: side === 'L' ? 'eye_sclera_L' : 'eye_sclera_R', group: 'eyes', parent: 'head', side };
+  if (/lash|eyelid|眼睫|眼皮|眼线|eye|目|眼/.test(full)) {
+    return { role: side === 'L' ? 'eye_lash_L' : 'eye_lash_R', group: 'eyes', parent: 'head', side };
+  }
+  if (/tongue|舌/.test(full)) return { role: 'mouth_tongue', group: 'mouth', parent: 'head', side: 'C' };
+  if (/mouth|lip|口|嘴/.test(full)) return { role: 'mouth_open', group: 'mouth', parent: 'head', side: 'C' };
+  if (/nose|鼻/.test(full)) return { role: 'nose', group: 'face', parent: 'head', side: 'C' };
+  if (/blush|cheek|腮红|脸红|頬/.test(full)) return { role: 'cheek_blush', group: 'face', parent: 'head', side: 'C' };
+  if (/bang|fringe|front.*hair|刘海|前发|前髪/.test(full)) return { role: 'hair_bangs', group: 'hair', parent: 'head', side: 'C' };
+  if (/side.*hair|hair.*side|侧发|鬓角|横髪/.test(full)) {
+    return { role: side === 'L' ? 'hair_side_L' : 'hair_side_R', group: 'hair', parent: 'head', side };
+  }
+  if (/back.*hair|hair.*back|后发|後髪|长发/.test(full)) return { role: 'hair_back', group: 'hair', parent: 'head', side: 'C' };
+  if (/hair|发|髪/.test(full)) return { role: cy < canvasH * 0.35 ? 'hair_bangs' : 'hair_back', group: 'hair', parent: 'head', side: 'C' };
+  if (/face|head|脸|顔/.test(full)) return { role: 'face_base', group: 'face', parent: 'head', side: 'C' };
+  if (/neck|脖|首/.test(full)) return { role: 'neck', group: 'body', parent: 'body', side: 'C' };
+  if (/arm|hand|sleeve|手|袖|腕/.test(full)) return { role: side === 'L' ? 'arm_L' : 'arm_R', group: 'body', parent: 'body', side };
+  if (/skirt|apron|裙|围裙/.test(full)) return { role: 'skirt', group: 'body', parent: 'body', side: 'C' };
+  if (/leg|foot|shoe|sock|腿|脚|鞋|袜/.test(full)) return { role: side === 'L' ? 'leg_L' : 'leg_R', group: 'body', parent: 'body', side };
+  if (cy < canvasH * 0.42) return { role: 'head_accessory', group: 'head', parent: 'head', side: 'C' };
+  return { role: 'body_part', group: 'body', parent: 'body', side: 'C' };
+}
+
+const STANDARD_LANGRIG_PARAMS = [
+  { id: 'ParamAngleX', label: 'Angle X', labelZh: '左右转 (X)', group: 'head', min: -30, max: 30, defaultValue: 0, step: 0.5, unit: '°' },
+  { id: 'ParamAngleY', label: 'Angle Y', labelZh: '上下抬 (Y)', group: 'head', min: -30, max: 30, defaultValue: 0, step: 0.5, unit: '°' },
+  { id: 'ParamAngleZ', label: 'Angle Z', labelZh: '倾斜 (Z)', group: 'head', min: -30, max: 30, defaultValue: 0, step: 0.5, unit: '°' },
+  { id: 'ParamEyeLOpen', label: 'Left Eye Open', labelZh: '左眼开合', group: 'eyes', min: 0, max: 1.25, defaultValue: 1, step: 0.01 },
+  { id: 'ParamEyeROpen', label: 'Right Eye Open', labelZh: '右眼开合', group: 'eyes', min: 0, max: 1.25, defaultValue: 1, step: 0.01 },
+  { id: 'ParamEyeLSmile', label: 'Left Eye Smile', labelZh: '左眼微笑', group: 'eyes', min: 0, max: 1, defaultValue: 0, step: 0.01 },
+  { id: 'ParamEyeRSmile', label: 'Right Eye Smile', labelZh: '右眼微笑', group: 'eyes', min: 0, max: 1, defaultValue: 0, step: 0.01 },
+  { id: 'ParamEyeBallX', label: 'Gaze X', labelZh: '视线水平', group: 'eyes', min: -1, max: 1, defaultValue: 0, step: 0.01 },
+  { id: 'ParamEyeBallY', label: 'Gaze Y', labelZh: '视线垂直', group: 'eyes', min: -1, max: 1, defaultValue: 0, step: 0.01 },
+  { id: 'ParamBrowLY', label: 'Left Brow Y', labelZh: '左眉上下', group: 'brows', min: -1, max: 1, defaultValue: 0, step: 0.01 },
+  { id: 'ParamBrowRY', label: 'Right Brow Y', labelZh: '右眉上下', group: 'brows', min: -1, max: 1, defaultValue: 0, step: 0.01 },
+  { id: 'ParamMouthOpenY', label: 'Mouth Open', labelZh: '张嘴', group: 'mouth', min: 0, max: 1.25, defaultValue: 0, step: 0.01 },
+  { id: 'ParamMouthForm', label: 'Mouth Form', labelZh: '嘴型笑撇', group: 'mouth', min: -1, max: 1, defaultValue: 0.2, step: 0.01 },
+  { id: 'ParamCheek', label: 'Blush', labelZh: '脸红', group: 'face', min: 0, max: 1, defaultValue: 0.15, step: 0.01 },
+  { id: 'ParamBodyAngleX', label: 'Body X', labelZh: '身体左右', group: 'body', min: -10, max: 10, defaultValue: 0, step: 0.2, unit: '°' },
+  { id: 'ParamBodyAngleY', label: 'Body Y', labelZh: '身体上下', group: 'body', min: -10, max: 10, defaultValue: 0, step: 0.2, unit: '°' },
+  { id: 'ParamBodyAngleZ', label: 'Body Z', labelZh: '身体倾斜', group: 'body', min: -10, max: 10, defaultValue: 0, step: 0.2, unit: '°' },
+  { id: 'ParamBreath', label: 'Breath', labelZh: '呼吸', group: 'body', min: 0, max: 1, defaultValue: 0, step: 0.01 },
+  { id: 'ParamHairFront', label: 'Hair Front', labelZh: '前发物理', group: 'physics', min: -1, max: 1, defaultValue: 0, step: 0.01 },
+  { id: 'ParamHairSide', label: 'Hair Side', labelZh: '侧发物理', group: 'physics', min: -1, max: 1, defaultValue: 0, step: 0.01 },
+  { id: 'ParamHairBack', label: 'Hair Back', labelZh: '后发物理', group: 'physics', min: -1, max: 1, defaultValue: 0, step: 0.01 },
+];
+
+const DEFAULT_EXPRESSIONS = [
+  {
+    id: 'default',
+    name: 'Neutral',
+    nameZh: '默认',
+    accent: '#2E66E5',
+    description: 'Standard neutral idle expression',
+    params: { ParamEyeLOpen: 1, ParamEyeROpen: 1, ParamMouthOpenY: 0, ParamMouthForm: 0.2, ParamCheek: 0.15 },
+  },
+  {
+    id: 'happy',
+    name: 'Happy',
+    nameZh: '开心',
+    accent: '#3BA0F2',
+    description: 'Cheerful smile',
+    params: { ParamEyeLOpen: 0.92, ParamEyeROpen: 0.92, ParamEyeLSmile: 0.72, ParamEyeRSmile: 0.72, ParamMouthOpenY: 0.4, ParamMouthForm: 0.9, ParamCheek: 0.65 },
+  },
+  {
+    id: 'surprised',
+    name: 'Surprised',
+    nameZh: '惊讶',
+    accent: '#F59E0B',
+    description: 'Wide eyes and open mouth',
+    params: { ParamEyeLOpen: 1.2, ParamEyeROpen: 1.2, ParamBrowLY: 0.8, ParamBrowRY: 0.8, ParamMouthOpenY: 0.78, ParamMouthForm: -0.2 },
+  },
+  {
+    id: 'shy',
+    name: 'Shy',
+    nameZh: '害羞',
+    accent: '#EC4899',
+    description: 'Blushing shy look',
+    params: { ParamEyeLOpen: 0.82, ParamEyeROpen: 0.82, ParamBrowLY: -0.25, ParamBrowRY: -0.25, ParamMouthOpenY: 0.06, ParamCheek: 1.0 },
+  },
+];
+
+// ---------------------------------------------------------------------------
+// 4. Export: LangRig v1 (.l2rig.json + .psd) -> Inochi2D (.inx / .inp)
+// ---------------------------------------------------------------------------
+
+function makeDeterministicUuid(seed) {
+  let h = 2166136261 >>> 0;
+  const s = String(seed);
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return (h & 0x7fffffff) || 1;
+}
+
+function buildGridMesh(width, height, cols = 2, rows = 2) {
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+  const verts = [];
+  const uvs = [];
+  const indices = [];
+  for (let r = 0; r <= rows; r++) {
+    const v = r / rows;
+    const py = round2(-hh + v * height);
+    for (let c = 0; c <= cols; c++) {
+      const u = c / cols;
+      const px = round2(-hw + u * width);
+      verts.push(px, py);
+      uvs.push(round2(u), round2(v));
+    }
+  }
+  const stride = cols + 1;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i0 = r * stride + c;
+      const i1 = i0 + 1;
+      const i2 = i0 + stride;
+      const i3 = i2 + 1;
+      indices.push(i0, i1, i3, i0, i3, i2);
+    }
+  }
+  return { verts, uvs, indices, origin: [0, 0] };
+}
+
+function build1DParam({ uuid, name, min = -1, max = 1, def = 0, axisPoints = [0, 0.5, 1], bindings = [] }) {
+  return {
+    uuid,
+    name,
+    is_vec2: false,
+    min: [min, 0],
+    max: [max, 0],
+    defaults: [def, 0],
+    axis_points: [axisPoints, [0]],
+    merge_mode: 'Additive',
+    bindings,
+  };
+}
+
+function build2DParam({ uuid, name, min = [-1, -1], max = [1, 1], def = [0, 0], bindings = [] }) {
+  return {
+    uuid,
+    name,
+    is_vec2: true,
+    min,
+    max,
+    defaults: def,
+    axis_points: [
+      [0, 0.5, 1],
+      [0, 0.5, 1],
+    ],
+    merge_mode: 'Additive',
+    bindings,
+  };
+}
+
+function makeTransformBinding(nodeUuid, paramName, valuesMatrix, isSetMatrix, mode = 'Linear') {
+  return {
+    node: nodeUuid,
+    param_name: paramName,
+    values: valuesMatrix,
+    isSet: isSetMatrix,
+    interpolate_mode: mode,
+  };
+}
+
+export function exportInochiModel(options) {
+  const inputPath = path.resolve(options.inputPath);
+  if (!fs.existsSync(inputPath)) {
+    throw new Error(`Input LangRig file not found: ${inputPath}`);
+  }
+  const rig = JSON.parse(fs.readFileSync(inputPath, 'utf8'));
+  const validation = validateLangRig(rig);
+  if (!validation.ok) {
+    throw new Error(`Invalid LangRig manifest: ${(validation.errors || []).join('; ')}`);
+  }
+
+  const rigDir = path.dirname(inputPath);
+  const format = String(options.format || (String(options.outPath || '').toLowerCase().endsWith('.inp') ? 'inp' : 'inx')).toLowerCase();
+  const ext = format === 'inp' ? '.inp' : '.inx';
+  const modelId = sanitizeId(options.id || rig.meta?.id || path.basename(inputPath, '.l2rig.json'), 'langrig_model');
+  const modelName = String(options.name || rig.meta?.name || modelId);
+
+  let outFile = path.resolve(options.outPath || options.outDir || path.join(rigDir, `${modelId}${ext}`));
+  if (
+    (fs.existsSync(outFile) && fs.statSync(outFile).isDirectory()) ||
+    (!outFile.toLowerCase().endsWith('.inx') && !outFile.toLowerCase().endsWith('.inp'))
+  ) {
+    fs.mkdirSync(outFile, { recursive: true });
+    outFile = path.join(outFile, `${modelId}${ext}`);
+  } else {
+    fs.mkdirSync(path.dirname(outFile), { recursive: true });
+  }
+
+  // Load source PSD layers
+  const psdRel = rig.sourcePsd || rig.assets?.sourcePsd || `${modelId}.psd`;
+  const psdAbs = path.resolve(rigDir, psdRel);
+  if (!fs.existsSync(psdAbs)) {
+    throw new Error(`Source PSD not found: ${psdAbs}`);
+  }
+  const psdDoc = readPsdLayers(fs.readFileSync(psdAbs));
+  const layerByName = new Map();
+  for (const layer of psdDoc.layers) {
+    if (layer.width > 0 && layer.height > 0 && layer.rgba) {
+      layerByName.set(layer.name, layer);
+    }
+  }
+
+  const canvasW = Number(rig.canvas?.width || psdDoc.width || 996);
+  const canvasH = Number(rig.canvas?.height || psdDoc.height || 1328);
+  const halfCW = canvasW * 0.5;
+  const halfCH = canvasH * 0.5;
+
+  const textures = [];
+  const partUuidById = new Map();
+  const usedUuids = new Set([1, 10, 20, 30, 40, 50]);
+  const allocUuid = (key) => {
+    let u = makeDeterministicUuid(key);
+    while (usedUuids.has(u)) u = ((u + 1) & 0x7fffffff) || 100;
+    usedUuids.add(u);
+    return u;
+  };
+
+  // Pre-allocate UUIDs for all parts so masks (`clipBy`) can resolve target UUIDs in one pass
+  const orderedParts = [...(rig.parts || [])].sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
+  for (const part of orderedParts) {
+    partUuidById.set(part.id, allocUuid(`part:${part.id}`));
+  }
+
+  const headPivotX = (rig.anchors?.headPivot?.[0] ?? halfCW) - halfCW;
+  const headPivotY = (rig.anchors?.headPivot?.[1] ?? canvasH * 0.34) - halfCH;
+  const bodyPivotX = (rig.anchors?.bodyPivot?.[0] ?? halfCW) - halfCW;
+  const bodyPivotY = (rig.anchors?.bodyPivot?.[1] ?? canvasH * 0.72) - halfCH;
+
+  const bodyNodeUuid = 10;
+  const headNodeUuid = 20;
+  const hairGroupUuid = 30;
+  const tailGroupUuid = 40;
+  const eyesGroupUuid = 50;
+
+  const bodyChildren = [];
+  const headChildren = [];
+  const hairChildren = [];
+  const tailChildren = [];
+  const eyeChildren = [];
+
+  const exportedPartMeta = [];
+  const totalParts = orderedParts.length;
+
+  for (let i = 0; i < totalParts; i++) {
+    const part = orderedParts[i];
+    const layerName = part.psdLayer || part.id;
+    const layer = layerByName.get(layerName) || layerByName.get(part.id);
+    if (!layer) continue;
+
+    // Tight crop relative to layer bounds
+    const tight = cropRgbaTight(layer.rgba, layer.width, layer.height);
+    if (!tight) continue;
+
+    const texIdx = textures.length;
+    const pngBuf = encodePngRgba(tight.rgba, tight.width, tight.height);
+    textures.push({ index: texIdx, encoding: INOCHI_TEX_PNG, data: pngBuf });
+
+    // World center in Inochi2D center-origin Y-down coordinates
+    const worldCx = (layer.left || 0) + tight.x + tight.width * 0.5 - halfCW;
+    const worldCy = (layer.top || 0) + tight.y + tight.height * 0.5 - halfCH;
+
+    const parentTag = part.parent || (part.group === 'head' || part.group === 'face' || part.group === 'eyes' || part.group === 'brows' || part.group === 'mouth' || part.group === 'hair' ? 'head' : 'body');
+    let groupOriginX = bodyPivotX;
+    let groupOriginY = bodyPivotY;
+    let targetBucket = bodyChildren;
+    if (part.group === 'tail' || /tail/i.test(part.role || part.id)) {
+      groupOriginX = bodyPivotX;
+      groupOriginY = bodyPivotY;
+      targetBucket = tailChildren;
+    } else if (part.group === 'hair' || /hair|ahoge/i.test(part.role || part.id)) {
+      groupOriginX = headPivotX;
+      groupOriginY = headPivotY;
+      targetBucket = hairChildren;
+    } else if (part.group === 'eyes' || /eye/i.test(part.role || part.id)) {
+      groupOriginX = headPivotX;
+      groupOriginY = headPivotY;
+      targetBucket = eyeChildren;
+    } else if (parentTag === 'head') {
+      groupOriginX = headPivotX;
+      groupOriginY = headPivotY;
+      targetBucket = headChildren;
+    }
+
+    const localX = round2(worldCx - groupOriginX);
+    const localY = round2(worldCy - groupOriginY);
+
+    // Inochi2D zsort: higher = behind, lower = in front
+    const zsort = round2((totalParts - 1 - i) * 1.0);
+    const blendMode = LANGRIG_TO_INOCHI_BLEND[part.blendMode || 'normal'] || 'Normal';
+    const uuid = partUuidById.get(part.id);
+
+    const masks = [];
+    if (part.clipBy && partUuidById.has(part.clipBy)) {
+      masks.push({ source: partUuidById.get(part.clipBy), mode: 'Mask' });
+    }
+
+    const gridCols = /hair|tail|face|body|skirt|apron/i.test(part.role || part.id) ? 4 : 2;
+    const gridRows = /hair|tail|face|body|skirt|apron/i.test(part.role || part.id) ? 4 : 2;
+
+    const partNode = {
+      uuid,
+      name: part.id,
+      type: 'Part',
+      enabled: part.visible !== false,
+      zsort,
+      transform: {
+        trans: [localX, localY, 0],
+        rot: [0, 0, 0],
+        scale: [1, 1],
+      },
+      lockToRoot: false,
+      textures: [texIdx, -1, -1],
+      blend_mode: blendMode,
+      tint: [1, 1, 1],
+      screenTint: [0, 0, 0],
+      emissionStrength: 1,
+      mask_threshold: 0.5,
+      opacity: round2(part.opacity ?? 1.0),
+      masks,
+      mesh: buildGridMesh(tight.width, tight.height, gridCols, gridRows),
+    };
+
+    targetBucket.push(partNode);
+    exportedPartMeta.push({
+      id: part.id,
+      uuid,
+      role: part.role || '',
+      group: part.group || '',
+      parent: parentTag,
+      z: part.z ?? i,
+      blendMode: part.blendMode || 'normal',
+      clipBy: part.clipBy || null,
+      visible: part.visible !== false,
+      opacity: part.opacity ?? 1.0,
+    });
+  }
+
+  // Optional SimplePhysics nodes attached to hair/tail
+  const includePhysics = options.includePhysics !== false;
+  const hairParamUuid = allocUuid('param:Hair::Sway');
+  const tailParamUuid = allocUuid('param:Tail::Sway');
+  const earParamUuid = allocUuid('param:Ear::Twitch');
+
+  if (includePhysics && hairChildren.length > 0) {
+    hairChildren.push({
+      uuid: allocUuid('phys:hair_sway'),
+      name: 'Hair Physics',
+      type: 'SimplePhysics',
+      enabled: true,
+      zsort: 0,
+      transform: { trans: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1] },
+      lockToRoot: false,
+      param: hairParamUuid,
+      model_type: 'Pendulum',
+      map_mode: 'AngleLength',
+      gravity: 1.0,
+      length: 120.0,
+      frequency: 1.4,
+      angle_damping: 0.45,
+      length_damping: 0.5,
+      output_scale: [1.0, 1.0],
+      local_only: false,
+    });
+  }
+
+  if (includePhysics && tailChildren.length > 0) {
+    tailChildren.push({
+      uuid: allocUuid('phys:tail_sway'),
+      name: 'Tail Physics',
+      type: 'SimplePhysics',
+      enabled: true,
+      zsort: 0,
+      transform: { trans: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1] },
+      lockToRoot: false,
+      param: tailParamUuid,
+      model_type: 'Pendulum',
+      map_mode: 'AngleLength',
+      gravity: 0.8,
+      length: 160.0,
+      frequency: 1.1,
+      angle_damping: 0.38,
+      length_damping: 0.45,
+      output_scale: [1.0, 1.0],
+      local_only: false,
+    });
+  }
+
+  const headNode = {
+    uuid: headNodeUuid,
+    name: 'Head',
+    type: 'Node',
+    enabled: true,
+    zsort: 0,
+    transform: {
+      trans: [round2(headPivotX - bodyPivotX), round2(headPivotY - bodyPivotY), 0],
+      rot: [0, 0, 0],
+      scale: [1, 1],
+    },
+    lockToRoot: false,
+    children: [
+      ...headChildren,
+      ...(eyeChildren.length > 0
+        ? [
+            {
+              uuid: eyesGroupUuid,
+              name: 'Eyes',
+              type: 'Node',
+              enabled: true,
+              zsort: 0,
+              transform: { trans: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1] },
+              lockToRoot: false,
+              children: eyeChildren,
+            },
+          ]
+        : []),
+      ...(hairChildren.length > 0
+        ? [
+            {
+              uuid: hairGroupUuid,
+              name: 'Hair',
+              type: 'Node',
+              enabled: true,
+              zsort: 0,
+              transform: { trans: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1] },
+              lockToRoot: false,
+              children: hairChildren,
+            },
+          ]
+        : []),
+    ],
+  };
+
+  const bodyNode = {
+    uuid: bodyNodeUuid,
+    name: 'Body',
+    type: 'Node',
+    enabled: true,
+    zsort: 0,
+    transform: { trans: [round2(bodyPivotX), round2(bodyPivotY), 0], rot: [0, 0, 0], scale: [1, 1] },
+    lockToRoot: false,
+    children: [
+      ...bodyChildren,
+      ...(tailChildren.length > 0
+        ? [
+            {
+              uuid: tailGroupUuid,
+              name: 'Tail',
+              type: 'Node',
+              enabled: true,
+              zsort: 0,
+              transform: { trans: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1] },
+              lockToRoot: false,
+              children: tailChildren,
+            },
+          ]
+        : []),
+      headNode,
+    ],
+  };
+
+  const rootNode = {
+    uuid: 1,
+    name: 'Root',
+    type: 'Node',
+    enabled: true,
+    zsort: 0,
+    transform: { trans: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1] },
+    lockToRoot: false,
+    children: [bodyNode],
+  };
+
+  // Standard Inochi2D parameter bindings derived from LangRig kinematics
+  const params = [];
+  if (options.includeParams !== false) {
+    const k = rig.kinematics || DEFAULT_KINEMATICS;
+    const headShiftX = round2((k.headYawShiftPx ?? 24) * 0.9);
+    const headShiftY = round2((k.headPitchShiftPx ?? 18) * 0.9);
+    const headRollRad = round2(((k.headRollMaxDeg ?? 18) * Math.PI) / 180);
+    const bodyShiftX = round2((k.bodyYawShiftPx ?? 16) * 0.85);
+    const bodyRollRad = round2(((k.bodyRollMaxDeg ?? 8) * Math.PI) / 180);
+
+    const isSet3x3 = [
+      [true, true, true],
+      [true, true, true],
+      [true, true, true],
+    ];
+    const isSet1x3 = [[true, true, true]];
+
+    params.push(
+      build2DParam({
+        uuid: allocUuid('param:Head::Yaw-Pitch'),
+        name: 'Head:: Yaw-Pitch',
+        bindings: [
+          makeTransformBinding(
+            headNodeUuid,
+            'transform.t.x',
+            [
+              [-headShiftX, 0, headShiftX],
+              [-headShiftX, 0, headShiftX],
+              [-headShiftX, 0, headShiftX],
+            ],
+            isSet3x3
+          ),
+          makeTransformBinding(
+            headNodeUuid,
+            'transform.t.y',
+            [
+              [headShiftY, headShiftY, headShiftY],
+              [0, 0, 0],
+              [-headShiftY, -headShiftY, -headShiftY],
+            ],
+            isSet3x3
+          ),
+        ],
+      }),
+      build1DParam({
+        uuid: allocUuid('param:Head::Roll'),
+        name: 'Head:: Roll',
+        bindings: [makeTransformBinding(headNodeUuid, 'transform.r.z', [[-headRollRad, 0, headRollRad]], isSet1x3)],
+      }),
+      build2DParam({
+        uuid: allocUuid('param:Body::Yaw-Pitch'),
+        name: 'Body:: Yaw-Pitch',
+        bindings: [
+          makeTransformBinding(
+            bodyNodeUuid,
+            'transform.t.x',
+            [
+              [-bodyShiftX, 0, bodyShiftX],
+              [-bodyShiftX, 0, bodyShiftX],
+              [-bodyShiftX, 0, bodyShiftX],
+            ],
+            isSet3x3
+          ),
+        ],
+      }),
+      build1DParam({
+        uuid: allocUuid('param:Body::Roll'),
+        name: 'Body:: Roll',
+        bindings: [makeTransformBinding(bodyNodeUuid, 'transform.r.z', [[-bodyRollRad, 0, bodyRollRad]], isSet1x3)],
+      })
+    );
+
+    // Eye blink & gaze bindings
+    const eyeLUuids = exportedPartMeta.filter((p) => /eye.*_l|eye_l/i.test(p.id) || /eye.*_l/i.test(p.role)).map((p) => p.uuid);
+    const eyeRUuids = exportedPartMeta.filter((p) => /eye.*_r|eye_r/i.test(p.id) || /eye.*_r/i.test(p.role)).map((p) => p.uuid);
+    const irisUuids = exportedPartMeta.filter((p) => /iris|pupil/i.test(p.id) || /iris/i.test(p.role)).map((p) => p.uuid);
+
+    params.push(
+      build1DParam({
+        uuid: allocUuid('param:Eye::Left::Blink'),
+        name: 'Eye:: Left:: Blink',
+        min: 0,
+        max: 1,
+        def: 1,
+        axisPoints: [0, 1],
+        bindings: eyeLUuids.map((u) => makeTransformBinding(u, 'transform.s.y', [[0.08, 1.0]], [[true, true]])),
+      }),
+      build1DParam({
+        uuid: allocUuid('param:Eye::Right::Blink'),
+        name: 'Eye:: Right:: Blink',
+        min: 0,
+        max: 1,
+        def: 1,
+        axisPoints: [0, 1],
+        bindings: eyeRUuids.map((u) => makeTransformBinding(u, 'transform.s.y', [[0.08, 1.0]], [[true, true]])),
+      }),
+      build2DParam({
+        uuid: allocUuid('param:Eye::Gaze'),
+        name: 'Eye:: Gaze',
+        bindings: irisUuids.flatMap((u) => [
+          makeTransformBinding(
+            u,
+            'transform.t.x',
+            [
+              [-7, 0, 7],
+              [-7, 0, 7],
+              [-7, 0, 7],
+            ],
+            isSet3x3
+          ),
+          makeTransformBinding(
+            u,
+            'transform.t.y',
+            [
+              [5, 5, 5],
+              [0, 0, 0],
+              [-5, -5, -5],
+            ],
+            isSet3x3
+          ),
+        ]),
+      })
+    );
+
+    // Mouth Open binding
+    const mouthOpenUuids = exportedPartMeta.filter((p) => /mouth.*open|mouth_cavity|mouth_lip/i.test(p.id)).map((p) => p.uuid);
+    params.push(
+      build1DParam({
+        uuid: allocUuid('param:Mouth::Open'),
+        name: 'Mouth:: Open',
+        min: 0,
+        max: 1,
+        def: 0,
+        axisPoints: [0, 1],
+        bindings: mouthOpenUuids.map((u) => makeTransformBinding(u, 'transform.s.y', [[0.05, 1.0]], [[true, true]])),
+      })
+    );
+
+    if (hairChildren.length > 0) {
+      params.push(
+        build1DParam({
+          uuid: hairParamUuid,
+          name: 'Hair:: Sway',
+          bindings: [makeTransformBinding(hairGroupUuid, 'transform.r.z', [[-0.14, 0, 0.14]], isSet1x3)],
+        })
+      );
+    }
+    if (tailChildren.length > 0) {
+      params.push(
+        build1DParam({
+          uuid: tailParamUuid,
+          name: 'Tail:: Sway',
+          bindings: [makeTransformBinding(tailGroupUuid, 'transform.r.z', [[-0.28, 0, 0.28]], isSet1x3)],
+        })
+      );
+    }
+    const earUuids = exportedPartMeta.filter((p) => /ear_/i.test(p.id) || /ear_/i.test(p.role)).map((p) => p.uuid);
+    if (earUuids.length > 0) {
+      params.push(
+        build1DParam({
+          uuid: earParamUuid,
+          name: 'Ear:: Twitch',
+          bindings: earUuids.map((u) => makeTransformBinding(u, 'transform.r.z', [[-0.18, 0, 0.18]], isSet1x3)),
+        })
+      );
+    }
+  }
+
+  const puppet = {
+    meta: {
+      name: modelName,
+      version: String(rig.meta?.version || '1.0.0'),
+      rigger: String(options.author || 'QiTide LangRig Studio'),
+      artist: String(options.author || 'QiTide LangRig Studio'),
+      rights: {
+        allowed_users: 'OnlyAuthor',
+        allow_violence: false,
+        allow_sexual: false,
+        allow_commercial: false,
+        allow_redistribution: false,
+        allow_modification: true,
+        require_attribution: true,
+      },
+      copyright: '',
+      licenseURL: '',
+      contact: '',
+      reference: 'Exported via QiTide LangRig Studio (Open Inochi2D Codec)',
+      thumbnailId: 4294967295,
+      preservePixels: false,
+    },
+    physics: {
+      pixelsPerMeter: 1000,
+      gravity: 9.8,
+    },
+    nodes: rootNode,
+    param: params,
+    automation: [],
+    animations: {},
+  };
+
+  const extensions = {};
+  if (options.includeExtMeta !== false) {
+    extensions['com.langcore.langrig'] = {
+      format: 'langcore-rig',
+      version: '1.0.0',
+      id: modelId,
+      modelName,
+      canvas: { width: canvasW, height: canvasH },
+      anchors: rig.anchors || {},
+      kinematics: rig.kinematics || DEFAULT_KINEMATICS,
+      physics: rig.physics || DEFAULT_PHYSICS_SPEC,
+      expressions: rig.expressions || [],
+      parts: exportedPartMeta,
+    };
+  }
+
+  const outBuf = writeInochiBuffer({ puppet, textures, extensions });
+  fs.writeFileSync(outFile, outBuf);
+
+  return {
+    ok: true,
+    format: format === 'inp' ? 'inp' : 'inx',
+    modelId,
+    modelName,
+    outPath: outFile,
+    bytes: outBuf.length,
+    canvas: { width: canvasW, height: canvasH },
+    partCount: exportedPartMeta.length,
+    textureCount: textures.length,
+    paramCount: params.length,
+    hasExtMeta: options.includeExtMeta !== false,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 5. Import: Inochi2D (.inx / .inp) -> LangRig v1 (.psd + .l2rig.json)
+// ---------------------------------------------------------------------------
+
+function flattenInochiNodes(rootNode) {
+  const parts = [];
+  const physicsNodes = [];
+  const nodeNameByUuid = new Map();
+
+  function walk(node, parentX, parentY, parentSx, parentSy, parentRot, parentZ, groupTrail, parentEnabled) {
+    if (!node || typeof node !== 'object') return;
+    if (node.uuid !== undefined) nodeNameByUuid.set(node.uuid, String(node.name || `node_${node.uuid}`));
+
+    const enabled = parentEnabled && node.enabled !== false;
+    const t = node.transform || {};
+    const trans = Array.isArray(t.trans) ? t.trans : [0, 0, 0];
+    const rot = Array.isArray(t.rot) ? t.rot : [0, 0, 0];
+    const scale = Array.isArray(t.scale) ? t.scale : [1, 1];
+    const lock = node.lockToRoot === true;
+
+    const baseX = lock ? 0 : parentX;
+    const baseY = lock ? 0 : parentY;
+    const baseSx = lock ? 1 : parentSx;
+    const baseSy = lock ? 1 : parentSy;
+    const baseRot = lock ? 0 : parentRot;
+
+    const lx = Number(trans[0] || 0) * baseSx;
+    const ly = Number(trans[1] || 0) * baseSy;
+    const cos = Math.cos(baseRot);
+    const sin = Math.sin(baseRot);
+    const wx = baseX + (lx * cos - ly * sin);
+    const wy = baseY + (lx * sin + ly * cos);
+    const wsx = baseSx * Number(scale[0] ?? 1);
+    const wsy = baseSy * Number(scale[1] ?? 1);
+    const wrot = baseRot + Number(rot[2] || 0);
+    const wz = parentZ + Number(node.zsort || 0);
+
+    const nType = String(node.type || 'Node');
+    if (nType === 'Part' || nType === 'Mask') {
+      const texSlots = Array.isArray(node.textures) ? node.textures : [];
+      const albedoIdx = typeof texSlots[0] === 'number' ? texSlots[0] : -1;
+      if (albedoIdx >= 0) {
+        parts.push({
+          uuid: node.uuid,
+          name: String(node.name || `part_${parts.length}`),
+          type: nType,
+          enabled,
+          albedoIdx,
+          wx,
+          wy,
+          wsx,
+          wsy,
+          wrot,
+          wz,
+          opacity: clamp(Number(node.opacity ?? 1.0), 0, 1),
+          blendMode: INOCHI_TO_LANGRIG_BLEND[node.blend_mode] || 'normal',
+          masks: Array.isArray(node.masks) ? node.masks : [],
+          mesh: node.mesh || null,
+          groupPath: groupTrail.join('/'),
+        });
+      }
+    } else if (nType === 'SimplePhysics') {
+      physicsNodes.push({
+        uuid: node.uuid,
+        name: String(node.name || 'SimplePhysics'),
+        gravity: Number(node.gravity ?? 1.0),
+        length: Number(node.length ?? 100.0),
+        frequency: Number(node.frequency ?? 1.2),
+        angleDamping: Number(node.angle_damping ?? 0.5),
+        lengthDamping: Number(node.length_damping ?? 0.5),
+      });
+    }
+
+    const nextTrail =
+      nType === 'Node' || nType === 'Composite' || nType === 'MeshGroup'
+        ? [...groupTrail, String(node.name || '')].filter((s) => s && s !== 'Root')
+        : groupTrail;
+
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) {
+        walk(child, wx, wy, wsx, wsy, wrot, wz, nextTrail, enabled);
+      }
+    }
+  }
+
+  walk(rootNode, 0, 0, 1, 1, 0, 0, [], true);
+  return { parts, physicsNodes, nodeNameByUuid };
+}
+
+export function importInochiModel(options) {
+  const inputPath = path.resolve(options.inputPath);
+  if (!fs.existsSync(inputPath)) {
+    throw new Error(`Inochi2D file not found: ${inputPath}`);
+  }
+  const buf = fs.readFileSync(inputPath);
+  const parsed = parseInochiBuffer(buf);
+  const { puppet, textures, extensions } = parsed;
+  const langRigExt = extensions['com.langcore.langrig'] || null;
+
+  const modelId = sanitizeId(options.id || langRigExt?.id || puppet.meta?.name || path.basename(inputPath, path.extname(inputPath)), 'inochi_model');
+  const modelName = String(options.name || langRigExt?.modelName || puppet.meta?.name || modelId);
+  const outDir = path.resolve(options.outDir || path.join(path.dirname(inputPath), `${modelId}_langrig`));
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const warnings = [];
+
+  // Decode all embedded textures (PNG=0, TGA=1, BC7=2)
+  const decodedTextures = new Map();
+  for (const tex of textures) {
+    try {
+      if (tex.encoding === INOCHI_TEX_PNG) {
+        decodedTextures.set(tex.index, decodePngRgba(tex.data));
+      } else if (tex.encoding === INOCHI_TEX_TGA) {
+        decodedTextures.set(tex.index, decodeTgaRgba(tex.data));
+      } else {
+        warnings.push(`Texture #${tex.index} uses unsupported encoding=${tex.encoding} (e.g. BC7); skipped.`);
+      }
+    } catch (err) {
+      warnings.push(`Failed to decode texture #${tex.index}: ${err.message}`);
+    }
+  }
+
+  const { parts: rawParts, physicsNodes } = flattenInochiNodes(puppet.nodes);
+  if (rawParts.length === 0) {
+    throw new Error('Inochi2D file contains zero renderable Part nodes with valid textures.');
+  }
+
+  // Sort back-to-front: Inochi2D higher zsort = further back, lower zsort = front
+  rawParts.sort((a, b) => b.wz - a.wz);
+
+  // Compute world bounding box across all parts
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const validParts = [];
+
+  for (const p of rawParts) {
+    const tex = decodedTextures.get(p.albedoIdx);
+    if (!tex) continue;
+    const hw = tex.width * 0.5 * Math.abs(p.wsx || 1);
+    const hh = tex.height * 0.5 * Math.abs(p.wsy || 1);
+    const diag = Math.hypot(hw, hh);
+    const useHalfW = Math.abs(p.wrot) > 1e-3 ? diag : hw;
+    const useHalfH = Math.abs(p.wrot) > 1e-3 ? diag : hh;
+    minX = Math.min(minX, p.wx - useHalfW);
+    minY = Math.min(minY, p.wy - useHalfH);
+    maxX = Math.max(maxX, p.wx + useHalfW);
+    maxY = Math.max(maxY, p.wy + useHalfH);
+    validParts.push({ ...p, tex });
+  }
+
+  if (validParts.length === 0) {
+    throw new Error('No decodable textures found for Inochi2D Part nodes.');
+  }
+
+  const worldW = Math.max(64, maxX - minX);
+  const worldH = Math.max(64, maxY - minY);
+  const padRatio = 0.04;
+  let scale = 1.0;
+  let canvasW;
+  let canvasH;
+  let originShiftX;
+  let originShiftY;
+
+  if (langRigExt?.canvas?.width && langRigExt?.canvas?.height && !options.height) {
+    canvasW = Math.round(langRigExt.canvas.width);
+    canvasH = Math.round(langRigExt.canvas.height);
+    originShiftX = canvasW * 0.5;
+    originShiftY = canvasH * 0.5;
+  } else {
+    const targetH = options.nativeCanvas ? Math.round(worldH * (1 + padRatio * 2)) : Math.max(512, Number(options.height || 1328));
+    scale = (targetH * (1 - padRatio * 2)) / worldH;
+    canvasH = targetH;
+    canvasW = Math.max(256, Math.round(worldW * scale + targetH * padRatio * 2));
+    // Align to even dimensions
+    canvasW += canvasW % 2;
+    canvasH += canvasH % 2;
+    originShiftX = canvasW * 0.5 - (minX + maxX) * 0.5 * scale;
+    originShiftY = canvasH * 0.5 - (minY + maxY) * 0.5 * scale;
+  }
+
+  const extPartById = new Map();
+  if (Array.isArray(langRigExt?.parts)) {
+    for (const ep of langRigExt.parts) extPartById.set(ep.id, ep);
+  }
+
+  const psdLayers = [];
+  const rigParts = [];
+  const usedIds = new Set();
+  const idByUuid = new Map();
+
+  // First pass: assign clean unique LangRig IDs
+  for (let i = 0; i < validParts.length; i++) {
+    const p = validParts[i];
+    let baseId = sanitizeId(p.name, `part_${i}`);
+    let id = baseId;
+    let suffix = 2;
+    while (usedIds.has(id)) {
+      id = `${baseId}_${suffix++}`;
+    }
+    usedIds.add(id);
+    p.cleanId = id;
+    if (p.uuid !== undefined) idByUuid.set(p.uuid, id);
+  }
+
+  // Second pass: rasterize each part onto canvas-aligned tight RGBA layer & construct LangRig part entry
+  for (let i = 0; i < validParts.length; i++) {
+    const p = validParts[i];
+    const cx = originShiftX + p.wx * scale;
+    const cy = originShiftY + p.wy * scale;
+    const sx = (p.wsx || 1) * scale;
+    const sy = (p.wsy || 1) * scale;
+
+    const fullRgba = new Uint8Array(canvasW * canvasH * 4);
+    blitTransformedRgba(fullRgba, canvasW, canvasH, p.tex.rgba, p.tex.width, p.tex.height, cx, cy, sx, sy, p.wrot);
+    const tight = cropRgbaTight(fullRgba, canvasW, canvasH);
+    if (!tight) continue;
+
+    const extMeta = extPartById.get(p.cleanId) || extPartById.get(p.name) || null;
+    const cls = extMeta
+      ? { role: extMeta.role || 'body_part', group: extMeta.group || 'body', parent: extMeta.parent || 'body', side: 'C' }
+      : classifyInochiPart(p.name, p.groupPath, { x: tight.x, y: tight.y, w: tight.width, h: tight.height }, canvasW, canvasH);
+
+    const blendMode = VALID_BLEND_MODES.includes(p.blendMode) ? p.blendMode : 'normal';
+    let clipBy = extMeta?.clipBy || null;
+    if (!clipBy && Array.isArray(p.masks) && p.masks.length > 0) {
+      const firstMask = p.masks.find((m) => m && m.source !== undefined && idByUuid.has(m.source));
+      if (firstMask) {
+        const targetId = idByUuid.get(firstMask.source);
+        if (targetId && targetId !== p.cleanId) clipBy = targetId;
+      }
+    }
+
+    const folderPath = p.groupPath ? p.groupPath.split('/').filter(Boolean) : [cls.group || 'body'];
+    psdLayers.push({
+      name: p.cleanId,
+      left: tight.x,
+      top: tight.y,
+      width: tight.width,
+      height: tight.height,
+      opacity: round2(clamp(p.opacity, 0, 1)),
+      visible: p.enabled,
+      blendMode,
+      folderPath,
+      rgba: tight.rgba,
+    });
+
+    const meshCols = /hair|tail|face|body|skirt/i.test(cls.role) ? 10 : 6;
+    const meshRows = /hair|tail|face|body|skirt/i.test(cls.role) ? 12 : 6;
+    rigParts.push({
+      id: p.cleanId,
+      psdLayer: p.cleanId,
+      role: cls.role,
+      group: cls.group,
+      parent: cls.parent,
+      z: i,
+      opacity: round2(p.opacity),
+      visible: p.enabled,
+      blendMode,
+      ...(clipBy ? { clipBy } : {}),
+      bounds: { x: tight.x, y: tight.y, w: tight.width, h: tight.height },
+      pivot: [round2(tight.x + tight.width * 0.5), round2(tight.y + tight.height * 0.5)],
+      meshCols,
+      meshRows,
+    });
+  }
+
+  // Ensure clipBy only points to surviving parts
+  const survivingIds = new Set(rigParts.map((p) => p.id));
+  for (const p of rigParts) {
+    if (p.clipBy && !survivingIds.has(p.clipBy)) {
+      delete p.clipBy;
+    }
+  }
+
+  // Infer anchors (or restore exact anchors from com.langcore.langrig extension)
+  const facePart = rigParts.find((p) => p.role === 'face_base') || rigParts.find((p) => p.parent === 'head');
+  const faceCx = facePart ? facePart.bounds.x + facePart.bounds.w * 0.5 : canvasW * 0.5;
+  const faceCy = facePart ? facePart.bounds.y + facePart.bounds.h * 0.52 : canvasH * 0.34;
+  const faceW = facePart ? facePart.bounds.w : canvasW * 0.28;
+  const faceH = facePart ? facePart.bounds.h : canvasH * 0.18;
+  const eyeLPart = rigParts.find((p) => /eye_iris_l|eye_sclera_l|eye_lash_l/i.test(p.role));
+  const eyeRPart = rigParts.find((p) => /eye_iris_r|eye_sclera_r|eye_lash_r/i.test(p.role));
+  const mouthPart = rigParts.find((p) => /mouth_/i.test(p.role));
+  const neckPart = rigParts.find((p) => p.role === 'neck');
+  const defaultAnchors = {
+    headPivot: [round2(faceCx), round2(faceCy + faceH * 0.32)],
+    neckPivot: [
+      round2(neckPart ? neckPart.bounds.x + neckPart.bounds.w * 0.5 : faceCx),
+      round2(neckPart ? neckPart.bounds.y + neckPart.bounds.h * 0.7 : faceCy + faceH * 0.55),
+    ],
+    faceCenter: [round2(faceCx), round2(faceCy)],
+    eyeLCenter: [
+      round2(eyeLPart ? eyeLPart.bounds.x + eyeLPart.bounds.w * 0.5 : faceCx + faceW * 0.22),
+      round2(eyeLPart ? eyeLPart.bounds.y + eyeLPart.bounds.h * 0.5 : faceCy - faceH * 0.05),
+    ],
+    eyeRCenter: [
+      round2(eyeRPart ? eyeRPart.bounds.x + eyeRPart.bounds.w * 0.5 : faceCx - faceW * 0.22),
+      round2(eyeRPart ? eyeRPart.bounds.y + eyeRPart.bounds.h * 0.5 : faceCy - faceH * 0.05),
+    ],
+    mouthCenter: [
+      round2(mouthPart ? mouthPart.bounds.x + mouthPart.bounds.w * 0.5 : faceCx),
+      round2(mouthPart ? mouthPart.bounds.y + mouthPart.bounds.h * 0.5 : faceCy + faceH * 0.22),
+    ],
+    bodyPivot: [round2(canvasW * 0.5), round2(canvasH * 0.72)],
+  };
+  const anchors = {
+    ...defaultAnchors,
+    ...(langRigExt?.anchors && typeof langRigExt.anchors === 'object' ? cloneJson(langRigExt.anchors) : {}),
+  };
+
+  const psdFileName = `${modelId}.psd`;
+  const psdOutPath = path.join(outDir, psdFileName);
+  const psdBuf = writePsdFromLayers({ width: canvasW, height: canvasH, layers: psdLayers });
+  fs.writeFileSync(psdOutPath, psdBuf);
+
+  const rig = {
+    format: 'langcore-rig',
+    version: '1.0.0',
+    sourcePsd: psdFileName,
+    meta: {
+      id: modelId,
+      name: modelName,
+      version: String(puppet.meta?.version || '1.0.0'),
+      sourceFormat: path.extname(inputPath).toLowerCase() === '.inp' ? 'inochi2d-inp' : 'inochi2d-inx',
+      author: String(puppet.meta?.artist || puppet.meta?.rigger || ''),
+      importedAt: new Date().toISOString(),
+    },
+    canvas: { width: canvasW, height: canvasH },
+    assets: { sourcePsd: psdFileName },
+    anchors,
+    kinematics: langRigExt?.kinematics ? cloneJson(langRigExt.kinematics) : cloneJson(DEFAULT_KINEMATICS),
+    physics: langRigExt?.physics ? cloneJson(langRigExt.physics) : cloneJson(DEFAULT_PHYSICS_SPEC),
+    parameters: cloneJson(STANDARD_LANGRIG_PARAMS),
+    expressions:
+      Array.isArray(langRigExt?.expressions) && langRigExt.expressions.length > 0
+        ? cloneJson(langRigExt.expressions)
+        : cloneJson(DEFAULT_EXPRESSIONS),
+    parts: rigParts,
+  };
+
+  const val = validateLangRig(rig);
+  if (!val.ok) {
+    throw new Error(`Imported Inochi2D rig failed LangRig validation: ${(val.errors || []).join('; ')}`);
+  }
+
+  const rigOutPath = path.join(outDir, `${modelId}.l2rig.json`);
+  fs.writeFileSync(rigOutPath, `${JSON.stringify(rig, null, 2)}\n`, 'utf8');
+
+  const report = {
+    ok: true,
+    sourceFormat: rig.meta.sourceFormat,
+    inputPath,
+    modelId,
+    modelName,
+    rigPath: rigOutPath,
+    psdPath: psdOutPath,
+    psdBytes: psdBuf.length,
+    canvas: { width: canvasW, height: canvasH },
+    summary: {
+      inochiParts: rawParts.length,
+      importedParts: rigParts.length,
+      embeddedTextures: textures.length,
+      decodedTextures: decodedTextures.size,
+      inochiParams: Array.isArray(puppet.param) ? puppet.param.length : 0,
+      inochiPhysicsNodes: physicsNodes.length,
+      restoredLangRigExtension: Boolean(langRigExt),
+      warningCount: warnings.length,
+    },
+    warnings,
+  };
+  const reportPath = path.join(outDir, `${modelId}.migration-report.json`);
+  fs.writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+  return { ...report, reportPath };
+}

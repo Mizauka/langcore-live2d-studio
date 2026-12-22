@@ -19,7 +19,7 @@ import {
   validateLangRig,
 } from './l2rig-core.mjs';
 import { importMoc3Model } from './moc3-importer.mjs';
-import { exportMoc3Model } from './moc3-exporter.mjs';
+import { exportInochiModel, importInochiModel } from './inochi-codec.mjs';
 import { importPsdModel } from './psd-importer.mjs';
 import { importSpineModel } from './spine-importer.mjs';
 
@@ -478,22 +478,41 @@ export const TOOLS = [
     },
   },
   {
-    name: 'rig_export_moc3',
+    name: 'rig_import_inochi',
     description:
-      'Export a LangRig v1 model (either the active model in running Studio or an offline .l2rig.json file) to a spec-compliant Live2D Cubism .moc3 (v3) bundle (.moc3 + .model3.json + texture atlases + .physics3.json + expressions/*.exp3.json + .cdi3.json) loadable in VTube Studio with zero proprietary Cubism SDK.',
+      'Import an open-source Inochi2D puppet/project (.inx or .inp) into a standard PSD-backed LangRig v1 model (.l2rig.json + human-editable .psd) preserving layer hierarchy, masks, blend modes, and SimplePhysics.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        inputPath: { type: 'string', description: 'Path to .inx or .inp Inochi2D file' },
+        outDir: { type: 'string', description: 'Destination directory for generated .psd, .l2rig.json, and migration report' },
+        id: { type: 'string' },
+        name: { type: 'string' },
+        height: { type: 'number' },
+        nativeCanvas: { type: 'boolean' },
+        loadInStudio: { type: 'boolean' },
+      },
+      required: ['inputPath', 'outDir'],
+    },
+  },
+  {
+    name: 'rig_export_inochi',
+    description:
+      'Export a LangRig v1 model (either the active model in running Studio or an offline .l2rig.json file) to an open BSD-2-Clause Inochi2D .inx (Inochi Creator project) or .inp (Inochi Session puppet) binary container.',
     inputSchema: {
       type: 'object',
       properties: {
         inputPath: { type: 'string', description: 'Optional offline .l2rig.json path (omit to export the currently loaded model in live Studio)' },
-        outDir: { type: 'string', description: 'Destination directory for the exported .moc3 bundle' },
+        outPath: { type: 'string', description: 'Destination .inx/.inp file path or directory' },
+        format: { type: 'string', enum: ['inx', 'inp'], description: 'Output container type: inx (Inochi Creator) or inp (Inochi Session)' },
         id: { type: 'string' },
         name: { type: 'string' },
-        atlasSize: { type: 'number', description: 'Atlas resolution in pixels (1024, 2048, or 4096; default 2048)' },
+        author: { type: 'string' },
         includePhysics: { type: 'boolean' },
-        includeExpressions: { type: 'boolean' },
-        includeCdi: { type: 'boolean' },
+        includeParams: { type: 'boolean' },
+        includeExtMeta: { type: 'boolean' },
       },
-      required: ['outDir'],
+      required: ['outPath'],
     },
   },
   {
@@ -877,21 +896,42 @@ export async function executeTool(name, args) {
       return { ok: true, status: 200, data: result };
     }
 
-    case 'rig_export_moc3': {
+    case 'rig_import_inochi': {
+      const result = importInochiModel({
+        inputPath: safeArgs.inputPath,
+        outDir: safeArgs.outDir,
+        id: safeArgs.id,
+        name: safeArgs.name,
+        height: safeArgs.height,
+        nativeCanvas: Boolean(safeArgs.nativeCanvas),
+      });
+      if (safeArgs.loadInStudio) {
+        const loaded = await callBridge('POST', '/api/rig/load', { path: result.rigPath });
+        return {
+          ok: loaded.ok,
+          status: loaded.status,
+          data: { ...result, studioLoad: loaded.data },
+        };
+      }
+      return { ok: true, status: 200, data: result };
+    }
+
+    case 'rig_export_inochi': {
       if (typeof safeArgs.inputPath === 'string' && safeArgs.inputPath.trim()) {
-        const result = exportMoc3Model({
+        const result = exportInochiModel({
           inputPath: safeArgs.inputPath.trim(),
-          outDir: safeArgs.outDir,
+          outPath: safeArgs.outPath,
+          format: safeArgs.format,
           id: safeArgs.id,
           name: safeArgs.name,
-          atlasSize: safeArgs.atlasSize,
+          author: safeArgs.author,
           includePhysics: safeArgs.includePhysics,
-          includeExpressions: safeArgs.includeExpressions,
-          includeCdi: safeArgs.includeCdi,
+          includeParams: safeArgs.includeParams,
+          includeExtMeta: safeArgs.includeExtMeta,
         });
         return { ok: true, status: 200, data: result };
       }
-      return callBridge('POST', '/api/rig/export-moc3', safeArgs);
+      return callBridge('POST', '/api/rig/export-inochi', safeArgs);
     }
 
     case 'rig_set_skeleton': {

@@ -6,7 +6,7 @@ import 'package:valance_ui/valance_ui.dart';
 
 import '../services/window_bridge.dart';
 import '../state/studio_controller.dart';
-import 'export_moc3_dialog.dart';
+import 'export_inochi_dialog.dart';
 import 'import_model_dialog.dart';
 import 'panels/expressions_panel.dart';
 import 'panels/kinematics_panel.dart';
@@ -64,8 +64,8 @@ class _StudioShellState extends State<StudioShell> {
       VlCommandItem(
         id: 'open-model',
         title: ctrl.tr(
-          '打开或导入模型 (.l2rig.json / .moc3 / Spine / .psd)',
-          'Open / Import Model (.l2rig.json / .moc3 / Spine / .psd)',
+          '打开或导入模型 (.l2rig.json / .inx / .inp / .moc3 / Spine / .psd)',
+          'Open / Import Model (.l2rig.json / .inx / .inp / .moc3 / Spine / .psd)',
         ),
         subtitle: 'Ctrl+O',
         icon: 'folder-open',
@@ -74,22 +74,22 @@ class _StudioShellState extends State<StudioShell> {
       VlCommandItem(
         id: 'import-model-dialog',
         title: ctrl.tr(
-          '导入外部模型向导与模型库 (.moc3 / .model3.json / Spine / .psd)',
-          'Import External Model & Library (.moc3 / Spine / .psd)',
+          '导入外部模型向导与模型库 (.inx / .inp / .moc3 / Spine / .psd)',
+          'Import External Model & Library (.inx / .inp / .moc3 / Spine / .psd)',
         ),
         subtitle: 'Ctrl+I',
         icon: 'layers',
         onTrigger: () => unawaited(showImportModelDialog(context)),
       ),
       VlCommandItem(
-        id: 'export-moc3',
+        id: 'export-inochi',
         title: ctrl.tr(
-          '导出为 Live2D Cubism (.moc3 / .model3.json)',
-          'Export to Live2D Cubism (.moc3 / .model3.json)',
+          '导出为 Inochi2D 开放格式 (.inx / .inp)',
+          'Export to Inochi2D Open Format (.inx / .inp)',
         ),
         subtitle: 'Ctrl+Shift+E',
         icon: 'download',
-        onTrigger: () => unawaited(showExportMoc3Dialog(context)),
+        onTrigger: () => unawaited(showExportInochiDialog(context)),
       ),
       VlCommandItem(
         id: 'reload-rig',
@@ -311,7 +311,7 @@ class _StudioShellState extends State<StudioShell> {
         const SingleActivator(LogicalKeyboardKey.keyI, control: true): () =>
             unawaited(showImportModelDialog(context)),
         const SingleActivator(LogicalKeyboardKey.keyE, control: true, shift: true): () =>
-            unawaited(showExportMoc3Dialog(context)),
+            unawaited(showExportInochiDialog(context)),
         const SingleActivator(LogicalKeyboardKey.keyR, control: true): () =>
             unawaited(ctrl.reloadRig()),
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
@@ -420,7 +420,7 @@ class _StudioShellState extends State<StudioShell> {
                 center: StageViewport(
                   onOpenCommandPalette: () => _openCommandPalette(ctrl),
                   onOpenImportDialog: () => unawaited(showImportModelDialog(context)),
-                  onOpenExportDialog: () => unawaited(showExportMoc3Dialog(context)),
+                  onOpenExportDialog: () => unawaited(showExportInochiDialog(context)),
                 ),
                 right: const RepaintBoundary(child: RightInspectorPanel()),
                 statusbar: VlStatusBar(

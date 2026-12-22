@@ -66,16 +66,17 @@ class _MockDelegate implements StudioControlDelegate {
   }
 
   @override
-  Future<Map<String, dynamic>> exportToMoc3(Map<String, dynamic> body) async {
-    final outDir = (body['outDir'] ?? '').toString();
-    actions.add('export-moc3:$outDir');
+  Future<Map<String, dynamic>> exportToInochi(Map<String, dynamic> body) async {
+    final outPath = (body['outPath'] ?? body['outDir'] ?? '').toString();
+    final fmt = (body['format'] ?? 'inx').toString();
+    actions.add('export-inochi:$fmt:$outPath');
     return {
       'ok': true,
-      'mocVersion': 3,
-      'moc3Path': '$outDir/qitide.moc3',
-      'model3Path': '$outDir/qitide.model3.json',
-      'artMeshCount': 83,
-      'selfVerified': true,
+      'format': fmt,
+      'outPath': '$outPath/qitide.$fmt',
+      'partCount': 83,
+      'textureCount': 83,
+      'paramCount': 10,
     };
   }
 
@@ -441,15 +442,15 @@ void main() {
     expect(importRes['backend'], 'native');
     expect(importRes['loaded'], isTrue);
 
-    // Export current rig to Live2D .moc3 v3 bundle
-    final (s19, exportRes) = await _httpJson('POST', '$base/api/rig/export-moc3', {
-      'outDir': '/tmp/qitide_moc3',
-      'atlasSize': 2048,
+    // Export current rig to open-source Inochi2D (.inx / .inp)
+    final (s19, exportRes) = await _httpJson('POST', '$base/api/rig/export-inochi', {
+      'outPath': '/tmp/qitide_inochi',
+      'format': 'inx',
     });
     expect(s19, 200);
     expect(exportRes['ok'], isTrue);
-    expect(exportRes['mocVersion'], 3);
-    expect(exportRes['selfVerified'], isTrue);
+    expect(exportRes['format'], 'inx');
+    expect(exportRes['partCount'], 83);
 
     // Motion playback & stackable expression toggle endpoints
     final (s20, motionRes) = await _httpJson('POST', '$base/api/rig/motion', {

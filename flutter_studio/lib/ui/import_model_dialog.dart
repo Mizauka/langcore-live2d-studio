@@ -57,8 +57,8 @@ class _ImportModelDialogState extends State<_ImportModelDialog> {
   Future<void> _browseSource(StudioController ctrl) async {
     final picked = await ctrl.pickModelFile(
       title: ctrl.tr(
-        '选择模型文件 (.moc3 / .model3.json / Spine .json / .atlas / .psd / .l2rig.json)',
-        'Select Model (.moc3 / .model3.json / Spine .json / .atlas / .psd / .l2rig.json)',
+        '选择模型文件 (.inx / .inp / .moc3 / Spine .json / .atlas / .psd / .l2rig.json)',
+        'Select Model (.inx / .inp / .moc3 / Spine .json / .atlas / .psd / .l2rig.json)',
       ),
     );
     if (picked == null || !mounted) return;
@@ -120,6 +120,7 @@ class _ImportModelDialogState extends State<_ImportModelDialog> {
 
     final bool busy = _submitting || ctrl.importingModel;
     final bool isMoc3 = _detectedFormat == ModelSourceFormat.cubismMoc3;
+    final bool isInochi = _detectedFormat == ModelSourceFormat.inochi;
     final bool isSpine = _detectedFormat == ModelSourceFormat.spine;
     final bool isLangRig = _detectedFormat == ModelSourceFormat.langRig;
     final bool needsConvert =
@@ -211,8 +212,13 @@ class _ImportModelDialogState extends State<_ImportModelDialog> {
                         children: [
                           VlBadge(
                             size: VlBadgeSize.xs,
+                            tone: isInochi ? VlTone.primary : VlTone.neutral,
+                            child: Text(ctrl.tr('Inochi2D .inx / .inp (开放标准)', 'Inochi2D .inx / .inp (Open)')),
+                          ),
+                          VlBadge(
+                            size: VlBadgeSize.xs,
                             tone: isMoc3 ? VlTone.primary : VlTone.neutral,
-                            child: Text(ctrl.tr('Live2D .moc3 / .model3.json (零DLL)', 'Live2D .moc3 / .model3.json (Zero-DLL)')),
+                            child: Text(ctrl.tr('Live2D .moc3 / .model3.json (只读迁移)', 'Live2D .moc3 / .model3.json (Read-only)')),
                           ),
                           VlBadge(
                             size: VlBadgeSize.xs,
@@ -256,8 +262,8 @@ class _ImportModelDialogState extends State<_ImportModelDialog> {
                                   child: VlInput(
                                     controller: _sourceCtrl,
                                     placeholder: ctrl.tr(
-                                      '选择或粘贴 .model3.json / .moc3 / Spine .json / .psd 路径…',
-                                      'Browse or paste .model3.json / .moc3 / Spine .json / .psd path…',
+                                      '选择或粘贴 .inx / .inp / .model3.json / .moc3 / Spine .json / .psd 路径…',
+                                      'Browse or paste .inx / .inp / .model3.json / .moc3 / Spine .json / .psd path…',
                                     ),
                                     onChanged: _onSourceChanged,
                                   ),

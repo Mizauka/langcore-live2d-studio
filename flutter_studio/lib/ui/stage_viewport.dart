@@ -130,11 +130,11 @@ class _StageViewportState extends State<StageViewport> {
                     ),
                     const SizedBox(width: 6),
                   ],
-                  if (ctrl.exportingMoc3) ...[
+                  if (ctrl.exportingInochi) ...[
                     VlBadge(
                       tone: VlTone.primary,
                       dot: true,
-                      child: Text(ctrl.tr('正在导出 .moc3…', 'Exporting .moc3…')),
+                      child: Text(ctrl.tr('正在导出 .inx…', 'Exporting .inx…')),
                     ),
                     const SizedBox(width: 6),
                   ],
@@ -167,8 +167,8 @@ class _StageViewportState extends State<StageViewport> {
                     size: VlIconButtonSize.sm,
                     tone: VlIconButtonTone.neutral,
                     tooltip: ctrl.tr(
-                      '打开或导入模型 (.l2rig.json / .moc3 / .model3.json / Spine / .psd) (Ctrl+O)',
-                      'Open or Import Model (.l2rig.json / .moc3 / Spine / .psd) (Ctrl+O)',
+                      '打开或导入模型 (.l2rig.json / .inx / .inp / .moc3 / Spine / .psd) (Ctrl+O)',
+                      'Open or Import Model (.l2rig.json / .inx / .inp / .moc3 / Spine / .psd) (Ctrl+O)',
                     ),
                     onPressed: ctrl.importingModel ? null : ctrl.openModelDialog,
                   ),
@@ -188,10 +188,10 @@ class _StageViewportState extends State<StageViewport> {
                       size: VlButtonSize.sm,
                       variant: VlButtonVariant.secondary,
                       icon: 'download',
-                      onPressed: ctrl.exportingMoc3 || ctrl.importingModel
+                      onPressed: ctrl.exportingInochi || ctrl.importingModel
                           ? null
                           : widget.onOpenExportDialog,
-                      child: Text(ctrl.tr('导出 .moc3', 'Export .moc3')),
+                      child: Text(ctrl.tr('导出 .inx', 'Export .inx')),
                     ),
                   ],
                   const SizedBox(width: 4),
@@ -360,7 +360,7 @@ class _StageViewportState extends State<StageViewport> {
                                             variant: VlButtonVariant.secondary,
                                             icon: 'layers',
                                             onPressed: widget.onOpenImportDialog,
-                                            child: Text(ctrl.tr('导入 .moc3 / Spine / .psd', 'Import .moc3 / Spine / .psd')),
+                                            child: Text(ctrl.tr('导入 .inx / .moc3 / Spine / .psd', 'Import .inx / .moc3 / Spine / .psd')),
                                           ),
                                       ],
                                     ),

@@ -14,8 +14,10 @@
   - 独立无边框 DirectComposition / SwapChain **OBS 透明纯净副窗**；
   - **纯净舞台模式**（`F11` 切换，`Esc` / `F11` 或悬停右上角退出）；
   - 内置 loopback HTTP **OBS 浏览器源**（`http://127.0.0.1:17355/obs`）。
-- **标准 PSD 模型格式（`models/qitide/`）**：
-  - 模型目录直接存放可人类编辑的多图层 Photoshop 文件（`qitide.psd`）与清单（`qitide.l2rig.json`、`head9axis.json`），零散位图在运行时自动解包缓存至 `%LOCALAPPDATA%\QiTideLangRigStudio\cache\parts\`，支持 Photoshop / CSP / Krita 保存即热重载。
+- **开放模型格式与多格式兼容**：
+  - **原生 LangRig v1（`models/qitide/`）**：直接存放人类可编辑的多图层 Photoshop 文件（`qitide.psd`）与清单（`qitide.l2rig.json`、`head9axis.json`），零散位图在运行时自动解包缓存至 `%LOCALAPPDATA%\QiTideLangRigStudio\cache\parts\`，支持 Photoshop / CSP / Krita 保存即热重载；
+  - **Inochi2D 开放标准（`.inx` / `.inp`）双向互通**：零依赖完整支持导入与导出 Inochi2D（BSD-2-Clause）容器，保留图层树、蒙版、混色模式、参数绑定与 `SimplePhysics`；
+  - **多源模型导入**：支持直接导入 Photoshop `.psd`、Spine 3.8–4.x（`.json` / `.atlas`）以及只读迁移导入已有 `.moc3` 模型（零专有 SDK）。
 - **Agent-Native CLI 与零依赖 MCP Server（`scripts/`）**：
   - 无需 `npm install`，直接通过 Node.js 原生内置模块提供完整 CLI 与 stdio MCP 控制能力。
 
@@ -70,11 +72,16 @@ npm run rig:studio -- expr happy
 npm run rig:studio -- view --fps 120
 npm run rig:studio -- obs spout on --width 1920 --height 1080
 
+# 导出为开放标准 Inochi2D (.inx / .inp) 或导入 .inx / .inp
+npm run rig:export-inx -- models/qitide/qitide.l2rig.json --out ./qitide.inx
+npm run rig:import-inx -- ./qitide.inx --out ./imported_qitide
+
 # 启动 stdio MCP Server（可供 AI Agent 直接调用）
 npm run mcp:studio
 ```
 
-## 许可协议
+## 许可协议与无关联声明
 
 - 引擎代码采用 [AGPL-3.0](LICENSE) 协议，部分底层运动学算法源自开源项目 [Misakago/langcore-live2d-studio](https://github.com/Misakago/langcore-live2d-studio)。
 - 亓月（QiTide）角色美术素材版权归原作者 **Mizauka** 所有（详见 [models/qitide/LICENSE.md](models/qitide/LICENSE.md)）。
+- **无关联声明（Non-Affiliation）**：本项目为独立开发的开放格式 2D 虚拟形象渲染与直播工作台，不含任何 Live2D Cubism SDK 专有组件或 `.moc3` 导出器，与 Live2D Inc.、Inochi2D 及 Esoteric Software 无任何官方关联或授权关系。
