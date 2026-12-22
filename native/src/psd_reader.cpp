@@ -821,29 +821,26 @@ fs::path ResolveModelPartsCacheDir(
   return GetAppPartsCacheRoot() / fs::u8path(folder);
 }
 
-bool EnsurePsdPartsCached(
+namespace {
+
+bool EnsurePsdPartsCachedImpl(
     const std::string& modelId,
-    const fs::path& psdPath,
+    const fs::path& cacheKeyPath,
+    uint64_t psdSize,
+    int64_t mtimeTicks,
+    const std::function<bool(std::vector<uint8_t>&, std::string*)>* loadPsdBytes,
     const std::vector<PsdPartRequest>& requests,
     bool forceRebuild,
     PsdCacheResult& outResult,
     std::string* outError) {
   outResult = {};
   std::error_code ec;
-  if (!fs::is_regular_file(psdPath, ec)) {
-    if (outError) *outError = "PSD_FILE_NOT_FOUND";
-    return false;
-  }
-
-  const uint64_t psdSize = fs::file_size(psdPath, ec);
-  if (ec || psdSize < 26) {
+  if (psdSize < 26) {
     if (outError) *outError = "PSD_FILE_STAT_FAILED";
     return false;
   }
-  const auto ftime = fs::last_write_time(psdPath, ec);
-  const int64_t mtimeTicks = ec ? 0 : ftime.time_since_epoch().count();
 
-  const fs::path cacheDir = ResolveModelPartsCacheDir(modelId, psdPath);
+  const fs::path cacheDir = ResolveModelPartsCacheDir(modelId, cacheKeyPath);
   const fs::path partsDir = cacheDir / L"parts";
   const fs::path metaPath = cacheDir / L"cache_meta.json";
   outResult.cacheDir = cacheDir;
@@ -908,16 +905,33 @@ bool EnsurePsdPartsCached(
     }
   }
 
-  // 2. Cache miss or PSD updated: memory-map PSD (zero heap copy) & parse layer index
+  // 2. Cache miss or PSD updated: memory-map disk PSD or invoke archive provider
   MappedReadOnlyFile mappedPsd;
-  if (!mappedPsd.Open(psdPath, outError)) {
-    return false;
+  std::vector<uint8_t> ownedPsdBytes;
+  const uint8_t* rawPsdPtr = nullptr;
+  size_t rawPsdSize = 0;
+  if (loadPsdBytes && *loadPsdBytes) {
+    if (!(*loadPsdBytes)(ownedPsdBytes, outError)) {
+      return false;
+    }
+    if (ownedPsdBytes.size() < 26) {
+      if (outError) *outError = "PSD_ARCHIVE_BUFFER_TOO_SMALL";
+      return false;
+    }
+    rawPsdPtr = ownedPsdBytes.data();
+    rawPsdSize = ownedPsdBytes.size();
+  } else {
+    if (!mappedPsd.Open(cacheKeyPath, outError)) {
+      return false;
+    }
+    rawPsdPtr = mappedPsd.data();
+    rawPsdSize = mappedPsd.size();
   }
 
   uint16_t depth = 8;
   bool isPsb = false;
   std::vector<ParsedPsdLayer> layers;
-  if (!ParsePsdLayerIndex(mappedPsd.data(), mappedPsd.size(), depth, isPsb, layers, outError)) {
+  if (!ParsePsdLayerIndex(rawPsdPtr, rawPsdSize, depth, isPsb, layers, outError)) {
     return false;
   }
 
@@ -1006,7 +1020,7 @@ bool EnsurePsdPartsCached(
       return;
     }
 
-    const uint8_t* psdPtr = mappedPsd.data();
+    const uint8_t* psdPtr = rawPsdPtr;
 
     while (!failed.load(std::memory_order_acquire)) {
       const size_t wSlot = nextWork.fetch_add(1, std::memory_order_relaxed);
@@ -1191,7 +1205,7 @@ bool EnsurePsdPartsCached(
   }
 
   // Write cache_meta.json atomically at the end so partial unpacks never produce false hits
-  const auto psdU8 = psdPath.u8string();
+  const auto psdU8 = cacheKeyPath.u8string();
   json metaOut = {
       {"formatVersion", kPsdCacheFormatVersion},
       {"modelId", modelId},
@@ -1214,6 +1228,45 @@ bool EnsurePsdPartsCached(
   outResult.extractedCount = extracted;
   outResult.croppedCount = croppedCount;
   return true;
+}
+
+}  // namespace
+
+bool EnsurePsdPartsCached(
+    const std::string& modelId,
+    const fs::path& psdPath,
+    const std::vector<PsdPartRequest>& requests,
+    bool forceRebuild,
+    PsdCacheResult& outResult,
+    std::string* outError) {
+  std::error_code ec;
+  if (!fs::is_regular_file(psdPath, ec)) {
+    if (outError) *outError = "PSD_FILE_NOT_FOUND";
+    return false;
+  }
+  const uint64_t psdSize = fs::file_size(psdPath, ec);
+  if (ec || psdSize < 26) {
+    if (outError) *outError = "PSD_FILE_STAT_FAILED";
+    return false;
+  }
+  const auto ftime = fs::last_write_time(psdPath, ec);
+  const int64_t mtimeTicks = ec ? 0 : ftime.time_since_epoch().count();
+  return EnsurePsdPartsCachedImpl(
+      modelId, psdPath, psdSize, mtimeTicks, nullptr, requests, forceRebuild, outResult, outError);
+}
+
+bool EnsurePsdPartsCachedFromProvider(
+    const std::string& modelId,
+    const fs::path& cacheKeyPath,
+    uint64_t psdSize,
+    int64_t mtimeTicks,
+    const std::function<bool(std::vector<uint8_t>&, std::string*)>& loadPsdBytes,
+    const std::vector<PsdPartRequest>& requests,
+    bool forceRebuild,
+    PsdCacheResult& outResult,
+    std::string* outError) {
+  return EnsurePsdPartsCachedImpl(
+      modelId, cacheKeyPath, psdSize, mtimeTicks, &loadPsdBytes, requests, forceRebuild, outResult, outError);
 }
 
 }  // namespace qitide

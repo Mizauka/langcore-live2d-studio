@@ -65,6 +65,7 @@ void main() {
       'postfx',
       'obs',
       'mcp',
+      'extensions',
       'perf',
       'settings',
       'expressions',
@@ -111,8 +112,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(ctrl.obs.pureObsMode, isFalse);
 
-    // Switch right inspector tabs
-    for (final tab in ['view', 'logs', 'physics']) {
+    // Switch right inspector tabs (including embedded Agent Deck in Workspace mode)
+    for (final tab in ['view', 'agent', 'logs', 'physics']) {
       ctrl.selectRightTab(tab);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -240,5 +241,56 @@ void main() {
     await tester.tap(find.text('关闭'));
     await tester.pumpAndSettle();
     expect(find.text('导出模型 · Inochi2D (.inx / .inp)'), findsNothing);
+  });
+
+  testWidgets('3-Mode Shell switches seamlessly across Stage, Workspace, and Agent with Extensions center',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final ctrl = StudioController(
+      autoStartControlServer: false,
+      prefsStore: StudioPrefsStore.memoryOnly(),
+    );
+    addTearDown(ctrl.dispose);
+
+    await tester.pumpWidget(QiTideStudioApp(controller: ctrl));
+    await tester.pumpAndSettle();
+
+    // Default Workspace mode renders Extensions tab cleanly
+    expect(ctrl.shellMode, StudioShellMode.workspace);
+    ctrl.selectLeftSection('extensions');
+    if (!ctrl.leftVisible) ctrl.toggleLeftPanel();
+    await tester.pumpAndSettle();
+    expect(find.text('扩展与插件中心'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Switch to Stage mode (compact broadcast layout + StageControlBar)
+    ctrl.setShellMode(StudioShellMode.stage);
+    await tester.pumpAndSettle();
+    expect(find.text('纯净舞台 (F11)'), findsOneWidget);
+    expect(find.text('扩展与插件中心'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    // Switch to Agent mode (Stage + AgentDashboardPanel)
+    ctrl.setShellMode(StudioShellMode.agent);
+    await tester.pumpAndSettle();
+    expect(find.text('Agent 智能体表演与编排台'), findsOneWidget);
+    expect(find.text('语义状态机'), findsOneWidget);
+    expect(find.text('事件触发路由 (弹幕 / LLM / Webhook)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Switch back to Workspace via Ctrl+2
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.digit2);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.digit2);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(ctrl.shellMode, StudioShellMode.workspace);
+    expect(tester.takeException(), isNull);
   });
 }

@@ -896,11 +896,16 @@ bool LangRigEngine::ParseRigJsonIntoManifest(
 
 bool LangRigEngine::AutoDiscoverAndLoadModel(const std::filesystem::path& explicitPath) {
   std::error_code ec;
-  if (!explicitPath.empty() && std::filesystem::is_regular_file(explicitPath, ec)) {
+  if (!explicitPath.empty() &&
+      (std::filesystem::is_regular_file(explicitPath, ec) || PackageFs::IsLangRigV2Path(explicitPath))) {
     return LoadModelFromFile(explicitPath);
   }
   std::filesystem::path cur = exeDir_;
   for (int depth = 0; depth < 8 && !cur.empty(); ++depth) {
+    const auto candV2 = cur / L"models" / L"qitide" / L"qitide.l2rig";
+    if (std::filesystem::is_regular_file(candV2, ec)) {
+      return LoadModelFromFile(std::filesystem::weakly_canonical(candV2, ec));
+    }
     const auto cand = cur / L"models" / L"qitide" / L"qitide.l2rig.json";
     if (std::filesystem::is_regular_file(cand, ec)) {
       return LoadModelFromFile(std::filesystem::weakly_canonical(cand, ec));
@@ -909,7 +914,7 @@ bool LangRigEngine::AutoDiscoverAndLoadModel(const std::filesystem::path& explic
     if (parent == cur) break;
     cur = parent;
   }
-  // Scan models/ for any *.l2rig.json across nearby ancestor directories
+  // Scan models/ for any *.l2rig or *.l2rig.json across nearby ancestor directories
   cur = exeDir_;
   for (int depth = 0; depth < 8 && !cur.empty(); ++depth) {
     const auto d = cur / L"models";
@@ -918,7 +923,8 @@ bool LangRigEngine::AutoDiscoverAndLoadModel(const std::filesystem::path& explic
         if (!entry.is_regular_file(ec)) continue;
         const auto fname = entry.path().filename().u8string();
         const std::string s(fname.begin(), fname.end());
-        if (s.size() > 11 && s.substr(s.size() - 11) == ".l2rig.json") {
+        if ((s.size() > 6 && s.substr(s.size() - 6) == ".l2rig") ||
+            (s.size() > 11 && s.substr(s.size() - 11) == ".l2rig.json")) {
           return LoadModelFromFile(entry.path());
         }
       }
@@ -1000,7 +1006,9 @@ bool LangRigEngine::CheckHotReload() {
   const bool shaderChanged = postFx_.CheckHotReload();
 
   std::error_code ec;
-  const auto curRigTime = std::filesystem::last_write_time(currentModelPath_, ec);
+  const std::filesystem::path watchedRigPath =
+      (v2PackageActive_ && !pkgFs_.IsArchive()) ? (pkgFs_.RootPath() / L"manifest.json") : currentModelPath_;
+  const auto curRigTime = std::filesystem::last_write_time(watchedRigPath, ec);
   bool rigChanged = (!ec && curRigTime != lastRigWriteTime_);
   bool h9Changed = false;
   if (!currentHead9AxisPath_.empty()) {
@@ -1014,10 +1022,9 @@ bool LangRigEngine::CheckHotReload() {
   }
   if (!rigChanged && !h9Changed && !psdChanged) return shaderChanged;
 
-  // If the artist saved the source .psd in Photoshop/CSP/Krita, re-extract to app cache & reload textures.
-  // If Photoshop is mid-write, LoadModelInternal fails cleanly and we leave lastPsdWriteTime_ unchanged to retry.
-  if (psdChanged) {
-    if (!LoadModelInternal(currentModelPath_, true, nullptr)) {
+  // For v2 packages (.l2rig ZIP or directory) or updated PSDs, reload cleanly via LoadModelInternal
+  if (psdChanged || v2PackageActive_) {
+    if (!LoadModelInternal(currentModelPath_, psdChanged, nullptr)) {
       return false;
     }
     hotReloadCount_++;

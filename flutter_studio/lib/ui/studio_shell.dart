@@ -8,7 +8,9 @@ import '../services/window_bridge.dart';
 import '../state/studio_controller.dart';
 import 'export_inochi_dialog.dart';
 import 'import_model_dialog.dart';
+import 'panels/agent_dashboard_panel.dart';
 import 'panels/expressions_panel.dart';
+import 'panels/extensions_panel.dart';
 import 'panels/kinematics_panel.dart';
 import 'panels/mcp_console_panel.dart';
 import 'panels/obs_panel.dart';
@@ -18,6 +20,7 @@ import 'panels/performance_panel.dart';
 import 'panels/postfx_panel.dart';
 import 'panels/right_inspector_panel.dart';
 import 'panels/settings_panel.dart';
+import 'panels/stage_control_bar.dart';
 import 'panels/tracking_panel.dart';
 import 'stage_viewport.dart';
 
@@ -61,6 +64,36 @@ class _StudioShellState extends State<StudioShell> {
 
   void _openCommandPalette(StudioController ctrl) {
     final items = <VlCommandItem>[
+      VlCommandItem(
+        id: 'mode-stage',
+        title: ctrl.tr('切换外壳模式：舞台模式 (Stage)', 'Switch Shell Mode: Stage'),
+        subtitle: 'Ctrl+1',
+        icon: 'monitor',
+        onTrigger: () => ctrl.setShellMode(StudioShellMode.stage),
+      ),
+      VlCommandItem(
+        id: 'mode-workspace',
+        title: ctrl.tr('切换外壳模式：工作台模式 (Workspace + Agent)', 'Switch Shell Mode: Workspace'),
+        subtitle: 'Ctrl+2',
+        icon: 'layout',
+        onTrigger: () => ctrl.setShellMode(StudioShellMode.workspace),
+      ),
+      VlCommandItem(
+        id: 'mode-agent',
+        title: ctrl.tr('切换外壳模式：智能体表演台 (Agent)', 'Switch Shell Mode: Agent'),
+        subtitle: 'Ctrl+3',
+        icon: 'sparkles',
+        onTrigger: () => ctrl.setShellMode(StudioShellMode.agent),
+      ),
+      VlCommandItem(
+        id: 'open-extensions',
+        title: ctrl.tr('打开扩展与插件中心 (plugin.json v1)', 'Open Extensions & Plugins Center'),
+        icon: 'tiles',
+        onTrigger: () {
+          ctrl.setShellMode(StudioShellMode.workspace);
+          ctrl.selectLeftSection('extensions');
+        },
+      ),
       VlCommandItem(
         id: 'open-model',
         title: ctrl.tr(
@@ -279,10 +312,53 @@ class _StudioShellState extends State<StudioShell> {
       'postfx' => const PostFxPanel(),
       'obs' => const ObsPanel(),
       'mcp' => const McpConsolePanel(),
+      'extensions' => const ExtensionsPanel(),
       'perf' => const PerformancePanel(),
       'settings' => const SettingsPanel(),
       _ => const ExpressionsPanel(),
     };
+  }
+
+  Widget _buildStatusBar(
+    StudioController ctrl,
+    bool isDark,
+    String fpsCapLabel,
+  ) {
+    final eng = ctrl.engineStatus;
+    final bool isV2 = eng.format == 'langrig/2.0' || ctrl.activeV2Session != null;
+    return VlStatusBar(
+      brand: isV2 ? 'LANGRIG v2' : 'LANGRIG v1',
+      left: [
+        Text(ctrl.shellMode.label(zh: ctrl.isZh).toUpperCase()),
+        Text(fpsCapLabel),
+        if (ctrl.obs.spoutActive) Text('Spout2: ${ctrl.obs.spoutSenderName}'),
+        if (ctrl.obs.cleanWindowOpen) Text('OBS ${ctrl.obs.width}×${ctrl.obs.height}'),
+        if (ctrl.postFx.active)
+          Text(
+            ctrl.postFx.isCustomShaderActive
+                ? 'FX: ${ctrl.postFx.customShaderName.isNotEmpty ? ctrl.postFx.customShaderName : 'HLSL'}'
+                : 'FX: ${ctrl.postFx.preset}',
+          ),
+        if (eng.hotReloadCount > 0) Text('reload #${eng.hotReloadCount}'),
+        Text(
+          ctrl.controlServer.isRunning ? 'MCP :${ctrl.controlServer.port}' : 'MCP OFF',
+        ),
+        if (ctrl.discoveredExtensions.isNotEmpty)
+          Text('EXT:${ctrl.discoveredExtensions.length}'),
+        if (ctrl.vtsStatus.connected)
+          Text(
+            ctrl.vtsStatus.receiving
+                ? 'VTS LIVE'
+                : 'VTS waiting (${ctrl.vtsStatus.iphoneIp})',
+          ),
+      ],
+      right: [
+        Text('${ctrl.tr('镜头', 'Cam')} ${(ctrl.view.zoom * 100).round()}%'),
+        Text(
+          '${isDark ? ctrl.tr('暗色', 'Dark') : ctrl.tr('亮色', 'Light')} ${ctrl.theme.activePalette.name}',
+        ),
+      ],
+    );
   }
 
   @override
@@ -316,6 +392,16 @@ class _StudioShellState extends State<StudioShell> {
             unawaited(ctrl.reloadRig()),
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
             unawaited(ctrl.saveRig()),
+        const SingleActivator(LogicalKeyboardKey.digit1, control: true): () =>
+            ctrl.setShellMode(StudioShellMode.stage),
+        const SingleActivator(LogicalKeyboardKey.digit2, control: true): () =>
+            ctrl.setShellMode(StudioShellMode.workspace),
+        const SingleActivator(LogicalKeyboardKey.digit3, control: true): () =>
+            ctrl.setShellMode(StudioShellMode.agent),
+        const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () =>
+            unawaited(ctrl.undoV2Edit()),
+        const SingleActivator(LogicalKeyboardKey.keyY, control: true): () =>
+            unawaited(ctrl.redoV2Edit()),
         const SingleActivator(LogicalKeyboardKey.digit0, control: true):
             ctrl.resetCamera,
       },
@@ -332,6 +418,49 @@ class _StudioShellState extends State<StudioShell> {
                 StageViewport(
                   onOpenCommandPalette: () => _openCommandPalette(ctrl),
                   pureObsMode: true,
+                )
+              else if (ctrl.shellMode == StudioShellMode.stage)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildTitleBar(context, ctrl, t, scale, isDark, centerPillText),
+                    Expanded(
+                      child: StageViewport(
+                        onOpenCommandPalette: () => _openCommandPalette(ctrl),
+                        onOpenImportDialog: () => unawaited(showImportModelDialog(context)),
+                        onOpenExportDialog: () => unawaited(showExportInochiDialog(context)),
+                        compactStageMode: true,
+                      ),
+                    ),
+                    const StageControlBar(),
+                    _buildStatusBar(ctrl, isDark, fpsCapLabel),
+                  ],
+                )
+              else if (ctrl.shellMode == StudioShellMode.agent)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildTitleBar(context, ctrl, t, scale, isDark, centerPillText),
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: StageViewport(
+                              onOpenCommandPalette: () => _openCommandPalette(ctrl),
+                              onOpenImportDialog: () => unawaited(showImportModelDialog(context)),
+                              onOpenExportDialog: () => unawaited(showExportInochiDialog(context)),
+                            ),
+                          ),
+                          const SizedBox(
+                            width: 392,
+                            child: RepaintBoundary(child: AgentDashboardPanel()),
+                          ),
+                        ],
+                      ),
+                    ),
+                    _buildStatusBar(ctrl, isDark, fpsCapLabel),
+                  ],
                 )
               else
                 VlWorkbenchShell(
@@ -399,6 +528,13 @@ class _StudioShellState extends State<StudioShell> {
                       title: ctrl.tr('Agent MCP 与命令行远程控制台', 'MCP & CLI Control Server'),
                       secondaryTone: true,
                     ),
+                    VlActivityItem(
+                      id: 'extensions',
+                      icon: 'tiles',
+                      label: ctrl.tr('扩展插件', 'Extensions'),
+                      title: ctrl.tr('统一插件生态 (plugin.json v1)', 'Unified Extensions Host (plugin.json v1)'),
+                      secondaryTone: ctrl.discoveredExtensions.isNotEmpty,
+                    ),
                   ],
                   bottomItems: [
                     VlActivityItem(
@@ -423,43 +559,7 @@ class _StudioShellState extends State<StudioShell> {
                   onOpenExportDialog: () => unawaited(showExportInochiDialog(context)),
                 ),
                 right: const RepaintBoundary(child: RightInspectorPanel()),
-                statusbar: VlStatusBar(
-                  brand: 'LANGRIG v1',
-                  left: [
-                    Text(fpsCapLabel),
-                    if (ctrl.obs.spoutActive)
-                      Text('Spout2: ${ctrl.obs.spoutSenderName}'),
-                    if (ctrl.obs.cleanWindowOpen)
-                      Text('OBS ${ctrl.obs.width}×${ctrl.obs.height}'),
-                    if (ctrl.postFx.active)
-                      Text(
-                        ctrl.postFx.isCustomShaderActive
-                            ? 'FX: ${ctrl.postFx.customShaderName.isNotEmpty ? ctrl.postFx.customShaderName : 'HLSL'}'
-                            : 'FX: ${ctrl.postFx.preset}',
-                      ),
-                    if (eng.hotReloadCount > 0)
-                      Text('reload #${eng.hotReloadCount}'),
-                    Text(
-                      ctrl.controlServer.isRunning
-                          ? 'MCP :${ctrl.controlServer.port}'
-                          : 'MCP OFF',
-                    ),
-                    if (ctrl.vtsStatus.connected)
-                      Text(
-                        ctrl.vtsStatus.receiving
-                            ? 'VTS LIVE'
-                            : 'VTS waiting (${ctrl.vtsStatus.iphoneIp})',
-                      ),
-                  ],
-                  right: [
-                    Text(
-                      '${ctrl.tr('镜头', 'Cam')} ${(ctrl.view.zoom * 100).round()}%',
-                    ),
-                    Text(
-                      '${isDark ? ctrl.tr('暗色', 'Dark') : ctrl.tr('亮色', 'Light')} ${ctrl.theme.activePalette.name}',
-                    ),
-                  ],
-                ),
+                statusbar: _buildStatusBar(ctrl, isDark, fpsCapLabel),
               ),
               VlToastOverlay(controller: ctrl.toast, bottomOffset: 38),
             ],
@@ -495,23 +595,89 @@ class _StudioShellState extends State<StudioShell> {
         child: VlTitleBar(
           brandName: 'QITIDE',
           brandTag: 'LANGRIG STUDIO',
-          centerText: centerPillText,
-          centerActive: ctrl.engineStatus.modelLoaded,
+          center: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              VlSegmentedControl<StudioShellMode>(
+                size: VlSegmentSize.sm,
+                surface: VlSegmentSurface.base,
+                value: ctrl.shellMode,
+                options: [
+                  VlSegmentOption(
+                    value: StudioShellMode.stage,
+                    label: ctrl.tr('舞台', 'Stage'),
+                    icon: 'monitor',
+                    tooltip: 'Ctrl+1',
+                  ),
+                  VlSegmentOption(
+                    value: StudioShellMode.workspace,
+                    label: ctrl.tr('工作台', 'Workspace'),
+                    icon: 'layout',
+                    tooltip: 'Ctrl+2',
+                  ),
+                  VlSegmentOption(
+                    value: StudioShellMode.agent,
+                    label: ctrl.tr('智能体', 'Agent'),
+                    icon: 'sparkles',
+                    tooltip: 'Ctrl+3',
+                  ),
+                ],
+                onChanged: ctrl.setShellMode,
+              ),
+              if (ctrl.engineStatus.modelLoaded) ...[
+                const SizedBox(width: 10),
+                Container(
+                  height: 26,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: ShapeDecoration(
+                    color: t.bgBase,
+                    shape: const StadiumBorder(),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: t.primary.base,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        ctrl.engineStatus.modelName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: t.textSecondary,
+                          fontSize: scale.fontXs,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
           rightPadding: hasWinControls ? 0 : scale.panePad,
           right: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              VlIconButton(
-                icon: 'curve',
-                size: VlIconButtonSize.sm,
-                tone: VlIconButtonTone.neutral,
-                active: ctrl.leftVisible && ctrl.activeLeftSection == 'perf',
-                circular: ctrl.leftVisible && ctrl.activeLeftSection == 'perf',
-                morphOnHover: true,
-                tooltip: ctrl.tr('性能监控面板', 'Performance Monitor'),
-                onPressed: () => ctrl.selectLeftSection('perf'),
-              ),
-              const SizedBox(width: 6),
+              if (ctrl.shellMode == StudioShellMode.workspace) ...[
+                VlIconButton(
+                  icon: 'curve',
+                  size: VlIconButtonSize.sm,
+                  tone: VlIconButtonTone.neutral,
+                  active: ctrl.leftVisible && ctrl.activeLeftSection == 'perf',
+                  circular: ctrl.leftVisible && ctrl.activeLeftSection == 'perf',
+                  morphOnHover: true,
+                  tooltip: ctrl.tr('性能监控面板', 'Performance Monitor'),
+                  onPressed: () => ctrl.selectLeftSection('perf'),
+                ),
+                const SizedBox(width: 6),
+              ],
               VlIconButton(
                 icon: isDark ? 'sun' : 'moon',
                 size: VlIconButtonSize.sm,
@@ -521,28 +687,30 @@ class _StudioShellState extends State<StudioShell> {
                 onPressedWithOrigin: (origin) =>
                     ctrl.theme.toggleTheme(origin: origin),
               ),
-              const SizedBox(width: 6),
-              VlIconButton(
-                icon: 'panel-left',
-                size: VlIconButtonSize.sm,
-                tone: VlIconButtonTone.primary,
-                active: ctrl.leftVisible,
-                circular: ctrl.leftVisible,
-                morphOnHover: true,
-                tooltip: ctrl.tr('切换左侧面板', 'Toggle Left Sidebar'),
-                onPressed: ctrl.toggleLeftPanel,
-              ),
-              const SizedBox(width: 6),
-              VlIconButton(
-                icon: 'panel-right',
-                size: VlIconButtonSize.sm,
-                tone: VlIconButtonTone.secondary,
-                active: ctrl.rightVisible,
-                circular: ctrl.rightVisible,
-                morphOnHover: true,
-                tooltip: ctrl.tr('切换右侧检视器', 'Toggle Right Inspector'),
-                onPressed: ctrl.toggleRightPanel,
-              ),
+              if (ctrl.shellMode == StudioShellMode.workspace) ...[
+                const SizedBox(width: 6),
+                VlIconButton(
+                  icon: 'panel-left',
+                  size: VlIconButtonSize.sm,
+                  tone: VlIconButtonTone.primary,
+                  active: ctrl.leftVisible,
+                  circular: ctrl.leftVisible,
+                  morphOnHover: true,
+                  tooltip: ctrl.tr('切换左侧面板', 'Toggle Left Sidebar'),
+                  onPressed: ctrl.toggleLeftPanel,
+                ),
+                const SizedBox(width: 6),
+                VlIconButton(
+                  icon: 'panel-right',
+                  size: VlIconButtonSize.sm,
+                  tone: VlIconButtonTone.secondary,
+                  active: ctrl.rightVisible,
+                  circular: ctrl.rightVisible,
+                  morphOnHover: true,
+                  tooltip: ctrl.tr('切换右侧检视器', 'Toggle Right Inspector'),
+                  onPressed: ctrl.toggleRightPanel,
+                ),
+              ],
               if (hasWinControls) ...[
                 const SizedBox(width: 8),
                 ValueListenableBuilder<bool>(

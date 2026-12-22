@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://langcore.dev/schemas/plugin-v1.schema.json",
+  "title": "LangRig Studio Plugin Manifest (v1)",
+  "type": "object",
+  "required": ["schema", "id", "name", "version", "capabilities"],
+  "properties": {
+    "schema": { "const": "langrig-plugin/1.0" },
+    "id": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9][a-z0-9_.-]*$" },
+    "name": { "type": "string", "minLength": 1 },
+    "nameZh": { "type": "string" },
+    "version": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "descriptionZh": { "type": "string" },
+    "author": { "type": "string" },
+    "license": { "type": "string" },
+    "homepage": { "type": "string" },
+    "minStudioVersion": { "type": "string" },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "read_model",
+          "write_output",
+          "network_local",
+          "network_internet",
+          "camera",
+          "microphone",
+          "gpu_surface"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "capabilities": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/Capability" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Option": {
+      "type": "object",
+      "required": ["key", "type"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "type": {
+          "type": "string",
+          "enum": ["bool", "select", "number", "string", "path", "color"]
+        },
+        "label": { "type": "string" },
+        "labelZh": { "type": "string" },
+        "description": { "type": "string" },
+        "descriptionZh": { "type": "string" },
+        "flag": { "type": "string" },
+        "invertBool": { "type": "boolean", "default": false },
+        "choices": { "type": "array", "items": { "type": "string" } },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "step": { "type": "number", "exclusiveMinimum": 0 },
+        "pathKind": { "type": "string", "enum": ["file", "directory"] },
+        "extensions": { "type": "array", "items": { "type": "string" } },
+        "uniformIndex": { "type": "integer", "minimum": 0, "maximum": 15 },
+        "default": {}
+      },
+      "additionalProperties": false
+    },
+    "Runtime": {
+      "type": "object",
+      "required": ["mode"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["cli-oneshot", "jsonrpc-stdio", "declarative-fx"]
+        },
+        "command": { "type": "string", "minLength": 1 },
+        "fallbackCommands": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "idFlag": { "type": "string" },
+        "nameFlag": { "type": "string" },
+        "timeoutSec": { "type": "integer", "minimum": 1, "maximum": 3600 },
+        "shader": {
+          "type": "object",
+          "properties": {
+            "stage": { "type": "string", "enum": ["postfx", "material"], "default": "postfx" },
+            "source": { "type": "string", "minLength": 1 },
+            "entry": { "type": "string", "default": "PSMain" },
+            "dxbc": { "type": "string" },
+            "spirv": { "type": "string" },
+            "msl": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Capability": {
+      "type": "object",
+      "required": ["id", "type", "runtime"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9][a-z0-9_.-]*$" },
+        "type": {
+          "type": "string",
+          "enum": [
+            "codec.import",
+            "codec.export",
+            "tracker",
+            "fx",
+            "output",
+            "agent.bridge"
+          ]
+        },
+        "name": { "type": "string" },
+        "nameZh": { "type": "string" },
+        "description": { "type": "string" },
+        "descriptionZh": { "type": "string" },
+        "fileExtensions": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^\\.[A-Za-z0-9._-]+$" }
+        },
+        "outputType": { "type": "string", "enum": ["file", "directory"] },
+        "defaultOutFolder": { "type": "string" },
+        "runtime": { "$ref": "#/$defs/Runtime" },
+        "options": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Option" }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

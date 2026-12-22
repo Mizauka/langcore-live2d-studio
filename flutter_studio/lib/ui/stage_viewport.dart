@@ -14,12 +14,14 @@ class StageViewport extends StatefulWidget {
     this.onOpenImportDialog,
     this.onOpenExportDialog,
     this.pureObsMode = false,
+    this.compactStageMode = false,
   });
 
   final VoidCallback onOpenCommandPalette;
   final VoidCallback? onOpenImportDialog;
   final VoidCallback? onOpenExportDialog;
   final bool pureObsMode;
+  final bool compactStageMode;
 
   @override
   State<StageViewport> createState() => _StageViewportState();
@@ -93,11 +95,12 @@ class _StageViewportState extends State<StageViewport> {
     };
 
     final bool pure = widget.pureObsMode;
+    final bool hideChrome = pure || widget.compactStageMode;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!pure)
+        if (!hideChrome)
           // Top Workbench Tab Bar matching ValanceFlutter
           Container(
             decoration: BoxDecoration(
@@ -424,7 +427,7 @@ class _StageViewportState extends State<StageViewport> {
           ),
         ),
 
-        if (!pure)
+        if (!hideChrome)
           // Bottom Flat Stage Controls Strip
           Container(
           padding: EdgeInsets.symmetric(horizontal: scale.panePad, vertical: 8),

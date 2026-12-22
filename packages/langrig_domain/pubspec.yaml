@@ -1,0 +1,10 @@
+name: langrig_domain
+description: Pure-Dart shared domain engine for LangRig v2 (.l2rig ZIP), Undo/Redo transactions, semantic Diff, unified plugin.json v1 Extension Host, and Agent orchestration.
+version: 2.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  path: ^1.9.1

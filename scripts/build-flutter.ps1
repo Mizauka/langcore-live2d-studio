@@ -37,6 +37,22 @@ if (Test-Path $ModelsSrc) {
   Write-Host "[flutter] Synced LangRig models/ -> $ModelsDst" -ForegroundColor Green
 }
 
+# Compile standalone zero-Node native AOT CLI & MCP executable (`langrig.exe`) alongside Studio
+$DomainDir = Join-Path $RepoRoot "packages\langrig_domain"
+$CliOut = Join-Path $RunnerDir "langrig.exe"
+if (Test-Path (Join-Path $DomainDir "bin\langrig.dart")) {
+  Push-Location $DomainDir
+  try {
+    dart pub get --offline | Out-Null
+    dart compile exe bin/langrig.dart -o $CliOut
+    if ($LASTEXITCODE -eq 0) {
+      Write-Host "[flutter] Built standalone native CLI/MCP -> $CliOut" -ForegroundColor Green
+    }
+  } finally {
+    Pop-Location
+  }
+}
+
 Write-Host "[flutter] Build succeeded: $ExePath" -ForegroundColor Green
 
 if ($Run) {

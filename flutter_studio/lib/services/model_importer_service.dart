@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:langrig_domain/langrig_domain.dart';
 import 'package:path/path.dart' as p;
 
 enum ModelSourceFormat {
@@ -21,7 +22,7 @@ enum ModelSourceFormat {
       };
 
   String label({required bool zh}) => switch (this) {
-        ModelSourceFormat.langRig => zh ? 'LangRig 原生 (.l2rig.json)' : 'LangRig Native (.l2rig.json)',
+        ModelSourceFormat.langRig => zh ? 'LangRig 原生 (.l2rig / .l2rig.json)' : 'LangRig Native (.l2rig / .l2rig.json)',
         ModelSourceFormat.inochi => zh ? 'Inochi2D 开放格式 (.inx / .inp)' : 'Inochi2D Open Puppet (.inx / .inp)',
         ModelSourceFormat.cubismMoc3 => zh ? 'Live2D Cubism (.moc3 / .model3.json)' : 'Live2D Cubism (.moc3 / .model3.json)',
         ModelSourceFormat.spine => zh ? 'Spine 骨骼动画 (.json / .atlas)' : 'Spine Skeleton (.json / .atlas)',
@@ -108,7 +109,18 @@ ModelSourceFormat detectModelFormat(String rawPath) {
   final trimmed = rawPath.trim();
   if (trimmed.isEmpty) return ModelSourceFormat.unknown;
   final lower = trimmed.toLowerCase();
-  if (lower.endsWith('.l2rig.json')) return ModelSourceFormat.langRig;
+  if (lower.endsWith('.l2rig') || lower.endsWith('.l2rig.json')) return ModelSourceFormat.langRig;
+  if (lower.endsWith('manifest.json') || FileSystemEntity.isDirectorySync(trimmed)) {
+    final manifestFile = FileSystemEntity.isDirectorySync(trimmed)
+        ? File(p.join(trimmed, 'manifest.json'))
+        : File(trimmed);
+    if (manifestFile.existsSync()) {
+      try {
+        final head = utf8.decode(manifestFile.openSync().readSync(512), allowMalformed: true);
+        if (head.contains('"langrig/2.0"')) return ModelSourceFormat.langRig;
+      } catch (_) {}
+    }
+  }
   if (lower.endsWith('.inx') || lower.endsWith('.inp')) {
     return ModelSourceFormat.inochi;
   }
@@ -533,206 +545,56 @@ class ModelImporterService {
     }
   }
 
-  /// Resolves the user-level external exporter plugin directory.
-  static String resolveUserExportersRoot() {
-    final env = Platform.environment;
-    if (Platform.isWindows) {
-      final base = (env['LOCALAPPDATA']?.trim().isNotEmpty == true)
-          ? env['LOCALAPPDATA']!.trim()
-          : (env['APPDATA']?.trim().isNotEmpty == true
-              ? env['APPDATA']!.trim()
-              : Directory.systemTemp.path);
-      return p.join(base, 'QiTideLangRigStudio', 'exporters');
-    }
-    final home = env['HOME']?.trim().isNotEmpty == true
-        ? env['HOME']!.trim()
-        : Directory.systemTemp.path;
-    return p.join(home, '.local', 'share', 'qitide_langrig_studio', 'exporters');
-  }
+  /// Resolves the user-level extensions directory via shared `langrig_domain`.
+  static String resolveUserExportersRoot() => ExtensionHost.resolveUserExtensionsRoot();
 
-  static void _collectPluginManifestsFromPath(String rawPath, Set<String> outSet) {
-    final trimmed = rawPath.trim();
-    if (trimmed.isEmpty) return;
-    final type = FileSystemEntity.typeSync(trimmed);
-    if (type == FileSystemEntityType.notFound) return;
-    if (type == FileSystemEntityType.file) {
-      if (trimmed.toLowerCase().endsWith('.json')) {
-        outSet.add(p.normalize(File(trimmed).absolute.path));
-      }
-      return;
-    }
-    if (type != FileSystemEntityType.directory) return;
-
-    final direct = File(p.join(trimmed, 'exporter.plugin.json'));
-    if (direct.existsSync()) {
-      outSet.add(p.normalize(direct.absolute.path));
-    }
-
-    try {
-      for (final entity in Directory(trimmed).listSync(followLinks: false)) {
-        if (entity is! Directory) continue;
-        final name = p.basename(entity.path);
-        if (name.startsWith('.') || name == 'node_modules' || name == 'build') {
-          continue;
-        }
-        final cand = File(p.join(entity.path, 'exporter.plugin.json'));
-        if (cand.existsSync()) {
-          outSet.add(p.normalize(cand.absolute.path));
-        }
-      }
-    } catch (_) {
-      // Ignore unreadable directories
-    }
-  }
-
-  static String? _resolvePluginExecutable(String manifestDir, String rawCommand) {
-    final trimmed = rawCommand.trim();
-    if (trimmed.isEmpty) return null;
-    if (p.isAbsolute(trimmed)) {
-      return File(trimmed).existsSync() ? trimmed : null;
-    }
-    if (trimmed.contains('/') || trimmed.contains('\\') || trimmed.startsWith('.')) {
-      final abs = p.normalize(p.join(manifestDir, trimmed));
-      return File(abs).existsSync() ? abs : null;
-    }
-    // Bare executable name on PATH (e.g. "node", "python")
-    return trimmed;
-  }
-
-  static ExternalExporterPlugin? _parsePluginManifest(String manifestPath) {
-    try {
-      final raw = jsonDecode(File(manifestPath).readAsStringSync());
-      if (raw is! Map<String, dynamic>) return null;
-      final id = (raw['id'] ?? '').toString().trim();
-      final command = (raw['command'] ?? '').toString().trim();
-      if (id.isEmpty || command.isEmpty) return null;
-
-      final manifestDir = p.dirname(manifestPath);
-      String? effectiveCmd = _resolvePluginExecutable(manifestDir, command);
-      final prefixArgs = <String>[];
-      bool available = effectiveCmd != null;
-
-      if (!available && raw['fallbackCommands'] is List) {
-        final fbList = (raw['fallbackCommands'] as List).map((e) => e.toString()).toList();
-        if (fbList.isNotEmpty) {
-          final fbCmd = _resolvePluginExecutable(manifestDir, fbList.first);
-          if (fbCmd != null) {
-            effectiveCmd = fbCmd;
-            for (final arg in fbList.skip(1)) {
-              if (arg.contains('/') ||
-                  arg.contains('\\') ||
-                  arg.endsWith('.mjs') ||
-                  arg.endsWith('.js') ||
-                  arg.endsWith('.py')) {
-                final cand = p.normalize(p.join(manifestDir, arg));
-                prefixArgs.add(File(cand).existsSync() ? cand : arg);
-              } else {
-                prefixArgs.add(arg);
-              }
-            }
-            available = true;
-          }
-        }
-      }
-
-      final options = <ExternalExporterOption>[];
-      if (raw['options'] is List) {
-        for (final item in raw['options'] as List) {
-          if (item is! Map) continue;
-          final key = (item['key'] ?? '').toString().trim();
-          final flag = (item['flag'] ?? '').toString().trim();
-          if (key.isEmpty || flag.isEmpty) continue;
-          final rawType = (item['type'] ?? 'bool').toString();
-          final type = (rawType == 'select' || rawType == 'string') ? rawType : 'bool';
-          final label = (item['label'] ?? key).toString();
-          final labelZh = (item['labelZh'] ?? label).toString();
-          final choices = item['choices'] is List
-              ? (item['choices'] as List).map((e) => e.toString()).toList()
-              : const <String>[];
-          options.add(ExternalExporterOption(
-            key: key,
-            type: type,
-            label: label,
-            labelZh: labelZh,
-            flag: flag,
-            invertBool: item['invertBool'] == true,
-            choices: choices,
-            defaultValue: item['default'],
-          ));
-        }
-      }
-
-      final name = (raw['name'] ?? id).toString().trim();
-      final nameZh = (raw['nameZh'] ?? name).toString().trim();
-      final description = (raw['description'] ?? '').toString();
-      final descriptionZh = (raw['descriptionZh'] ?? description).toString();
-      final outputType = raw['outputType'] == 'file' ? 'file' : 'directory';
-      final defaultOutFolder = (raw['defaultOutFolder'] ?? '').toString().trim().isNotEmpty
-          ? raw['defaultOutFolder'].toString().trim()
-          : 'exported_${id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_')}';
-      final args = raw['args'] is List
-          ? (raw['args'] as List).map((e) => e.toString()).toList()
-          : const <String>['--input', '{input}', '--out', '{outPath}'];
-
-      return ExternalExporterPlugin(
-        id: id,
-        name: name.isNotEmpty ? name : id,
-        nameZh: nameZh.isNotEmpty ? nameZh : name,
-        description: description,
-        descriptionZh: descriptionZh,
-        outputType: outputType,
-        defaultOutFolder: defaultOutFolder,
-        manifestPath: manifestPath,
-        manifestDir: manifestDir,
-        command: command,
-        effectiveCommand: effectiveCmd,
-        commandPrefixArgs: prefixArgs,
-        available: available,
-        args: args,
-        idFlag: (raw['idFlag'] ?? '').toString().trim(),
-        nameFlag: (raw['nameFlag'] ?? '').toString().trim(),
-        options: options,
-      );
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// Discovers locally installed external exporter plugins (`exporter.plugin.json`).
-  List<ExternalExporterPlugin> discoverExternalExporters({List<String> extraPaths = const []}) {
-    final manifestPaths = <String>{};
-
-    for (final ep in extraPaths) {
-      _collectPluginManifestsFromPath(ep, manifestPaths);
-    }
-
-    final envRaw = Platform.environment['LANGRIG_EXTERNAL_EXPORTERS'] ?? '';
-    if (envRaw.trim().isNotEmpty) {
-      final sep = Platform.isWindows ? ';' : ':';
-      for (final seg in envRaw.split(sep)) {
-        _collectPluginManifestsFromPath(seg, manifestPaths);
-      }
-    }
-
+  /// Discovers all unified `plugin.json` v1 (and legacy `exporter.plugin.json`) extensions
+  /// via the shared pure-Dart `langrig_domain` ExtensionHost.
+  List<ExtensionPluginManifest> discoverAllExtensions({List<String> extraPaths = const []}) {
     final cliScript = resolveCliScriptPath();
-    if (cliScript != null) {
-      final repoRoot = File(cliScript).parent.parent.path;
-      _collectPluginManifestsFromPath(p.join(repoRoot, 'exporters'), manifestPaths);
-      final repoParent = Directory(repoRoot).parent.path;
-      if (repoParent != repoRoot) {
-        _collectPluginManifestsFromPath(repoParent, manifestPaths);
-      }
-    }
+    final repoRoot = cliScript != null ? File(cliScript).parent.parent.path : null;
+    final host = ExtensionHost(repoRoot: repoRoot);
+    return host.discoverPlugins(extraPaths: extraPaths);
+  }
 
-    final exeDir = File(Platform.resolvedExecutable).parent.path;
-    _collectPluginManifestsFromPath(p.join(exeDir, 'exporters'), manifestPaths);
-    _collectPluginManifestsFromPath(resolveUserExportersRoot(), manifestPaths);
-
+  /// Discovers locally installed external exporter plugins (`plugin.json` codec.export or legacy `exporter.plugin.json`).
+  List<ExternalExporterPlugin> discoverExternalExporters({List<String> extraPaths = const []}) {
+    final allExt = discoverAllExtensions(extraPaths: extraPaths);
     final byId = <String, ExternalExporterPlugin>{};
-    for (final mp in manifestPaths) {
-      final parsed = _parsePluginManifest(mp);
-      if (parsed != null && !byId.containsKey(parsed.id)) {
-        byId[parsed.id] = parsed;
+    for (final pl in allExt) {
+      for (final cap in pl.capabilities) {
+        if (cap.type != 'codec.export') continue;
+        if (byId.containsKey(cap.id)) continue;
+        byId[cap.id] = ExternalExporterPlugin(
+          id: cap.id,
+          name: cap.name,
+          nameZh: cap.nameZh,
+          description: cap.description,
+          descriptionZh: cap.descriptionZh,
+          outputType: cap.outputType,
+          defaultOutFolder: cap.defaultOutFolder,
+          manifestPath: pl.manifestPath,
+          manifestDir: pl.manifestDir,
+          command: cap.command,
+          effectiveCommand: cap.effectiveCommand,
+          commandPrefixArgs: cap.commandPrefixArgs,
+          available: cap.available,
+          args: cap.args,
+          idFlag: cap.idFlag,
+          nameFlag: cap.nameFlag,
+          options: cap.options
+              .map((o) => ExternalExporterOption(
+                    key: o.key,
+                    type: o.type,
+                    label: o.label,
+                    labelZh: o.labelZh,
+                    flag: o.flag,
+                    invertBool: o.invertBool,
+                    choices: o.choices,
+                    defaultValue: o.defaultValue,
+                  ))
+              .toList(),
+        );
       }
     }
     final list = byId.values.toList()..sort((a, b) => a.id.compareTo(b.id));

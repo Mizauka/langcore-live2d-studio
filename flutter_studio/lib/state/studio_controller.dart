@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
+import 'package:langrig_domain/langrig_domain.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:valance_ui/valance_ui.dart';
 
@@ -13,6 +14,20 @@ import '../services/model_importer_service.dart';
 import '../services/studio_control_server.dart';
 import '../services/studio_prefs_store.dart';
 import '../services/window_bridge.dart';
+
+enum StudioShellMode {
+  stage,
+  workspace,
+  agent;
+
+  String get id => name;
+
+  String label({required bool zh}) => switch (this) {
+        StudioShellMode.stage => zh ? '舞台' : 'Stage',
+        StudioShellMode.workspace => zh ? '工作台' : 'Workspace',
+        StudioShellMode.agent => zh ? '智能体' : 'Agent',
+      };
+}
 
 class StudioController extends ChangeNotifier implements StudioControlDelegate {
   StudioController({
@@ -52,13 +67,19 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
   late final StudioControlServer controlServer;
   final GlobalKey uiBoundaryKey = GlobalKey();
 
-  // Workbench layout state
+  // Workbench & 3-Mode Shell state (Stage / Workspace+Agent / Agent)
+  StudioShellMode shellMode = StudioShellMode.workspace;
   String activeLeftSection = 'expressions';
   String activeRightTab = 'physics';
   bool leftVisible = true;
   bool rightVisible = true;
   double leftWidth = 308;
   double rightWidth = 296;
+
+  // Shared Pure-Dart Domain Services (ExtensionHost, AgentOrchestrator, V2 Document Session)
+  final AgentOrchestrator agentOrchestrator = AgentOrchestrator();
+  List<ExtensionPluginManifest> discoveredExtensions = const [];
+  RigDocumentSession? activeV2Session;
 
   // Native GPU texture & status
   int? textureId;
@@ -278,6 +299,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     );
 
     await _loadPrefs();
+    discoveredExtensions = importer.discoverAllExtensions();
 
     if (WindowBridge.isSupported) {
       WindowBridge.ensureInitialized();
@@ -459,6 +481,7 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
         ..clear()
         ..addAll(createModelDefaultParamsMap());
     }
+    syncV2DocumentSession(engineStatus.modelPath);
     notifyListeners();
   }
 
@@ -1436,6 +1459,9 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
     return {
       'studio': 'QiTide Flutter Studio (Valance UI + C++20 D3D11)',
       'engineReady': engineReady,
+      'shellMode': shellMode.id,
+      'extensionCount': discoveredExtensions.length,
+      'v2SessionOpen': activeV2Session != null,
       'semanticState': semanticState,
       'activeExpression': activeExpression,
       'engine': engineStatus.toJson(),
@@ -1461,6 +1487,9 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
         'parameterCount': engineStatus.parameterCount,
         'nativeD3D11': true,
         'langRigV1': true,
+        'langRigV2': true,
+        'threeModeShell': true,
+        'unifiedPluginHost': true,
         'spineSkeleton': true,
         'postFx': true,
         'customHlslShaders': true,
@@ -1627,6 +1656,155 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
 
   List<ExternalExporterPlugin> discoverExternalExporters() {
     return importer.discoverExternalExporters();
+  }
+
+  void setShellMode(StudioShellMode next) {
+    if (shellMode == next) return;
+    shellMode = next;
+    if (next == StudioShellMode.workspace) {
+      refreshExtensions();
+    } else if (next == StudioShellMode.agent) {
+      refreshExtensions();
+    }
+    notifyListeners();
+  }
+
+  void refreshExtensions() {
+    discoveredExtensions = importer.discoverAllExtensions();
+    notifyListeners();
+  }
+
+  void syncV2DocumentSession(String modelPath) {
+    final trimmed = modelPath.trim();
+    if (trimmed.isEmpty) {
+      activeV2Session = null;
+      return;
+    }
+    try {
+      final lower = trimmed.toLowerCase();
+      if (lower.endsWith('.l2rig') ||
+          lower.endsWith('manifest.json') ||
+          FileSystemEntity.isDirectorySync(trimmed)) {
+        activeV2Session = RigDocumentSession.open(trimmed);
+      } else {
+        activeV2Session = null;
+      }
+    } catch (_) {
+      activeV2Session = null;
+    }
+  }
+
+  Future<void> triggerAgentEvent(String eventType) async {
+    final matches = agentOrchestrator.matchEvent(eventType);
+    if (matches.isEmpty) {
+      toast.show(
+        tr('没有启用的触发规则匹配事件：$eventType', 'No active trigger matched: $eventType'),
+        tone: VlToastTone.info,
+      );
+      return;
+    }
+    for (final rule in matches) {
+      agentOrchestrator.recordActivity(
+        source: 'trigger',
+        kind: 'perform',
+        summary: 'Fired rule "${rule.id}" ($eventType)',
+      );
+      if (rule.expression != null && rule.expression!.isNotEmpty) {
+        await setExpressionById(rule.expression!);
+      }
+      if (rule.speechTemplate.isNotEmpty) {
+        await simulateAgentSpeech(rule.speechTemplate, expression: rule.expression);
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<void> simulateAgentSpeech(String text, {String? expression}) async {
+    final clean = text.trim();
+    if (clean.isEmpty && (expression == null || expression.isEmpty)) return;
+    agentOrchestrator.setSemanticState(clean.isNotEmpty ? 'speaking' : 'working', source: 'workspace');
+    semanticState = agentOrchestrator.semanticState;
+    if (expression != null && expression.isNotEmpty) {
+      await setExpressionById(expression);
+    }
+    // Brief local lip-sync animation pulse when triggered directly in UI
+    if (clean.isNotEmpty) {
+      unawaited(Future<void>(() async {
+        for (int i = 0; i < 10; i++) {
+          final amp = (i % 2 == 0) ? 0.72 : 0.24;
+          await applyParamsPatch({'ParamMouthOpenY': amp, 'ParamMouthForm': 0.3});
+          await Future<void>.delayed(const Duration(milliseconds: 110));
+        }
+        await applyParamsPatch({'ParamMouthOpenY': 0.0});
+        agentOrchestrator.setSemanticState('idle', source: 'workspace');
+        semanticState = 'idle';
+        notifyListeners();
+      }));
+    }
+    notifyListeners();
+  }
+
+  Future<void> undoV2Edit() async {
+    final sess = activeV2Session;
+    if (sess == null || !sess.canUndo) return;
+    final tx = sess.undo();
+    if (tx != null) {
+      agentOrchestrator.recordActivity(
+        source: 'workspace',
+        kind: 'undo',
+        summary: 'Undo: ${tx.label}',
+      );
+      toast.show(tr('已撤销：${tx.label}', 'Undone: ${tx.label}'), tone: VlToastTone.info);
+      notifyListeners();
+    }
+  }
+
+  Future<void> redoV2Edit() async {
+    final sess = activeV2Session;
+    if (sess == null || !sess.canRedo) return;
+    final tx = sess.redo();
+    if (tx != null) {
+      agentOrchestrator.recordActivity(
+        source: 'workspace',
+        kind: 'undo',
+        summary: 'Redo: ${tx.label}',
+      );
+      toast.show(tr('已重做：${tx.label}', 'Redone: ${tx.label}'), tone: VlToastTone.info);
+      notifyListeners();
+    }
+  }
+
+  Future<void> approveAgentProposal(String proposalId) async {
+    final sess = activeV2Session;
+    if (sess == null) return;
+    final tx = sess.approveProposal(proposalId);
+    if (tx != null) {
+      agentOrchestrator.recordActivity(
+        source: 'agent',
+        kind: 'proposal',
+        summary: 'Approved proposal: ${tx.label}',
+      );
+      toast.show(tr('已采纳 Agent 修改：${tx.label}', 'Approved Agent edit: ${tx.label}'), tone: VlToastTone.success);
+      notifyListeners();
+    }
+  }
+
+  void rejectAgentProposal(String proposalId) {
+    final sess = activeV2Session;
+    if (sess == null) return;
+    if (sess.rejectProposal(proposalId)) {
+      agentOrchestrator.recordActivity(
+        source: 'workspace',
+        kind: 'proposal',
+        summary: 'Rejected proposal $proposalId',
+      );
+      notifyListeners();
+    }
+  }
+
+  void toggleAgentTrigger(String id, bool enabled) {
+    agentOrchestrator.toggleTrigger(id, enabled);
+    notifyListeners();
   }
 
   @override
@@ -1961,6 +2139,18 @@ class StudioController extends ChangeNotifier implements StudioControlDelegate {
       if (tab.isNotEmpty) {
         activeRightTab = tab;
         rightVisible = true;
+      }
+    }
+    final modeRaw = (patch['shellMode'] ?? patch['mode'])?.toString().trim().toLowerCase();
+    if (modeRaw != null && modeRaw.isNotEmpty) {
+      for (final m in StudioShellMode.values) {
+        if (m.name == modeRaw) {
+          shellMode = m;
+          if (m != StudioShellMode.stage) {
+            discoveredExtensions = importer.discoverAllExtensions();
+          }
+          break;
+        }
       }
     }
     await syncViewToEngine();
