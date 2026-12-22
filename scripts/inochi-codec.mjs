@@ -371,6 +371,82 @@ function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 
+export function premultiplyRgba(rgba) {
+  const out = new Uint8Array(rgba.length);
+  for (let i = 0; i < rgba.length; i += 4) {
+    const a = rgba[i + 3];
+    if (a === 0) {
+      out[i] = 0;
+      out[i + 1] = 0;
+      out[i + 2] = 0;
+      out[i + 3] = 0;
+    } else if (a === 255) {
+      out[i] = rgba[i];
+      out[i + 1] = rgba[i + 1];
+      out[i + 2] = rgba[i + 2];
+      out[i + 3] = 255;
+    } else {
+      out[i] = Math.round((rgba[i] * a) / 255);
+      out[i + 1] = Math.round((rgba[i + 1] * a) / 255);
+      out[i + 2] = Math.round((rgba[i + 2] * a) / 255);
+      out[i + 3] = a;
+    }
+  }
+  return out;
+}
+
+export function unpremultiplyRgba(rgba) {
+  const out = new Uint8Array(rgba.length);
+  for (let i = 0; i < rgba.length; i += 4) {
+    const a = rgba[i + 3];
+    if (a === 0) {
+      out[i] = 0;
+      out[i + 1] = 0;
+      out[i + 2] = 0;
+      out[i + 3] = 0;
+    } else if (a === 255) {
+      out[i] = rgba[i];
+      out[i + 1] = rgba[i + 1];
+      out[i + 2] = rgba[i + 2];
+      out[i + 3] = 255;
+    } else {
+      out[i] = Math.min(255, Math.round((rgba[i] * 255) / a));
+      out[i + 1] = Math.min(255, Math.round((rgba[i + 1] * 255) / a));
+      out[i + 2] = Math.min(255, Math.round((rgba[i + 2] * 255) / a));
+      out[i + 3] = a;
+    }
+  }
+  return out;
+}
+
+function smoothStep01(edge0, edge1, x) {
+  if (Math.abs(edge1 - edge0) < 1e-6) return x >= edge1 ? 1 : 0;
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function evalAxisAngleOpacity(axisRule, angleDeg) {
+  if (!axisRule || typeof axisRule !== 'object') return 1;
+  let factor = 1;
+  if (typeof axisRule.fadeInStart === 'number' && typeof axisRule.fadeInEnd === 'number') {
+    factor *= smoothStep01(axisRule.fadeInStart, axisRule.fadeInEnd, angleDeg);
+  }
+  if (typeof axisRule.fadeOutStart === 'number' && typeof axisRule.fadeOutEnd === 'number') {
+    factor *= 1 - smoothStep01(axisRule.fadeOutStart, axisRule.fadeOutEnd, angleDeg);
+  }
+  const minOp = typeof axisRule.minOpacity === 'number' ? axisRule.minOpacity : 0;
+  const maxOp = typeof axisRule.maxOpacity === 'number' ? axisRule.maxOpacity : 1;
+  return clamp(minOp + (maxOp - minOp) * factor, 0, 1);
+}
+
+function evaluatePartAngleOpacity(rule, angleXDeg, angleYDeg) {
+  if (!rule || typeof rule !== 'object') return 1;
+  let mult = 1;
+  if (rule.x) mult *= evalAxisAngleOpacity(rule.x, angleXDeg);
+  if (rule.y) mult *= evalAxisAngleOpacity(rule.y, angleYDeg);
+  return clamp(mult, 0, 1);
+}
+
 function cropRgbaTight(rgba, width, height) {
   let minX = width;
   let minY = height;
@@ -619,7 +695,18 @@ function build1DParam({ uuid, name, min = -1, max = 1, def = 0, axisPoints = [0,
   };
 }
 
-function build2DParam({ uuid, name, min = [-1, -1], max = [1, 1], def = [0, 0], bindings = [] }) {
+function build2DParam({
+  uuid,
+  name,
+  min = [-1, -1],
+  max = [1, 1],
+  def = [0, 0],
+  axisPoints = [
+    [0, 0.5, 1],
+    [0, 0.5, 1],
+  ],
+  bindings = [],
+}) {
   return {
     uuid,
     name,
@@ -627,10 +714,7 @@ function build2DParam({ uuid, name, min = [-1, -1], max = [1, 1], def = [0, 0], 
     min,
     max,
     defaults: def,
-    axis_points: [
-      [0, 0.5, 1],
-      [0, 0.5, 1],
-    ],
+    axis_points: axisPoints,
     merge_mode: 'Additive',
     bindings,
   };
@@ -770,6 +854,17 @@ export function exportInochiModel(options) {
     'TWINTAIL',
   ]);
 
+  const DEFAULT_HIDDEN_ROLES = new Set([
+    'EYE_CLOSED',
+    'EYE_STARRY',
+    'MOUTH_CAVITY',
+    'MOUTH_TONGUE',
+    'MOUTH_POUT',
+    'MOUTH_TONGUE_OUT',
+    'MOUTH_TEETH',
+  ]);
+  const includeParams = options.includeParams !== false;
+
   for (let i = 0; i < totalParts; i++) {
     const part = orderedParts[i];
     const layerName = part.layer || part.psdLayer || part.id;
@@ -780,8 +875,11 @@ export function exportInochiModel(options) {
     const tight = cropRgbaTight(layer.rgba, layer.width, layer.height);
     if (!tight) continue;
 
+    // Inochi2D stores premultiplied RGBA inside .inx/.inp textures and renders with
+    // glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA) without premultiplying on load.
     const texIdx = textures.length;
-    const pngBuf = encodePngRgba(tight.rgba, tight.width, tight.height);
+    const premulRgba = premultiplyRgba(tight.rgba);
+    const pngBuf = encodePngRgba(premulRgba, tight.width, tight.height);
     textures.push({ index: texIdx, encoding: INOCHI_TEX_PNG, data: pngBuf });
 
     // World center in Inochi2D center-origin Y-down coordinates
@@ -846,11 +944,27 @@ export function exportInochiModel(options) {
     const gridCols = /hair|tail|face|body|skirt|apron/i.test(part.role || part.id) ? 4 : 2;
     const gridRows = /hair|tail|face|body|skirt|apron/i.test(part.role || part.id) ? 4 : 2;
 
+    const isStateHiddenRole = DEFAULT_HIDDEN_ROLES.has(roleUpper);
+    const neutralAngleOp = part.angleOpacity ? evaluatePartAngleOpacity(part.angleOpacity, 0, 0) : 1;
+    // Inochi2D multiplies `part.opacity * offsetOpacity`, so parameter-controlled
+    // expression layers (like mouth_tongue_out) need base opacity 1.0 when params
+    // are exported, while defaulting to offsetOpacity=0 via their parameter binding.
+    const rawOpacity = clamp(Number(part.opacity ?? 1.0), 0, 1);
+    let nodeOpacity = round2(rawOpacity);
+    let nodeEnabled = part.visible !== false;
+    if (includeParams) {
+      if (isStateHiddenRole && nodeOpacity <= 0.001) {
+        nodeOpacity = 1.0;
+      }
+    } else if (isStateHiddenRole || neutralAngleOp <= 0.01) {
+      nodeEnabled = false;
+    }
+
     const partNode = {
       uuid,
       name: part.id,
       type: 'Part',
-      enabled: part.visible !== false,
+      enabled: nodeEnabled,
       zsort,
       transform: {
         trans: [localX, localY, 0],
@@ -862,8 +976,8 @@ export function exportInochiModel(options) {
       blend_mode: blendMode,
       tint: [1, 1, 1],
       screenTint: [0, 0, 0],
-      mask_threshold: 0.5,
-      opacity: round2(part.opacity ?? 1.0),
+      mask_threshold: 0.15,
+      opacity: nodeOpacity,
       ...(masks.length > 0 ? { masks } : {}),
       mesh: buildGridMesh(tight.width, tight.height, gridCols, gridRows),
     };
@@ -878,14 +992,15 @@ export function exportInochiModel(options) {
     });
   }
 
-  // Optional SimplePhysics nodes attached to hair/tail
+  // Optional SimplePhysics nodes placed on parent (Head / Body) rather than inside the driven
+  // Hair / Tail group so physics drivers never feed back into their own anchor.
   const includePhysics = options.includePhysics !== false;
   const hairParamUuid = allocUuid('param:Hair::Sway');
   const tailParamUuid = allocUuid('param:Tail::Sway');
   const earParamUuid = allocUuid('param:Ear::Twitch');
 
   if (includePhysics && hairChildren.length > 0) {
-    hairChildren.push({
+    headChildren.push({
       uuid: allocUuid('phys:hair_sway'),
       name: 'Hair Physics',
       type: 'SimplePhysics',
@@ -907,7 +1022,7 @@ export function exportInochiModel(options) {
   }
 
   if (includePhysics && tailChildren.length > 0) {
-    tailChildren.push({
+    bodyChildren.push({
       uuid: allocUuid('phys:tail_sway'),
       name: 'Tail Physics',
       type: 'SimplePhysics',
@@ -1012,9 +1127,9 @@ export function exportInochiModel(options) {
     children: [bodyNode],
   };
 
-  // Standard Inochi2D parameter bindings derived from LangRig kinematics
+  // Standard Inochi2D parameter bindings derived from LangRig kinematics & expression roles
   const params = [];
-  if (options.includeParams !== false) {
+  if (includeParams) {
     const k = rig.kinematics || DEFAULT_KINEMATICS;
     const headShiftX = round2((k.headYawShiftPx ?? 24) * 0.9);
     const headShiftY = round2((k.headPitchShiftPx ?? 18) * 0.9);
@@ -1028,32 +1143,36 @@ export function exportInochiModel(options) {
       [true, true, true],
     ];
 
+    const angleOpacityParts = exportedPartMeta.filter((p) => p.angleOpacity && typeof p.angleOpacity === 'object');
+    const headAxisX = angleOpacityParts.length > 0 ? [0, 0.25, 0.4, 0.5, 0.6, 0.75, 1] : [0, 0.5, 1];
+    const headAxisY = [0, 0.5, 1];
+    const headIsSet = headAxisX.map(() => headAxisY.map(() => true));
+    const headTxValues = headAxisX.map((ax) => {
+      const tx = round2((-1 + ax * 2) * headShiftX);
+      return headAxisY.map(() => tx);
+    });
+    const headTyValues = headAxisX.map(() => headAxisY.map((ay) => round2((1 - ay * 2) * headShiftY)));
+    const headBindings = [
+      makeTransformBinding(headNodeUuid, 'transform.t.x', headTxValues, headIsSet),
+      makeTransformBinding(headNodeUuid, 'transform.t.y', headTyValues, headIsSet),
+    ];
+    for (const part of angleOpacityParts) {
+      const opMatrix = headAxisX.map((ax) => {
+        const angleXDeg = (-1 + ax * 2) * 30;
+        return headAxisY.map((ay) => {
+          const angleYDeg = (-1 + ay * 2) * 30;
+          return round2(evaluatePartAngleOpacity(part.angleOpacity, angleXDeg, angleYDeg));
+        });
+      });
+      headBindings.push(makeTransformBinding(part.uuid, 'opacity', opMatrix, headIsSet));
+    }
+
     params.push(
       build2DParam({
         uuid: allocUuid('param:Head::Yaw-Pitch'),
         name: 'Head:: Yaw-Pitch',
-        bindings: [
-          makeTransformBinding(
-            headNodeUuid,
-            'transform.t.x',
-            [
-              [-headShiftX, -headShiftX, -headShiftX],
-              [0, 0, 0],
-              [headShiftX, headShiftX, headShiftX],
-            ],
-            isSet3x3
-          ),
-          makeTransformBinding(
-            headNodeUuid,
-            'transform.t.y',
-            [
-              [headShiftY, 0, -headShiftY],
-              [headShiftY, 0, -headShiftY],
-              [headShiftY, 0, -headShiftY],
-            ],
-            isSet3x3
-          ),
-        ],
+        axisPoints: [headAxisX, headAxisY],
+        bindings: headBindings,
       }),
       build1DParam({
         uuid: allocUuid('param:Head::Roll'),
@@ -1083,10 +1202,53 @@ export function exportInochiModel(options) {
       })
     );
 
-    // Eye blink & gaze bindings
-    const eyeLUuids = exportedPartMeta.filter((p) => /eye.*_l|eye_l/i.test(p.id) || /eye.*_l/i.test(p.role)).map((p) => p.uuid);
-    const eyeRUuids = exportedPartMeta.filter((p) => /eye.*_r|eye_r/i.test(p.id) || /eye.*_r/i.test(p.role)).map((p) => p.uuid);
-    const irisUuids = exportedPartMeta.filter((p) => /iris|pupil/i.test(p.id) || /iris/i.test(p.role)).map((p) => p.uuid);
+    // Eye blink, gaze, and starry expression bindings (strictly separating open vs closed vs starry)
+    const isLeftSide = (p) => /(?:^|_)l(?:$|_)/i.test(p.id) || String(p.side || '').toUpperCase() === 'L';
+    const isRightSide = (p) => /(?:^|_)r(?:$|_)/i.test(p.id) || String(p.side || '').toUpperCase() === 'R';
+    const OPEN_EYE_ROLES = new Set([
+      'EYE_SCLERA',
+      'EYE_IRIS',
+      'EYE_PUPIL',
+      'EYE_HIGHLIGHT_MAIN',
+      'EYE_HIGHLIGHT_SUB',
+      'EYE_LASHES_UPPER',
+      'EYE_LASHES_LOWER',
+      'EYE_GENERIC',
+    ]);
+
+    const eyeLOpenUuids = exportedPartMeta
+      .filter((p) => OPEN_EYE_ROLES.has(String(p.role || '').toUpperCase()) && isLeftSide(p))
+      .map((p) => p.uuid);
+    const eyeROpenUuids = exportedPartMeta
+      .filter((p) => OPEN_EYE_ROLES.has(String(p.role || '').toUpperCase()) && isRightSide(p))
+      .map((p) => p.uuid);
+    const eyeLClosedUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'EYE_CLOSED' && isLeftSide(p))
+      .map((p) => p.uuid);
+    const eyeRClosedUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'EYE_CLOSED' && isRightSide(p))
+      .map((p) => p.uuid);
+    const eyeLCreaseUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'EYE_CREASE' && isLeftSide(p))
+      .map((p) => p.uuid);
+    const eyeRCreaseUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'EYE_CREASE' && isRightSide(p))
+      .map((p) => p.uuid);
+    const eyeLStarryUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'EYE_STARRY' && isLeftSide(p))
+      .map((p) => p.uuid);
+    const eyeRStarryUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'EYE_STARRY' && isRightSide(p))
+      .map((p) => p.uuid);
+    const eyeStarryUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'EYE_STARRY')
+      .map((p) => p.uuid);
+    const irisUuids = exportedPartMeta
+      .filter((p) => {
+        const r = String(p.role || '').toUpperCase();
+        return r === 'EYE_IRIS' || r === 'EYE_PUPIL' || r === 'EYE_HIGHLIGHT_MAIN' || r === 'EYE_HIGHLIGHT_SUB' || r === 'EYE_STARRY';
+      })
+      .map((p) => p.uuid);
 
     params.push(
       build1DParam({
@@ -1095,8 +1257,16 @@ export function exportInochiModel(options) {
         min: 0,
         max: 1,
         def: 1,
-        axisPoints: [0, 1],
-        bindings: eyeLUuids.map((u) => make1DTransformBinding(u, 'transform.s.y', [0.08, 1.0])),
+        axisPoints: [0, 0.18, 1],
+        bindings: [
+          ...eyeLOpenUuids.flatMap((u) => [
+            make1DTransformBinding(u, 'transform.s.y', [0.08, 0.28, 1.0]),
+            make1DTransformBinding(u, 'opacity', [0.0, 1.0, 1.0]),
+          ]),
+          ...eyeLClosedUuids.map((u) => make1DTransformBinding(u, 'opacity', [1.0, 0.0, 0.0])),
+          ...eyeLCreaseUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.35, 1.0, 1.0])),
+          ...eyeLStarryUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.0, 1.0, 1.0])),
+        ],
       }),
       build1DParam({
         uuid: allocUuid('param:Eye::Right::Blink'),
@@ -1104,8 +1274,16 @@ export function exportInochiModel(options) {
         min: 0,
         max: 1,
         def: 1,
-        axisPoints: [0, 1],
-        bindings: eyeRUuids.map((u) => make1DTransformBinding(u, 'transform.s.y', [0.08, 1.0])),
+        axisPoints: [0, 0.18, 1],
+        bindings: [
+          ...eyeROpenUuids.flatMap((u) => [
+            make1DTransformBinding(u, 'transform.s.y', [0.08, 0.28, 1.0]),
+            make1DTransformBinding(u, 'opacity', [0.0, 1.0, 1.0]),
+          ]),
+          ...eyeRClosedUuids.map((u) => make1DTransformBinding(u, 'opacity', [1.0, 0.0, 0.0])),
+          ...eyeRCreaseUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.35, 1.0, 1.0])),
+          ...eyeRStarryUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.0, 1.0, 1.0])),
+        ],
       }),
       build2DParam({
         uuid: allocUuid('param:Eye::Gaze'),
@@ -1135,8 +1313,37 @@ export function exportInochiModel(options) {
       })
     );
 
-    // Mouth Open binding
-    const mouthOpenUuids = exportedPartMeta.filter((p) => /mouth.*open|mouth_cavity|mouth_lip/i.test(p.id)).map((p) => p.uuid);
+    if (eyeStarryUuids.length > 0) {
+      params.push(
+        build1DParam({
+          uuid: allocUuid('param:Eye::Starry'),
+          name: 'Eye:: Starry',
+          min: 0,
+          max: 1,
+          def: 0,
+          axisPoints: [0, 1],
+          bindings: eyeStarryUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.0, 1.0])),
+        })
+      );
+    }
+
+    // Mouth Open, Pout, and Tongue Out bindings (cross-fading closed vs open/pout/tongue)
+    const mouthClosedUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'MOUTH_CLOSED')
+      .map((p) => p.uuid);
+    const mouthOpenUuids = exportedPartMeta
+      .filter((p) => {
+        const r = String(p.role || '').toUpperCase();
+        return r === 'MOUTH_CAVITY' || r === 'MOUTH_TONGUE' || r === 'MOUTH_TEETH';
+      })
+      .map((p) => p.uuid);
+    const mouthPoutUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'MOUTH_POUT')
+      .map((p) => p.uuid);
+    const mouthTongueOutUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'MOUTH_TONGUE_OUT')
+      .map((p) => p.uuid);
+
     params.push(
       build1DParam({
         uuid: allocUuid('param:Mouth::Open'),
@@ -1144,10 +1351,76 @@ export function exportInochiModel(options) {
         min: 0,
         max: 1,
         def: 0,
-        axisPoints: [0, 1],
-        bindings: mouthOpenUuids.map((u) => make1DTransformBinding(u, 'transform.s.y', [0.05, 1.0])),
+        axisPoints: [0, 0.12, 1],
+        bindings: [
+          ...mouthClosedUuids.map((u) => make1DTransformBinding(u, 'opacity', [1.0, 0.0, 0.0])),
+          ...mouthOpenUuids.flatMap((u) => [
+            make1DTransformBinding(u, 'opacity', [0.0, 1.0, 1.0]),
+            make1DTransformBinding(u, 'transform.s.y', [0.18, 0.35, 1.0]),
+          ]),
+        ],
       })
     );
+
+    if (mouthPoutUuids.length > 0) {
+      params.push(
+        build1DParam({
+          uuid: allocUuid('param:Mouth::Pout'),
+          name: 'Mouth:: Pout',
+          min: 0,
+          max: 1,
+          def: 0,
+          axisPoints: [0, 1],
+          bindings: [
+            ...mouthPoutUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.0, 1.0])),
+            ...mouthClosedUuids.map((u) => make1DTransformBinding(u, 'opacity', [1.0, 0.0])),
+            ...mouthOpenUuids.map((u) => make1DTransformBinding(u, 'opacity', [1.0, 0.0])),
+          ],
+        })
+      );
+    }
+
+    if (mouthTongueOutUuids.length > 0) {
+      params.push(
+        build1DParam({
+          uuid: allocUuid('param:Mouth::Tongue'),
+          name: 'Mouth:: Tongue',
+          min: 0,
+          max: 1,
+          def: 0,
+          axisPoints: [0, 1],
+          bindings: [
+            ...mouthTongueOutUuids.map((u) => make1DTransformBinding(u, 'opacity', [0.0, 1.0])),
+            ...mouthClosedUuids.map((u) => make1DTransformBinding(u, 'opacity', [1.0, 0.0])),
+          ],
+        })
+      );
+    }
+
+    const browLUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'BROW' && isLeftSide(p))
+      .map((p) => p.uuid);
+    const browRUuids = exportedPartMeta
+      .filter((p) => String(p.role || '').toUpperCase() === 'BROW' && isRightSide(p))
+      .map((p) => p.uuid);
+    if (browLUuids.length > 0) {
+      params.push(
+        build1DParam({
+          uuid: allocUuid('param:Brow::Left::Y'),
+          name: 'Brow:: Left:: Y',
+          bindings: browLUuids.map((u) => make1DTransformBinding(u, 'transform.t.y', [8, 0, -8])),
+        })
+      );
+    }
+    if (browRUuids.length > 0) {
+      params.push(
+        build1DParam({
+          uuid: allocUuid('param:Brow::Right::Y'),
+          name: 'Brow:: Right:: Y',
+          bindings: browRUuids.map((u) => make1DTransformBinding(u, 'transform.t.y', [8, 0, -8])),
+        })
+      );
+    }
 
     if (hairChildren.length > 0) {
       params.push(
@@ -1491,6 +1764,8 @@ export function importInochiModel(options) {
     blitTransformedRgba(fullRgba, canvasW, canvasH, p.tex.rgba, p.tex.width, p.tex.height, cx, cy, sx, sy, p.wrot);
     const tight = cropRgbaTight(fullRgba, canvasW, canvasH);
     if (!tight) continue;
+    // Inochi2D textures are premultiplied RGBA; convert back to straight alpha for LangRig PSD layers.
+    const straightRgba = unpremultiplyRgba(tight.rgba);
 
     const extMeta = extPartByUuid.get(p.uuid) || extPartById.get(p.cleanId) || extPartById.get(p.name) || null;
     const cls = extMeta
@@ -1509,6 +1784,10 @@ export function importInochiModel(options) {
       }
     }
 
+    const restoredOpacity =
+      hasExactExtCanvas && typeof extMeta?.opacity === 'number'
+        ? round2(clamp(extMeta.opacity, 0, 1))
+        : round2(clamp(p.opacity, 0, 1));
     const folderPath = p.groupPath ? p.groupPath.split('/').filter(Boolean) : [cls.group || 'body'];
     psdLayers.push({
       name: p.cleanId,
@@ -1516,11 +1795,11 @@ export function importInochiModel(options) {
       top: tight.y,
       width: tight.width,
       height: tight.height,
-      opacity: round2(clamp(p.opacity, 0, 1)),
+      opacity: restoredOpacity,
       visible: p.enabled,
       blendMode,
       folderPath,
-      rgba: tight.rgba,
+      rgba: straightRgba,
     });
 
     const meshCols = extMeta?.meshCols || (/hair|tail|face|body|skirt/i.test(cls.role) ? 10 : 6);
@@ -1541,7 +1820,7 @@ export function importInochiModel(options) {
       role: cls.role,
       group: cls.group,
       zIndex: hasExactExtCanvas && typeof extMeta?.zIndex === 'number' ? extMeta.zIndex : i * 10,
-      opacity: round2(p.opacity),
+      opacity: restoredOpacity,
       visible: p.enabled,
       blendMode,
       ...(clipBy ? { clipBy } : {}),

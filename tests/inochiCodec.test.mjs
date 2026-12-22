@@ -13,6 +13,8 @@ import {
   exportInochiModel,
   importInochiModel,
   parseInochiBuffer,
+  premultiplyRgba,
+  unpremultiplyRgba,
   writeInochiBuffer,
 } from '../scripts/inochi-codec.mjs';
 import { validateLangRig } from '../scripts/l2rig-core.mjs';
@@ -244,6 +246,84 @@ test('QiTide bundled LangRig exports to spec-compliant .inx & .inp and round-tri
     assert.equal(parsed.puppet.meta.rights.allowedUsers, 'OnlyAuthor');
     assert.equal(parsed.puppet.meta.rights.allowRedistribution, 'Prohibited');
     assert.equal(parsed.puppet.meta.rights.allowModification, 'AllowPersonal');
+
+    // 4. All exported .inx textures MUST be premultiplied RGBA (rgb <= alpha; alpha=0 => rgb=0)
+    //    because Inochi2D renders textures directly with glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA).
+    const pmSample = premultiplyRgba(new Uint8Array([160, 155, 143, 0, 200, 100, 50, 128, 255, 128, 64, 255]));
+    assert.deepEqual([...pmSample.subarray(0, 4)], [0, 0, 0, 0]);
+    assert.ok(pmSample[4] <= pmSample[7] && pmSample[5] <= pmSample[7] && pmSample[6] <= pmSample[7]);
+    const upmSample = unpremultiplyRgba(pmSample);
+    assert.deepEqual([...upmSample.subarray(0, 4)], [0, 0, 0, 0]);
+    assert.deepEqual([...upmSample.subarray(8, 12)], [255, 128, 64, 255]);
+
+    for (const tex of parsed.textures) {
+      const dec = decodePngRgba(tex.data);
+      for (let i = 0; i < dec.rgba.length; i += 4) {
+        const a = dec.rgba[i + 3];
+        assert.ok(
+          dec.rgba[i] <= a && dec.rgba[i + 1] <= a && dec.rgba[i + 2] <= a,
+          `Texture #${tex.index} pixel ${i / 4} not premultiplied: rgba=[${dec.rgba[i]},${dec.rgba[i + 1]},${dec.rgba[i + 2]},${a}]`
+        );
+      }
+    }
+
+    // 5. Evaluate effective neutral opacity at parameter defaults: closed eyes, starry eyes,
+    //    open/pout/tongue-out mouths, and far-side turn hair must evaluate to 0 at neutral pose!
+    const partByName = new Map();
+    (function collectParts(n) {
+      if (n.type === 'Part') partByName.set(n.name, n);
+      for (const c of n.children || []) collectParts(c);
+    })(parsed.puppet.nodes);
+
+    function evalDefaultOpacity(partName) {
+      const node = partByName.get(partName);
+      assert.ok(node, `Expected exported part ${partName}`);
+      let op = node.opacity;
+      for (const p of parsed.puppet.param || []) {
+        const nx = (p.defaults[0] - p.min[0]) / (p.max[0] - p.min[0]);
+        const ny = p.is_vec2 ? (p.defaults[1] - p.min[1]) / (p.max[1] - p.min[1]) : 0;
+        const ix = p.axis_points[0].findIndex((v) => Math.abs(v - nx) < 1e-4);
+        const iy = p.is_vec2 ? p.axis_points[1].findIndex((v) => Math.abs(v - ny) < 1e-4) : 0;
+        assert.ok(ix >= 0 && iy >= 0, `Param ${p.name} default (${nx},${ny}) must align with an axis keypoint`);
+        for (const b of p.bindings || []) {
+          if (b.node === node.uuid && b.param_name === 'opacity') {
+            op *= b.values[ix][iy];
+          }
+        }
+      }
+      return op;
+    }
+
+    for (const hiddenName of [
+      'eye_L_closed',
+      'eye_R_closed',
+      'eye_L_starry',
+      'eye_R_starry',
+      'mouth_cavity',
+      'mouth_tongue',
+      'mouth_lip_open',
+      'mouth_pout',
+      'mouth_tongue_out',
+      'hair_side_R_outer_far608',
+      'hair_side_L_outer_far994',
+    ]) {
+      assert.equal(evalDefaultOpacity(hiddenName), 0, `${hiddenName} must be hidden at neutral pose`);
+    }
+    for (const visibleName of [
+      'mouth_closed',
+      'eye_L_sclera',
+      'eye_L_iris',
+      'eye_R_sclera',
+      'eye_R_iris',
+      'hair_side_R_outer',
+      'hair_side_L_outer',
+    ]) {
+      assert.equal(evalDefaultOpacity(visibleName), 1, `${visibleName} must be visible at neutral pose`);
+    }
+
+    // 6. SimplePhysics nodes should live on parent (Head / Body), not inside driven Hair / Tail groups
+    assert.ok(headNode.children.some((n) => n.type === 'SimplePhysics' && n.name === 'Hair Physics'));
+    assert.ok(bodyNode.children.some((n) => n.type === 'SimplePhysics' && n.name === 'Tail Physics'));
 
     // Also test .inp runtime container export
     const inpPath = path.join(tmpDir, 'qitide.inp');
